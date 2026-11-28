@@ -21,6 +21,45 @@ pub struct Hit {
     pub revision_id: String,
 }
 
+/// Hybrid search: FTS5 keyword results fused with vector similarity via RRF.
+///
+/// Without the `embed` feature (or with no vectors indexed yet / no embedder
+/// supplied), this degrades gracefully to FTS5-only.
+#[cfg(feature = "embed")]
+pub fn hybrid_search(
+    store: &crate::store::Store,
+    query: &str,
+    embedder: Option<&mut dyn crate::embed::EmbeddingProvider>,
+    limit: usize,
+) -> anyhow::Result<Vec<Hit>> {
+    let fts = store.fts_search(query, limit)?;
+    let mut lists = vec![fts];
+    if let Some(e) = embedder {
+        if store.vec_count().unwrap_or(0) > 0 {
+            let qv = e.embed_query(query)?;
+            let vhits = store.vector_search_hits(&qv, limit)?;
+            if !vhits.is_empty() {
+                tracing::debug!(hits = vhits.len(), "vector results fused");
+                lists.push(vhits);
+            }
+        }
+    }
+    if lists.len() == 1 {
+        return Ok(lists.pop().unwrap_or_default());
+    }
+    Ok(rrf_fuse(lists, 60.0))
+}
+
+/// Hybrid search without the `embed` feature: FTS5-only.
+#[cfg(not(feature = "embed"))]
+pub fn hybrid_search(
+    store: &crate::store::Store,
+    query: &str,
+    _embedder: Option<&mut dyn crate::embed::EmbeddingProvider>,
+    limit: usize,
+) -> anyhow::Result<Vec<Hit>> {
+    Ok(store.fts_search(query, limit)?)
+}
 /// Reciprocal Rank Fusion: score = sum(1 / (k + rank)) over result lists.
 pub fn rrf_fuse(lists: Vec<Vec<Hit>>, k: f64) -> Vec<Hit> {
     use std::collections::HashMap;

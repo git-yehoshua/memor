@@ -225,7 +225,7 @@ impl MemorService {
     }
 
     #[tool(
-        description = "Hybrid keyword search over the vault with exact citations. Read-only.",
+        description = "Hybrid keyword + semantic search over the vault with exact citations. Read-only.",
         annotations(read_only_hint = true)
     )]
     async fn search(
@@ -234,8 +234,7 @@ impl MemorService {
     ) -> Result<CallToolResult, McpError> {
         let store = self.store()?;
         let limit = p.limit.unwrap_or(10).min(50);
-        let hits = store
-            .fts_search(&p.query, limit)
+        let hits = hybrid_search(&store, &p.query, limit)
             .map_err(|e| McpError::internal_error(format!("search: {e}"), None))?;
         let bounded: Vec<_> = hits
             .into_iter()
@@ -379,3 +378,24 @@ impl MemorService {
 
 #[tool_handler(name = "memor", version = "0.1.0")]
 impl ServerHandler for MemorService {}
+
+/// Hybrid search shared by the MCP tool: vectors when embedded (embed build),
+/// else FTS5-only. Model load failure degrades to FTS5 with a warning.
+fn hybrid_search(
+    store: &Store,
+    query: &str,
+    limit: usize,
+) -> anyhow::Result<Vec<crate::retrieval::Hit>> {
+    #[cfg(feature = "embed")]
+    {
+        if store.vec_count().unwrap_or(0) > 0 {
+            match crate::embed::fastembed_provider::BgeSmallEmbedder::load() {
+                Ok(mut e) => {
+                    return crate::retrieval::hybrid_search(store, query, Some(&mut e), limit);
+                }
+                Err(err) => tracing::warn!("embedder unavailable, FTS-only: {err:#}"),
+            }
+        }
+    }
+    crate::retrieval::hybrid_search(store, query, None, limit)
+}

@@ -25,7 +25,9 @@ Agent generates the final answer (server never hides sources)
 
 ## Milestones
 
-1. **RAG core** (done): scan, chunk, FTS5, CLI search/read/status, MCP stdio search/read/status.
+1. **RAG core** (done): scan, chunk, FTS5, local BGE-small embeddings
+   (`--features embed`), sqlite-vec storage, hybrid RRF retrieval, CLI
+   search/read/status/embed, MCP stdio search/read/status.
 2. **Safe CRUD** (done): UUID identity, revisions, CAS updates, tombstones,
    trash-parked deletes, restore, external create/update/delete reconciliation,
    audit log, backlinks, path validation, conflict responses.

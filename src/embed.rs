@@ -62,6 +62,8 @@ pub mod fastembed_provider {
     use super::EmbeddingProvider;
     use anyhow::{Context, Result};
 
+    /// BAAI/bge-small-en-v1.5 (quantized): 384-dim local English embeddings.
+    /// Model downloads from HuggingFace on first use and caches on disk.
     pub struct BgeSmallEmbedder {
         inner: fastembed::TextEmbedding,
     }
@@ -69,7 +71,7 @@ pub mod fastembed_provider {
     impl BgeSmallEmbedder {
         pub fn load() -> Result<Self> {
             let inner = fastembed::TextEmbedding::try_new(
-                fastembed::InitOptions::new(fastembed::EmbeddingModel::BGESmallENV15)
+                fastembed::TextInitOptions::new(fastembed::EmbeddingModel::BGESmallENV15Q)
                     .with_show_download_progress(true),
             )
             .context("init BGE-small-en-v1.5 via fastembed")?;

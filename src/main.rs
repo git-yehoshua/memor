@@ -5,6 +5,7 @@
 
 use anyhow::{Context, Result};
 use clap::{Parser, Subcommand};
+use memor::embed::EmbeddingProvider;
 use memor::{Store, Vault};
 use std::path::PathBuf;
 
@@ -27,10 +28,15 @@ enum Cmd {
     Scan,
     /// Show note/chunk/revision counts.
     Status,
-    /// Keyword search with citations.
+    /// Hybrid search (FTS5 + vectors when embedded) with citations.
     Search {
         query: String,
         #[arg(long, default_value_t = 10)]
+        limit: usize,
+    },
+    /// Embed unembedded chunks with local BGE-small (needs --features embed).
+    Embed {
+        #[arg(long, default_value_t = 1000)]
         limit: usize,
     },
     /// Read a note by vault-relative path.
@@ -128,8 +134,30 @@ async fn main() -> Result<()> {
         Cmd::Search { query, limit } => {
             let v = Vault::open(&root)?;
             let s = Store::open(&v)?;
-            let hits = s.fts_search(&query, limit.min(50))?;
+            let hits = run_search(&s, &query, limit.min(50))?;
             println!("{}", serde_json::to_string_pretty(&hits)?);
+        }
+        Cmd::Embed { limit } => {
+            #[cfg(feature = "embed")]
+            {
+                let v = Vault::open(&root)?;
+                let mut s = Store::open(&v)?;
+                let mut e = memor::embed::fastembed_provider::BgeSmallEmbedder::load()?;
+                let n = s.embed_pending(&mut e, limit)?;
+                println!(
+                    "{}",
+                    serde_json::to_string_pretty(&serde_json::json!({
+                        "embedded": n,
+                        "vectors": s.vec_count()?,
+                        "model": e.model_id(),
+                    }))?
+                );
+            }
+            #[cfg(not(feature = "embed"))]
+            {
+                let _ = limit;
+                anyhow::bail!("embed support not compiled in; rebuild with --features embed");
+            }
         }
         Cmd::Read { path } => {
             let v = Vault::open(&root)?;
@@ -262,4 +290,20 @@ fn read_stdin() -> Result<String> {
     let mut buf = String::new();
     std::io::stdin().read_to_string(&mut buf)?;
     Ok(buf)
+}
+
+/// Hybrid search: vectors when embedded (embed build), else FTS5-only.
+fn run_search(s: &Store, query: &str, limit: usize) -> Result<Vec<memor::retrieval::Hit>> {
+    #[cfg(feature = "embed")]
+    {
+        if s.vec_count().unwrap_or(0) > 0 {
+            match memor::embed::fastembed_provider::BgeSmallEmbedder::load() {
+                Ok(mut e) => {
+                    return memor::retrieval::hybrid_search(s, query, Some(&mut e), limit);
+                }
+                Err(err) => eprintln!("embedder unavailable, FTS-only: {err:#}"),
+            }
+        }
+    }
+    memor::retrieval::hybrid_search(s, query, None, limit)
 }

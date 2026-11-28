@@ -33,11 +33,16 @@ cargo build -p memor --bin brain
 .\target\debug\brain.exe --vault .\vault mcp
 ```
 
-With embeddings (downloads BGE-small on first use):
+With embeddings (hybrid FTS5 + vector search):
 
 ```powershell
 cargo build --features embed --bin brain
+.\target\debug\brain.exe --vault .\vault embed     # downloads BGE-small once, caches locally
+.\target\debug\brain.exe --vault .\vault search "how does nightly sync retry" --limit 10
 ```
+
+`search` (CLI + MCP) automatically fuses FTS5 and vector results with RRF
+when vectors exist, and degrades to FTS5-only otherwise.
 
 ## CLI
 
@@ -54,6 +59,7 @@ brain update <path> --expected <rev|sha256> --content "..."
 brain move <from> <to>
 brain delete <path> --expected <rev|sha256> --confirm
 brain restore <path>
+brain embed                               # embed unembedded chunks (embed build)
 brain rebuild
 brain validate
 brain mcp

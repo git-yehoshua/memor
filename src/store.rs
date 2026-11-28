@@ -21,6 +21,7 @@ pub struct Store {
 
 impl Store {
     pub fn open(vault: &Vault) -> Result<Self> {
+        register_vec_extension();
         let db_path = vault.db_path();
         if let Some(parent) = db_path.parent() {
             std::fs::create_dir_all(parent)?;
@@ -36,6 +37,7 @@ impl Store {
     }
 
     pub fn open_at(db_path: &Path, vault_root: &Path) -> Result<Self> {
+        register_vec_extension();
         if let Some(parent) = db_path.parent() {
             std::fs::create_dir_all(parent)?;
         }
@@ -104,6 +106,10 @@ impl Store {
                 op TEXT NOT NULL,
                 note_id TEXT NOT NULL DEFAULT '',
                 detail TEXT NOT NULL DEFAULT ''
+            );
+            CREATE TABLE IF NOT EXISTS meta (
+                key TEXT PRIMARY KEY,
+                value TEXT NOT NULL
             );
             "#,
         )?;
@@ -267,6 +273,8 @@ impl Store {
         let note_dir = rel.rsplit_once('/').map(|(d, _)| d).unwrap_or("");
         let links = extract_links(note_dir, text);
         let tx = self.conn.transaction()?;
+        // Drop stale vectors before their chunk rows disappear (no-op without embed).
+        Self::remove_note_vectors_tx(&tx, &note_id.to_string())?;
         tx.execute(
             "DELETE FROM chunks WHERE note_id = ?1",
             params![note_id.to_string()],
@@ -704,6 +712,207 @@ impl Store {
             .context("backlinks")
     }
 
+    // ---------------- vector search (embed feature) ----------------
+
+    /// Number of chunks with stored vectors (0 when never embedded).
+    pub fn vec_count(&self) -> Result<usize> {
+        #[cfg(not(feature = "embed"))]
+        {
+            return Ok(0);
+        }
+        #[cfg(feature = "embed")]
+        {
+            if !self.vec_tables_exist()? {
+                return Ok(0);
+            }
+            let n: i64 = self
+                .conn
+                .query_row("SELECT COUNT(*) FROM vec_map", [], |r| r.get(0))?;
+            Ok(n as usize)
+        }
+    }
+
+    #[cfg(feature = "embed")]
+    fn vec_tables_exist(&self) -> Result<bool> {
+        let n: i64 = self.conn.query_row(
+            "SELECT COUNT(*) FROM sqlite_master WHERE name IN ('vec_chunks','vec_map')",
+            [],
+            |r| r.get(0),
+        )?;
+        Ok(n == 2)
+    }
+
+    #[cfg(feature = "embed")]
+    fn ensure_vec_tables(&self) -> Result<()> {
+        self.conn.execute_batch(
+            "CREATE VIRTUAL TABLE IF NOT EXISTS vec_chunks USING vec0(embedding float[384]);
+             CREATE TABLE IF NOT EXISTS vec_map (chunk_id TEXT PRIMARY KEY, rowid INTEGER NOT NULL);",
+        )?;
+        Ok(())
+    }
+
+    #[cfg(feature = "embed")]
+    fn get_meta(&self, key: &str) -> Result<Option<String>> {
+        Ok(self
+            .conn
+            .query_row("SELECT value FROM meta WHERE key = ?1", params![key], |r| {
+                r.get(0)
+            })
+            .ok())
+    }
+
+    #[cfg(feature = "embed")]
+    fn set_meta(&self, key: &str, value: &str) -> Result<()> {
+        self.conn.execute(
+            "INSERT INTO meta (key, value) VALUES (?1, ?2) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+            params![key, value],
+        )?;
+        Ok(())
+    }
+
+    /// Embed all chunks missing vectors (batched). Enforces a single
+    /// embedding model: a model/dims change clears stale vectors first.
+    /// Returns the number of chunks embedded.
+    #[cfg(feature = "embed")]
+    pub fn embed_pending(
+        &mut self,
+        provider: &mut dyn crate::embed::EmbeddingProvider,
+        limit: usize,
+    ) -> Result<usize> {
+        use zerocopy::IntoBytes;
+        self.ensure_vec_tables()?;
+        if provider.dims() != 384 {
+            bail!(
+                "embedding dims {} != 384; v1 vector storage is fixed to BGE-small",
+                provider.dims()
+            );
+        }
+        let model = provider.model_id().to_string();
+        if self.get_meta("embedding_model")?.as_deref() != Some(model.as_str())
+            || self.get_meta("embedding_dims")?.as_deref() != Some("384")
+        {
+            self.conn
+                .execute_batch("DELETE FROM vec_chunks; DELETE FROM vec_map;")?;
+            self.set_meta("embedding_model", &model)?;
+            self.set_meta("embedding_dims", "384")?;
+        }
+        let mut stmt = self.conn.prepare(
+            "SELECT c.id, c.text FROM chunks c LEFT JOIN vec_map m ON m.chunk_id = c.id WHERE m.rowid IS NULL LIMIT ?1",
+        )?;
+        let pending: Vec<(String, String)> = stmt
+            .query_map(params![limit as i64], |r| Ok((r.get(0)?, r.get(1)?)))?
+            .collect::<std::result::Result<Vec<_>, _>>()?;
+        drop(stmt);
+        let mut done = 0;
+        for batch in pending.chunks(32) {
+            let texts: Vec<&str> = batch.iter().map(|(_, t)| t.as_str()).collect();
+            let vecs = provider.embed(&texts)?;
+            for ((chunk_id, _), v) in batch.iter().zip(vecs.iter()) {
+                if v.len() != 384 {
+                    bail!(
+                        "embedding for {chunk_id} has dims {}, expected 384",
+                        v.len()
+                    );
+                }
+                let bytes = v.as_slice().as_bytes().to_vec();
+                self.conn.execute(
+                    "INSERT INTO vec_chunks(embedding) VALUES (?1)",
+                    params![bytes],
+                )?;
+                let rowid = self.conn.last_insert_rowid();
+                self.conn.execute(
+                    "INSERT OR REPLACE INTO vec_map(chunk_id, rowid) VALUES (?1, ?2)",
+                    params![chunk_id, rowid],
+                )?;
+                done += 1;
+            }
+        }
+        Ok(done)
+    }
+
+    /// Vector similarity search returning citation-ready hits (method "vector").
+    #[cfg(feature = "embed")]
+    pub fn vector_search_hits(
+        &self,
+        query_vec: &[f32],
+        limit: usize,
+    ) -> Result<Vec<crate::retrieval::Hit>> {
+        use zerocopy::IntoBytes;
+        if !self.vec_tables_exist()? || self.vec_count()? == 0 {
+            return Ok(vec![]);
+        }
+        let qbytes = query_vec.as_bytes().to_vec();
+        let mut stmt = self.conn.prepare(
+            "SELECT rowid, distance FROM vec_chunks WHERE embedding MATCH ?1 ORDER BY distance LIMIT ?2",
+        )?;
+        let rows: Vec<(i64, f64)> = stmt
+            .query_map(params![qbytes, limit as i64], |r| {
+                Ok((r.get(0)?, r.get(1)?))
+            })?
+            .collect::<std::result::Result<Vec<_>, _>>()?;
+        let mut hits = Vec::new();
+        for (rowid, distance) in rows {
+            let hit: Option<crate::retrieval::Hit> = self
+                .conn
+                .query_row(
+                    "SELECT c.id, c.note_id, n.path, n.title, c.heading_path, c.start_line, c.end_line, c.text, n.content_hash, n.revision_id
+                     FROM vec_map m JOIN chunks c ON c.id = m.chunk_id JOIN notes n ON n.id = c.note_id
+                     WHERE m.rowid = ?1 AND n.deleted = 0",
+                    params![rowid],
+                    |r| {
+                        let heading_json: String = r.get(4)?;
+                        let text: String = r.get(7)?;
+                        Ok(crate::retrieval::Hit {
+                            note_id: r.get(1)?,
+                            path: r.get(2)?,
+                            title: r.get(3)?,
+                            heading_path: serde_json::from_str(&heading_json)
+                                .unwrap_or_default(),
+                            start_line: r.get(5)?,
+                            end_line: r.get(6)?,
+                            chunk_id: r.get(0)?,
+                            method: "vector".to_string(),
+                            score: -distance,
+                            snippet: crate::retrieval::bound_snippet(&text, 800),
+                            content_hash: r.get(8)?,
+                            revision_id: r.get(9)?,
+                        })
+                    },
+                )
+                .ok();
+            if let Some(h) = hit {
+                hits.push(h);
+            }
+        }
+        Ok(hits)
+    }
+
+    #[cfg(feature = "embed")]
+    fn remove_note_vectors_tx(tx: &rusqlite::Transaction, note_id: &str) -> Result<()> {
+        let n: i64 = tx.query_row(
+            "SELECT COUNT(*) FROM sqlite_master WHERE name IN ('vec_chunks','vec_map')",
+            [],
+            |r| r.get(0),
+        )?;
+        if n != 2 {
+            return Ok(());
+        }
+        tx.execute(
+            "DELETE FROM vec_chunks WHERE rowid IN (SELECT m.rowid FROM vec_map m JOIN chunks c ON c.id = m.chunk_id WHERE c.note_id = ?1)",
+            params![note_id],
+        )?;
+        tx.execute(
+            "DELETE FROM vec_map WHERE chunk_id IN (SELECT id FROM chunks WHERE note_id = ?1)",
+            params![note_id],
+        )?;
+        Ok(())
+    }
+
+    #[cfg(not(feature = "embed"))]
+    fn remove_note_vectors_tx(_tx: &rusqlite::Transaction, _note_id: &str) -> Result<()> {
+        Ok(())
+    }
+
     // ---------------- internal helpers ----------------
 
     fn note_row(&self, rel: &str) -> Result<Option<NoteRow>> {
@@ -890,6 +1099,25 @@ pub struct Status {
     pub db_size_bytes: u64,
 }
 
+/// Register sqlite-vec once per process. Must run BEFORE any connection is
+/// opened: `sqlite3_auto_extension` only affects subsequently opened connections.
+#[cfg(feature = "embed")]
+fn register_vec_extension() {
+    use std::sync::Once;
+    static REGISTER_VEC: Once = Once::new();
+    REGISTER_VEC.call_once(|| {
+        let raw = unsafe {
+            std::mem::transmute::<*const (), rusqlite::auto_extension::RawAutoExtension>(
+                sqlite_vec::sqlite3_vec_init as *const (),
+            )
+        };
+        let _ = unsafe { rusqlite::auto_extension::register_auto_extension(raw) };
+    });
+}
+
+#[cfg(not(feature = "embed"))]
+fn register_vec_extension() {}
+
 fn collect_markdown_files(root: &Path) -> Vec<std::path::PathBuf> {
     walkdir::WalkDir::new(root)
         .follow_links(false)
@@ -1024,5 +1252,57 @@ mod tests {
         let bl = store.backlinks("b.md").unwrap();
         assert_eq!(bl.len(), 1);
         assert_eq!(bl[0].path, "a.md");
+    }
+
+    #[cfg(feature = "embed")]
+    #[test]
+    fn embed_pending_and_vector_search() {
+        use crate::embed::{EmbeddingProvider, StubEmbedder};
+        use crate::retrieval::hybrid_search;
+        let (_tmp, mut store) = test_store("vault6");
+        store
+            .create_note("b.md", "# B\n\nthe nightly sync retries three times\n")
+            .unwrap();
+        store
+            .create_note("c.md", "# C\n\nunrelated gardening notes about roses\n")
+            .unwrap();
+        assert_eq!(store.vec_count().unwrap(), 0);
+
+        let mut stub = StubEmbedder;
+        let n = store.embed_pending(&mut stub, 100).unwrap();
+        assert!(n >= 2, "embedded {n}");
+        assert_eq!(store.vec_count().unwrap(), n);
+
+        // Idempotent: second pass embeds nothing.
+        assert_eq!(store.embed_pending(&mut stub, 100).unwrap(), 0);
+
+        // Vector search returns citation-ready hits.
+        let qv = stub.embed_query("sync retries").unwrap();
+        let vhits = store.vector_search_hits(&qv, 5).unwrap();
+        assert!(!vhits.is_empty());
+        for h in &vhits {
+            assert!(!h.path.is_empty() && !h.snippet.is_empty());
+            assert_eq!(h.method, "vector");
+        }
+
+        // Hybrid fuses FTS + vectors; exact term still finds its note.
+        let fused = hybrid_search(&store, "roses", Some(&mut stub), 5).unwrap();
+        assert!(fused.iter().any(|h| h.path == "c.md"));
+
+        // Updating a note drops its stale vectors; re-embed restores count.
+        let rev = store
+            .read_note_by_path("b.md")
+            .unwrap()
+            .unwrap()
+            .0
+            .revision_id
+            .to_string();
+        store
+            .update_note("b.md", "# B\n\nchanged body\n", &rev, None)
+            .unwrap();
+        assert!(store.vec_count().unwrap() < n);
+        let m = store.embed_pending(&mut stub, 100).unwrap();
+        assert!(m >= 1);
+        assert_eq!(store.vec_count().unwrap(), n);
     }
 }
