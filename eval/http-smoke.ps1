@@ -82,3 +82,45 @@ try {
 }
 if ($fail -gt 0) { exit 1 }
 Write-Host "HTTP smoke: all green"
+
+# --- Token auth on a second instance (M4 hardening proof) ---
+$port2 = 8938
+$p2 = Start-Process -FilePath (Join-Path $root "target\debug\brain.exe") `
+    -ArgumentList "--vault `"$vault`" serve --port $port2 --token s3cret-test" `
+    -RedirectStandardOutput "$tmp\token.log" -NoNewWindow -PassThru
+try {
+    $up = $false
+    for ($i = 0; $i -lt 60 -and -not $up; $i++) {
+        Start-Sleep -Milliseconds 500
+        try {
+            $tcp = New-Object Net.Sockets.TcpClient
+            $iar = $tcp.BeginConnect("127.0.0.1", $port2, $null, $null)
+            $up = $iar.AsyncWaitHandle.WaitOne(300)
+            $tcp.Close()
+        } catch { $up = $false }
+    }
+    Check "token server boots" $up
+    $base2 = "http://127.0.0.1:$port2/mcp"
+    $init2 = '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-11-25","capabilities":{},"clientInfo":{"name":"http-smoke","version":"0.0.0"}}}'
+    try {
+        Invoke-WebRequest -Method Post -Uri $base2 -Headers @{ Accept = "application/json, text/event-stream" } -Body $init2 -ContentType "application/json" -UseBasicParsing | Out-Null
+        Check "missing token rejected" $false
+    } catch {
+        Check "missing token rejected" ($_.Exception.Response.StatusCode.value__ -eq 401)
+    }
+    $h = @{ Accept = "application/json, text/event-stream"; Authorization = "Bearer wrong" }
+    try {
+        Invoke-WebRequest -Method Post -Uri $base2 -Headers $h -Body $init2 -ContentType "application/json" -UseBasicParsing | Out-Null
+        Check "wrong token rejected" $false
+    } catch {
+        Check "wrong token rejected" ($_.Exception.Response.StatusCode.value__ -eq 401)
+    }
+    $h = @{ Accept = "application/json, text/event-stream"; Authorization = "Bearer s3cret-test" }
+    $r = Invoke-WebRequest -Method Post -Uri $base2 -Headers $h -Body $init2 -ContentType "application/json" -UseBasicParsing
+    $sess = $r.Headers["Mcp-Session-Id"]; if ($sess -is [array]) { $sess = $sess[0] }
+    Check "correct token accepted" ($r.StatusCode -eq 200 -and $sess)
+} finally {
+    Stop-Process -Id $p2.Id -Force -ErrorAction SilentlyContinue
+}
+if ($fail -gt 0) { exit 1 }
+Write-Host "HTTP token smoke: all green"

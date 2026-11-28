@@ -37,6 +37,7 @@ walkdir = "2"
 rmcp = { version = "3", features = ["server", "transport-io", "transport-streamable-http-server", "transport-streamable-http-server-session"] }
 notify-debouncer-full = "0.8"
 axum = "0.8"
+cap-std = "4"
 
 fastembed = { version = "7", optional = true }
 sqlite-vec = { version = "0.1", optional = true }

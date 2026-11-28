@@ -1,4 +1,13 @@
-# memor architecture (Milestone 1 scaffold)
+# memor architecture
+
+## Hardening notes (phase 4)
+
+- Note file IO runs through a `cap-std` directory capability; the internal
+  DB uses absolute paths but is unreachable via vault-relative APIs.
+- Only regular files are indexed, read, or mutated. Symlinks/junctions/
+  reparse points are refused at resolve time, skipped by scan, and reported
+  by `doctor` (`symlink`); a replaced note is tombstoned, never followed.
+- `brain serve` + `brain watch` compose on one vault (WAL concurrency).
 
 ```text
 Markdown files (canonical)

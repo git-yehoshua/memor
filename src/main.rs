@@ -208,10 +208,13 @@ async fn main() -> Result<()> {
         }
         Cmd::Read { path } => {
             let v = Vault::open(&root)?;
-            let abs = v
-                .resolve(&path)
+            v.resolve(&path)
                 .with_context(|| format!("invalid path {path}"))?;
-            let text = std::fs::read_to_string(&abs)?;
+            // Read goes through the store so symlinks are refused, not followed.
+            let s = Store::open(&v)?;
+            let text = s
+                .read_note_text(&path)
+                .with_context(|| format!("cannot read {path}"))?;
             print!("{text}");
         }
         Cmd::ReadSection { path, heading } => {

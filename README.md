@@ -120,6 +120,8 @@ docs/           architecture + milestones
 ## Security
 
 - Vault-root confinement; rejects absolute paths, `..`, drive/UNC, reserved names
+- All note file IO goes through a `cap-std` directory capability
+- Symlinks, junctions, and reparse points are never indexed or followed
 - Front-matter `tags:`/`aliases:` (Obsidian-compatible) indexed and surfaced
 - Revision checks on mutation; tombstones + restore; external-edit detection
 - Audit log readable via `brain audit`; deleted notes listed via `brain list --deleted`

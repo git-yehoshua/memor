@@ -6,9 +6,14 @@
 use std::fmt;
 use std::path::{Component, Path, PathBuf};
 
-#[derive(Debug, Clone)]
+#[derive(Debug)]
 pub struct Vault {
     root: PathBuf,
+    /// Capability handle: all note file IO goes through this directory
+    /// handle, so even a validation bug cannot escape the vault.
+    /// (The internal SQLite DB under `.memor/` uses absolute paths; it is
+    /// never addressable through vault-relative note paths.)
+    dir: cap_std::fs::Dir,
 }
 
 #[derive(Debug)]
@@ -43,11 +48,19 @@ impl Vault {
         let root = root.as_ref().to_path_buf();
         std::fs::create_dir_all(&root).map_err(VaultError::Io)?;
         let root = root.canonicalize().map_err(VaultError::Io)?;
-        Ok(Self { root })
+        let dir = cap_std::fs::Dir::open_ambient_dir(&root, cap_std::ambient_authority())
+            .map_err(VaultError::Io)?;
+        Ok(Self { root, dir })
     }
 
     pub fn root(&self) -> &Path {
         &self.root
+    }
+
+    /// A clone of the capability handle for stores and background tasks.
+    /// (`Dir` is `Send + Sync`; every clone refers to the same directory.)
+    pub fn dir_handle(&self) -> Result<cap_std::fs::Dir, VaultError> {
+        self.dir.try_clone().map_err(VaultError::Io)
     }
 
     /// Validate a user-supplied vault-relative path and join it to the root.
@@ -135,6 +148,17 @@ impl Vault {
         if !canonical_parent.starts_with(&self.root) {
             return Err(VaultError::OutsideVault(rel));
         }
+
+        // Never address symlinks, junctions, or other reparse points, even
+        // when they resolve inside the vault: the index only tracks regular
+        // files, and following links would break that invariant.
+        if let Ok(md) = std::fs::symlink_metadata(&joined) {
+            if md.file_type().is_symlink() {
+                return Err(VaultError::InvalidName(format!(
+                    "{rel}: symlinks are not addressable"
+                )));
+            }
+        }
         Ok(joined)
     }
 
@@ -180,5 +204,24 @@ mod tests {
     fn accepts_normal_relative() {
         let v = test_vault();
         assert!(v.resolve("notes/hello.md").is_ok());
+    }
+
+    #[test]
+    fn rejects_symlink_final_component() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let v = Vault::open(dir.path().join("vault")).expect("open vault");
+        let outside = dir.path().join("outside.md");
+        std::fs::write(&outside, "x").unwrap();
+        let link = v.root().join("link.md");
+        #[cfg(windows)]
+        let made = std::os::windows::fs::symlink_file(&outside, &link).is_ok();
+        #[cfg(not(windows))]
+        let made = std::os::unix::fs::symlink(&outside, &link).is_ok();
+        if !made {
+            eprintln!("SKIP: cannot create symlinks (need privilege/developer mode)");
+            return;
+        }
+        let err = v.resolve("link.md").unwrap_err().to_string();
+        assert!(err.contains("symlink"), "{err}");
     }
 }

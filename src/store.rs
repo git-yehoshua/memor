@@ -17,6 +17,8 @@ use uuid::Uuid;
 pub struct Store {
     conn: Connection,
     vault_root: std::path::PathBuf,
+    /// Capability handle: every note byte goes through this directory handle.
+    dir: cap_std::fs::Dir,
 }
 
 /// Current catalog schema version, recorded in `meta` for future migrations.
@@ -31,9 +33,13 @@ impl Store {
         }
         let conn = Connection::open(&db_path)
             .with_context(|| format!("open db at {}", db_path.display()))?;
+        let dir = vault
+            .dir_handle()
+            .map_err(|e| anyhow!("open vault dir handle: {e}"))?;
         let store = Self {
             conn,
             vault_root: vault.root().to_path_buf(),
+            dir,
         };
         store.migrate()?;
         Ok(store)
@@ -44,10 +50,13 @@ impl Store {
         if let Some(parent) = db_path.parent() {
             std::fs::create_dir_all(parent)?;
         }
+        std::fs::create_dir_all(vault_root)?;
         let conn = Connection::open(db_path)?;
+        let dir = cap_std::fs::Dir::open_ambient_dir(vault_root, cap_std::ambient_authority())?;
         let store = Self {
             conn,
             vault_root: vault_root.to_path_buf(),
+            dir,
         };
         store.migrate()?;
         Ok(store)
@@ -149,7 +158,16 @@ impl Store {
             if rel.starts_with(".memor/") {
                 continue;
             }
-            let bytes = std::fs::read(&abs)?;
+            // Regular files only, through the capability handle: symlinks,
+            // junctions, and unreadable files are skipped, never followed.
+            // (A locked file warns here and surfaces as untracked in doctor.)
+            let bytes = match self.read_note_bytes(&rel) {
+                Ok(b) => b,
+                Err(e) => {
+                    tracing::warn!("scan skipping {rel}: {e:#}");
+                    continue;
+                }
+            };
             let hash = sha256_hex(&bytes);
             let text = String::from_utf8_lossy(&bytes).to_string();
 
@@ -211,7 +229,16 @@ impl Store {
             .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?
             .collect::<std::result::Result<Vec<_>, _>>()?;
         for (id, path) in live {
-            if !self.vault_root.join(&path).exists() {
+            // Symlink in place of a note counts as gone: links are never indexed.
+            let gone = match self.dir.symlink_metadata(&path) {
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => true,
+                Err(e) => {
+                    tracing::warn!("scan skipping {path}: {e:#}");
+                    continue;
+                }
+                Ok(md) => md.file_type().is_symlink() || !md.file_type().is_file(),
+            };
+            if gone {
                 let note_id = Uuid::parse_str(&id).unwrap_or_else(|_| Uuid::new_v4());
                 self.external_delete(&note_id, &path)?;
                 note_count += 1;
@@ -412,8 +439,14 @@ impl Store {
         let Some((id, title, hash, rev, updated, tags, aliases)) = row else {
             return Ok(None);
         };
-        let abs = self.vault_root.join(rel);
-        let text = std::fs::read_to_string(&abs).unwrap_or_default();
+        let text = match self.read_note_bytes(rel) {
+            Ok(b) => String::from_utf8_lossy(&b).to_string(),
+            // Raced deletion or swapped-in symlink between query and read.
+            Err(e) => {
+                tracing::warn!("read skipping {rel}: {e:#}");
+                return Ok(None);
+            }
+        };
         Ok(Some((
             Note {
                 id: Uuid::parse_str(&id).unwrap_or_else(|_| Uuid::nil()),
@@ -574,17 +607,11 @@ impl Store {
     /// Create a note. Fails if the path is already taken (no silent overwrites).
     pub fn create_note(&mut self, rel: &str, content: &str) -> Result<Note> {
         check_rel(rel)?;
-        let abs = self.vault_root.join(rel);
-        if abs.exists() {
-            bail!("note already exists: {rel} (refusing to overwrite; use update_note)");
-        }
+        self.require_absent(rel, "note")?;
         if self.note_row(rel)?.is_some() {
             bail!("note already exists: {rel} (refusing to overwrite; use update_note)");
         }
-        if let Some(parent) = abs.parent() {
-            std::fs::create_dir_all(parent)?;
-        }
-        std::fs::write(&abs, content)?;
+        self.write_note_bytes(rel, content.as_bytes())?;
         let hash = sha256_hex(content.as_bytes());
         let note_id = Uuid::new_v4();
         self.insert_note(&note_id, rel, content, &hash, RevisionOrigin::Created)?;
@@ -617,11 +644,8 @@ impl Store {
             bail!(c);
         }
         let note_id = Uuid::parse_str(&row.id).unwrap_or_else(|_| Uuid::new_v4());
-        let abs = self.vault_root.join(rel);
-        if let Some(parent) = abs.parent() {
-            std::fs::create_dir_all(parent)?;
-        }
-        std::fs::write(&abs, content)?;
+        self.require_regular(rel)?;
+        self.write_note_bytes(rel, content.as_bytes())?;
         let hash = sha256_hex(content.as_bytes());
         self.apply_new_revision(
             &note_id,
@@ -645,17 +669,19 @@ impl Store {
         let row = self
             .note_row(from)?
             .ok_or_else(|| anyhow!("note not found: {from}"))?;
-        if self.note_row(to)?.is_some() || self.vault_root.join(to).exists() {
+        if self.note_row(to)?.is_some() {
             bail!("destination already exists: {to} (refusing to overwrite)");
         }
-        let src_abs = self.vault_root.join(from);
-        let dst_abs = self.vault_root.join(to);
-        if let Some(parent) = dst_abs.parent() {
-            std::fs::create_dir_all(parent)?;
+        self.require_regular(from)?;
+        self.require_absent(to, "destination")?;
+        if let Some(parent) = std::path::Path::new(to).parent() {
+            if !parent.as_os_str().is_empty() {
+                self.dir.create_dir_all(parent)?;
+            }
         }
-        std::fs::rename(&src_abs, &dst_abs)?;
         let note_id = Uuid::parse_str(&row.id).unwrap_or_else(|_| Uuid::new_v4());
-        let bytes = std::fs::read(&dst_abs)?;
+        self.dir.rename(from, &self.dir, to)?;
+        let bytes = self.read_note_bytes(to)?;
         let hash = sha256_hex(&bytes);
         let text = String::from_utf8_lossy(&bytes).to_string();
         let rev_id = Uuid::new_v4();
@@ -705,13 +731,12 @@ impl Store {
             bail!(c);
         }
         let note_id = Uuid::parse_str(&row.id).unwrap_or_else(|_| Uuid::new_v4());
-        let trash = self.trash_path(&note_id);
-        if let Some(parent) = trash.parent() {
-            std::fs::create_dir_all(parent)?;
-        }
-        let abs = self.vault_root.join(rel);
-        if abs.exists() {
-            std::fs::rename(&abs, &trash)?;
+        let trash_rel = self.trash_rel(&note_id);
+        self.dir.create_dir_all(".memor/trash")?;
+        // A symlink at the note path refuses deletion instead of parking
+        // someone else's file into trash.
+        if self.ensure_regular_file(rel)? {
+            self.dir.rename(rel, &self.dir, &trash_rel)?;
         }
         let now = Utc::now().to_rfc3339();
         let rev_id = Uuid::new_v4();
@@ -754,22 +779,21 @@ impl Store {
         let Some((note_id_s, _)) = tomb else {
             bail!("no deleted note to restore at: {rel}");
         };
-        if self.vault_root.join(rel).exists() {
-            bail!("cannot restore: a file already exists at {rel}");
-        }
         let note_id = Uuid::parse_str(&note_id_s).unwrap_or_else(|_| Uuid::new_v4());
-        let trash = self.trash_path(&note_id);
-        let abs = self.vault_root.join(rel);
-        if let Some(parent) = abs.parent() {
-            std::fs::create_dir_all(parent)?;
+        self.require_absent(rel, "restore target")?;
+        let trash_rel = self.trash_rel(&note_id);
+        if let Some(parent) = std::path::Path::new(rel).parent() {
+            if !parent.as_os_str().is_empty() {
+                self.dir.create_dir_all(parent)?;
+            }
         }
-        let text = if trash.exists() {
-            std::fs::rename(&trash, &abs)?;
-            std::fs::read_to_string(&abs).unwrap_or_default()
+        let text = if self.dir.try_exists(&trash_rel).unwrap_or(false) {
+            self.dir.rename(&trash_rel, &self.dir, rel)?;
+            String::from_utf8_lossy(&self.read_note_bytes(rel)?).to_string()
         } else {
             // Best effort: reassemble from indexed chunks.
             let rebuilt = self.reconstruct_from_chunks(&note_id_s)?;
-            std::fs::write(&abs, &rebuilt)?;
+            self.write_note_bytes(rel, rebuilt.as_bytes())?;
             rebuilt
         };
         let bytes = text.as_bytes();
@@ -1107,11 +1131,69 @@ impl Store {
         }))
     }
 
-    fn trash_path(&self, note_id: &Uuid) -> std::path::PathBuf {
-        self.vault_root
-            .join(".memor")
-            .join("trash")
-            .join(format!("{note_id}.md"))
+    /// Trash location as a vault-relative path, for capability-confined IO.
+    fn trash_rel(&self, note_id: &Uuid) -> String {
+        format!(".memor/trash/{note_id}.md")
+    }
+
+    /// True iff `rel` names an existing regular file, addressed through the
+    /// vault capability handle. Symlinks, junctions, and other reparse points
+    /// are refused outright: the index tracks regular files only.
+    fn ensure_regular_file(&self, rel: &str) -> Result<bool> {
+        match self.dir.symlink_metadata(rel) {
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(false),
+            Err(e) => Err(e.into()),
+            Ok(md) => {
+                if md.file_type().is_symlink() {
+                    bail!("refusing to operate on symlink: {rel}");
+                }
+                Ok(true)
+            }
+        }
+    }
+
+    /// Require an absent path (creation, move/rename destination, restore target).
+    fn require_absent(&self, rel: &str, what: &str) -> Result<()> {
+        if self.ensure_regular_file(rel)? {
+            bail!("{what} already exists: {rel} (refusing to overwrite)");
+        }
+        Ok(())
+    }
+
+    /// Require an existing regular file (update/delete/move source).
+    fn require_regular(&self, rel: &str) -> Result<()> {
+        if !self.ensure_regular_file(rel)? {
+            bail!("note not found: {rel}");
+        }
+        Ok(())
+    }
+
+    /// Read note bytes through the capability handle (regular files only).
+    fn read_note_bytes(&self, rel: &str) -> Result<Vec<u8>> {
+        self.require_regular(rel)?;
+        Ok(self.dir.read(rel)?)
+    }
+
+    /// Note text through the capability handle (lossy UTF-8, like before).
+    pub fn read_note_text(&self, rel: &str) -> Result<String> {
+        Ok(String::from_utf8_lossy(&self.read_note_bytes(rel)?).to_string())
+    }
+
+    /// Write note bytes through the capability handle (parent dirs created).
+    /// Refuses symlinked destinations even when the caller already checked:
+    /// `write` would otherwise follow a swapped-in link.
+    fn write_note_bytes(&self, rel: &str, content: &[u8]) -> Result<()> {
+        if let Ok(md) = self.dir.symlink_metadata(rel) {
+            if md.file_type().is_symlink() {
+                bail!("refusing to operate on symlink: {rel}");
+            }
+        }
+        if let Some(parent) = std::path::Path::new(rel).parent() {
+            if !parent.as_os_str().is_empty() {
+                self.dir.create_dir_all(parent)?;
+            }
+        }
+        Ok(self.dir.write(rel, content)?)
     }
 
     fn audit(&self, op: &str, note_id: &str, detail: &str) -> Result<()> {
@@ -1139,12 +1221,10 @@ impl Store {
         let rebuilt = self
             .reconstruct_from_chunks(&note_id.to_string())
             .unwrap_or_default();
-        let trash = self.trash_path(note_id);
-        if let Some(parent) = trash.parent() {
-            std::fs::create_dir_all(parent)?;
-        }
+        self.dir.create_dir_all(".memor/trash")?;
         if !rebuilt.is_empty() {
-            std::fs::write(&trash, &rebuilt)?;
+            self.dir
+                .write(self.trash_rel(note_id), rebuilt.as_bytes())?;
         }
         let now = Utc::now().to_rfc3339();
         let rev_id = Uuid::new_v4();
@@ -1294,7 +1374,7 @@ pub struct Status {
 /// against the actual files, the FTS index, the vector store, and trash.
 #[derive(Debug, Clone, serde::Serialize)]
 pub struct DoctorIssue {
-    /// missing-file | untracked-file | fts-drift | trash-missing |
+    /// missing-file | untracked-file | symlink | fts-drift | trash-missing |
     /// unrecoverable-delete | vectors-pending
     pub kind: String,
     pub path: String,
@@ -1314,19 +1394,39 @@ impl Store {
         let mut issues = Vec::new();
 
         // 1. Indexed but missing on disk (and not tombstoned).
+        // Symlink/junction in place of a note is a distinct error: links
+        // are never indexed, so the catalog entry is stale either way.
         let live: Vec<(String, String)> = self
             .conn
             .prepare("SELECT id, path FROM notes WHERE deleted = 0")?
             .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?
             .collect::<std::result::Result<Vec<_>, _>>()?;
         for (id, path) in &live {
-            if !self.vault_root.join(path).exists() {
-                issues.push(DoctorIssue {
-                    kind: "missing-file".into(),
-                    path: path.clone(),
-                    detail: format!("note {id} indexed but absent on disk; run scan to tombstone"),
-                    severity: "error".into(),
-                });
+            match self.dir.symlink_metadata(path) {
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                    issues.push(DoctorIssue {
+                        kind: "missing-file".into(),
+                        path: path.clone(),
+                        detail: format!(
+                            "note {id} indexed but absent on disk; run scan to tombstone"
+                        ),
+                        severity: "error".into(),
+                    });
+                }
+                Err(e) => {
+                    tracing::warn!("doctor skipping {path}: {e:#}");
+                }
+                Ok(md) if md.file_type().is_symlink() => {
+                    issues.push(DoctorIssue {
+                        kind: "symlink".into(),
+                        path: path.clone(),
+                        detail: format!(
+                            "note {id} is a symlink; links are never indexed — replace with a regular file or delete, then scan"
+                        ),
+                        severity: "error".into(),
+                    });
+                }
+                Ok(_) => {}
             }
         }
 
@@ -1379,13 +1479,8 @@ impl Store {
             .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?
             .collect::<std::result::Result<Vec<_>, _>>()?;
         for (id, path) in &tombs {
-            let trash_exists = self
-                .vault_root
-                .join(".memor")
-                .join("trash")
-                .join(format!("{id}.md"))
-                .exists();
-            if trash_exists {
+            let trash_rel = format!(".memor/trash/{id}.md");
+            if self.dir.try_exists(&trash_rel).unwrap_or(false) {
                 continue;
             }
             let chunked: i64 = self.conn.query_row(
@@ -1484,6 +1579,8 @@ fn collect_markdown_files(root: &Path) -> Vec<std::path::PathBuf> {
         .follow_links(false)
         .into_iter()
         .filter_map(|e| e.ok())
+        // Never descend into or index symlinks/junctions: regular files only.
+        .filter(|e| !e.file_type().is_symlink())
         .map(|e| e.into_path())
         .filter(|p| {
             p.extension()
@@ -1721,6 +1818,81 @@ mod tests {
             "{:?}",
             report.issues
         );
+    }
+
+    #[cfg(windows)]
+    fn try_symlink_file(original: &std::path::Path, link: &std::path::Path) -> bool {
+        std::os::windows::fs::symlink_file(original, link).is_ok()
+    }
+
+    #[cfg(not(windows))]
+    fn try_symlink_file(original: &std::path::Path, link: &std::path::Path) -> bool {
+        std::os::unix::fs::symlink(original, link).is_ok()
+    }
+
+    #[test]
+    fn scan_never_follows_symlinks() {
+        let outside = tempfile::tempdir().expect("tempdir");
+        let secret = outside.path().join("secret.md");
+        std::fs::write(&secret, "# Secret\n\nMARKER-never-index-this\n").unwrap();
+
+        let (_tmp, mut store) = test_store("vault-sym");
+        let link = store.vault_root.join("link.md");
+        if !try_symlink_file(&secret, &link) {
+            eprintln!("SKIP: cannot create symlinks (need privilege/developer mode)");
+            return;
+        }
+        store
+            .create_note("real.md", "# Real\n\nordinary\n")
+            .unwrap();
+        let (changed, _) = store.scan().unwrap();
+        // The symlink is skipped, not indexed; only the real note counts.
+        assert!(store.read_note_by_path("link.md").unwrap().is_none());
+        assert!(
+            store
+                .fts_search("MARKER-never-index-this", 10)
+                .unwrap()
+                .is_empty()
+        );
+        assert_eq!(changed, 1);
+    }
+
+    #[test]
+    fn crud_refuses_symlinked_paths() {
+        let outside = tempfile::tempdir().expect("tempdir");
+        let secret = outside.path().join("secret.md");
+        std::fs::write(&secret, "# Secret\n\nnothing\n").unwrap();
+
+        let (_tmp, mut store) = test_store("vault-sym2");
+        store.create_note("v.md", "# V\n\nbody\n").unwrap();
+        // Swap the note file for a symlink pointing outside.
+        std::fs::remove_file(store.vault_root.join("v.md")).unwrap();
+        if !try_symlink_file(&secret, &store.vault_root.join("v.md")) {
+            eprintln!("SKIP: cannot create symlinks (need privilege/developer mode)");
+            return;
+        }
+        assert!(store.read_note_by_path("v.md").unwrap().is_none());
+        let rev = store
+            .conn
+            .query_row(
+                "SELECT revision_id FROM notes WHERE path = 'v.md'",
+                [],
+                |r| r.get::<_, String>(0),
+            )
+            .unwrap();
+        assert!(store.update_note("v.md", "x", &rev, None).is_err());
+        assert!(store.delete_note("v.md", &rev, true, None).is_err());
+        // Doctor flags it distinctly from a plain missing file.
+        let report = store.doctor().unwrap();
+        assert!(
+            report.issues.iter().any(|i| i.kind == "symlink"),
+            "{:?}",
+            report.issues
+        );
+        // And a rescan tombstones it (recoverable) instead of indexing the target.
+        store.scan().unwrap();
+        assert!(store.read_note_by_path("v.md").unwrap().is_none());
+        assert!(store.restore_note("v.md").is_ok());
     }
 
     #[test]
