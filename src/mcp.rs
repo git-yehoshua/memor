@@ -11,9 +11,29 @@ use rmcp::model::{CallToolResult, ContentBlock};
 use rmcp::{ErrorData as McpError, ServerHandler, schemars, tool, tool_handler, tool_router};
 use std::path::PathBuf;
 
+/// Tools that mutate vault content. Hidden from `tools/list` and rejected
+/// by `tools/call` when the server runs with `--read-only`.
+pub const MUTATING_TOOLS: [&str; 5] = [
+    "create_note",
+    "update_note",
+    "move_note",
+    "delete_note",
+    "restore_note",
+];
+
+/// True if the named tool mutates vault content.
+pub fn is_mutating_tool(name: &str) -> bool {
+    MUTATING_TOOLS.contains(&name)
+}
+
 #[derive(Clone)]
 pub struct MemorService {
     pub vault_root: PathBuf,
+    /// When true, the 5 mutating tools are hidden from `tools/list` and
+    /// rejected by `tools/call` with a structured JSON-RPC error.
+    /// This is enforced server-side, so it holds regardless of harness
+    /// (OpenCode `tools` map) configuration.
+    pub read_only: bool,
     /// Warm embedding model shared across requests (HTTP service). None =
     /// load per call (stdio) or embeddings unavailable.
     #[cfg(feature = "embed")]
@@ -77,9 +97,16 @@ impl MemorService {
     pub fn new(vault_root: PathBuf) -> Self {
         Self {
             vault_root,
+            read_only: false,
             #[cfg(feature = "embed")]
             warm: None,
         }
+    }
+
+    /// Builder: enable/disable read-only mode (hides + rejects mutators).
+    pub fn with_read_only(mut self, read_only: bool) -> Self {
+        self.read_only = read_only;
+        self
     }
 
     /// Build a service with a pre-loaded embedding model (fails if the model
@@ -88,6 +115,7 @@ impl MemorService {
     pub fn with_warm_embedder(vault_root: PathBuf) -> anyhow::Result<Self> {
         Ok(Self {
             vault_root,
+            read_only: false,
             warm: Some(WarmEmbedder::spawn()?),
         })
     }
@@ -449,7 +477,106 @@ impl MemorService {
 }
 
 #[tool_handler(name = "memor", version = "0.1.0")]
-impl ServerHandler for MemorService {}
+impl ServerHandler for MemorService {
+    async fn list_tools(
+        &self,
+        _request: Option<rmcp::model::PaginatedRequestParams>,
+        context: rmcp::service::RequestContext<rmcp::RoleServer>,
+    ) -> Result<rmcp::model::ListToolsResult, McpError> {
+        let supports_cache_hints = context.protocol_version().is_some_and(|version| {
+            version >= rmcp::model::ProtocolVersion::V_2026_07_28
+        });
+        let mut tools = Self::tool_router().list_all();
+        if self.read_only {
+            tools.retain(|t| !is_mutating_tool(t.name.as_ref()));
+        }
+        Ok(rmcp::model::ListToolsResult {
+            result_type: Some(rmcp::model::ResultType::COMPLETE),
+            tools,
+            meta: None,
+            next_cursor: None,
+            ttl_ms: supports_cache_hints.then_some(0),
+            cache_scope: supports_cache_hints.then_some(rmcp::model::CacheScope::Public),
+        })
+    }
+
+    fn get_tool(&self, name: &str) -> Option<rmcp::model::Tool> {
+        if self.read_only && is_mutating_tool(name) {
+            return None;
+        }
+        Self::tool_router().get(name).cloned()
+    }
+
+    async fn call_tool(
+        &self,
+        request: rmcp::model::CallToolRequestParams,
+        context: rmcp::service::RequestContext<rmcp::RoleServer>,
+    ) -> Result<rmcp::model::CallToolResponse, McpError> {
+        if self.read_only && is_mutating_tool(request.name.as_ref()) {
+            return Err(McpError::invalid_params(
+                format!(
+                    "tool '{}' is disabled in read-only mode",
+                    request.name.as_ref()
+                ),
+                None,
+            ));
+        }
+        let tcc = rmcp::handler::server::tool::ToolCallContext::new(self, request, context);
+        Self::tool_router().call(tcc).await
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn mutating_tool_set_is_complete() {
+        assert_eq!(MUTATING_TOOLS.len(), 5);
+        for t in [
+            "create_note",
+            "update_note",
+            "move_note",
+            "delete_note",
+            "restore_note",
+        ] {
+            assert!(is_mutating_tool(t), "{t} must be classified mutating");
+        }
+        for t in [
+            "search",
+            "read_note",
+            "read_section",
+            "status",
+            "list_notes",
+            "scan_vault",
+            "get_backlinks",
+            "initialize_vault",
+        ] {
+            assert!(!is_mutating_tool(t), "{t} must stay visible in read-only");
+        }
+    }
+
+    #[test]
+    fn read_only_hides_mutators_from_router_view() {
+        // Mirrors the `list_tools` retain logic: 13 total, 8 visible read-only.
+        let all = MemorService::tool_router().list_all();
+        assert_eq!(all.len(), 13, "normal mode must list all 13 tools");
+        let visible: Vec<_> = all
+            .iter()
+            .filter(|t| !is_mutating_tool(t.name.as_ref()))
+            .collect();
+        assert_eq!(visible.len(), 8);
+        for t in &visible {
+            assert!(!is_mutating_tool(t.name.as_ref()));
+        }
+        // get_tool gate
+        let ro = MemorService::new(std::path::PathBuf::from("dummy")).with_read_only(true);
+        assert!(ro.get_tool("create_note").is_none());
+        assert!(ro.get_tool("search").is_some());
+        let rw = MemorService::new(std::path::PathBuf::from("dummy"));
+        assert!(rw.get_tool("create_note").is_some());
+    }
+}
 
 /// Hybrid search shared by the MCP tools: warm embedder when present,
 /// per-call model load otherwise (embed build), else FTS5-only.

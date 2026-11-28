@@ -8,6 +8,16 @@
   reparse points are refused at resolve time, skipped by scan, and reported
   by `doctor` (`symlink`); a replaced note is tombstoned, never followed.
 - `brain serve` + `brain watch` compose on one vault (WAL concurrency).
+- Read-only mode (`brain mcp --read-only`, `brain serve --read-only`):
+  enforced server-side in `MemorService` (`read_only` flag). The 5
+  mutators (`create/update/move/delete/restore_note`, see
+  `MUTATING_TOOLS` in `src/mcp.rs`) are removed from `tools/list`
+  (and `get_tool` returns `None`) and direct `tools/call` fails with a
+  structured `-32602` error. Both transports share the same `MemorService`
+  (`stdio` via `serve()`, HTTP via `StreamableHttpService` template
+  clone), so one flag covers both. OpenCode/harness `tools` maps remain
+  useful as a second layer (defense in depth) but are not the enforcement
+  point.
 
 ```text
 Markdown files (canonical)

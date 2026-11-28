@@ -20,6 +20,8 @@ pub struct ServeConfig {
     pub port: u16,
     pub token: Option<String>,
     pub allow_remote: bool,
+    /// When true, the 5 mutating MCP tools are hidden and rejected server-side.
+    pub read_only: bool,
 }
 
 /// Resolve and validate the bind address.
@@ -149,23 +151,24 @@ async fn guard_middleware(
 /// Run the persistent MCP service until Ctrl-C.
 pub async fn serve_http(root: std::path::PathBuf, cfg: &ServeConfig) -> Result<()> {
     let addr = resolve_bind_addr(cfg)?;
+    let read_only = cfg.read_only;
     let template = {
         #[cfg(feature = "embed")]
         {
             match MemorService::with_warm_embedder(root.clone()) {
                 Ok(s) => {
                     tracing::info!("embedder warmed for persistent service");
-                    s
+                    s.with_read_only(read_only)
                 }
                 Err(err) => {
                     tracing::warn!("warm embedder unavailable, FTS-only service: {err:#}");
-                    MemorService::new(root.clone())
+                    MemorService::new(root.clone()).with_read_only(read_only)
                 }
             }
         }
         #[cfg(not(feature = "embed"))]
         {
-            MemorService::new(root.clone())
+            MemorService::new(root.clone()).with_read_only(read_only)
         }
     };
 
@@ -204,6 +207,7 @@ mod tests {
             port: 8931,
             token: token.map(|s| s.into()),
             allow_remote,
+            read_only: false,
         }
     }
 

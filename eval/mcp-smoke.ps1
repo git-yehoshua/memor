@@ -50,5 +50,41 @@ $searchText = ($resp["3"].result.content | ForEach-Object { $_.text }) -join "`n
 Check "search returns garden.md" ($searchText -match "projects/garden\.md")
 $statusText = ($resp["4"].result.content | ForEach-Object { $_.text }) -join "`n"
 Check "status returns note counts" ($statusText -match '"notes"')
+
+# --- Read-only mode: mutators hidden + rejected, readers unaffected ---
+$inRo = Join-Path $tmp "in-ro.jsonl"
+$outRo = Join-Path $tmp "out-ro.jsonl"
+Remove-Item $outRo -ErrorAction SilentlyContinue
+@(
+    '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-11-25","capabilities":{},"clientInfo":{"name":"smoke","version":"0.0.0"}}}'
+    '{"jsonrpc":"2.0","method":"notifications/initialized"}'
+    '{"jsonrpc":"2.0","id":2,"method":"tools/list","params":{}}'
+    '{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"search","arguments":{"query":"roses pruning","limit":3}}}'
+    '{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"create_note","arguments":{"path":"notes/should-not-exist.md","content":"x"}}}'
+) | Set-Content $inRo
+
+$pRo = Start-Process -FilePath (Join-Path $root "target\debug\brain.exe") `
+    -ArgumentList "--vault `"$vault`" mcp --read-only" `
+    -RedirectStandardInput $inRo -RedirectStandardOutput $outRo `
+    -NoNewWindow -PassThru
+$pRo.WaitForExit(30000) | Out-Null
+if (-not $pRo.HasExited) { Stop-Process -Id $pRo.Id -Force }
+
+$roLines = Get-Content $outRo | Where-Object { $_.Trim() -ne "" }
+$ro = @{}
+foreach ($l in $roLines) {
+    try { $m = $l | ConvertFrom-Json } catch { continue }
+    if ($null -ne $m.id) { $ro[$m.id.ToString()] = $m }
+}
+$roTools = @($ro["2"].result.tools | ForEach-Object { $_.name })
+Check "read-only lists 8 tools" ($roTools.Count -eq 8)
+foreach ($t in @("create_note", "update_note", "move_note", "delete_note", "restore_note")) {
+    Check "read-only hides $t" (-not ($roTools -contains $t))
+}
+Check "read-only keeps search" ($roTools -contains "search")
+$roSearch = ($ro["3"].result.content | ForEach-Object { $_.text }) -join "`n"
+Check "read-only search still works" ($roSearch -match "projects/garden\.md")
+$roErr = $ro["4"].error
+Check "read-only create_note rejected (structured error)" ($null -ne $roErr -and $roErr.message -match "read-only")
 if ($fail -gt 0) { exit 1 }
 Write-Host "MCP stdio smoke: all green ($($lines.Count) response lines)"

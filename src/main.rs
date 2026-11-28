@@ -70,6 +70,9 @@ enum Cmd {
         /// Explicit opt-in to non-loopback binds (requires --token).
         #[arg(long, default_value_t = false)]
         allow_remote: bool,
+        /// Hide + reject the 5 mutating MCP tools server-side.
+        #[arg(long, default_value_t = false)]
+        read_only: bool,
     },
     /// Read a note by vault-relative path.
     Read { path: String },
@@ -133,7 +136,11 @@ enum Cmd {
     /// Restore a deleted note.
     Restore { path: String },
     /// Run the MCP server over stdio.
-    Mcp,
+    Mcp {
+        /// Hide + reject the 5 mutating MCP tools server-side.
+        #[arg(long, default_value_t = false)]
+        read_only: bool,
+    },
 }
 
 fn vault_root(cli_vault: Option<PathBuf>) -> Result<PathBuf> {
@@ -281,11 +288,11 @@ async fn main() -> Result<()> {
                 anyhow::bail!("validate found {} error(s)", errors.len());
             }
         }
-        Cmd::Mcp => {
+        Cmd::Mcp { read_only } => {
             use memor::mcp::MemorService;
             use rmcp::{ServiceExt, transport::stdio};
 
-            let service = MemorService::new(root);
+            let service = MemorService::new(root).with_read_only(read_only);
             let server = service.serve(stdio()).await?;
             server.waiting().await?;
         }
@@ -381,12 +388,14 @@ async fn main() -> Result<()> {
             port,
             token,
             allow_remote,
+            read_only,
         } => {
             let cfg = memor::service::ServeConfig {
                 bind_ip: bind,
                 port,
                 token,
                 allow_remote,
+                read_only,
             };
             memor::service::serve_http(root, &cfg).await?;
         }

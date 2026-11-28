@@ -77,11 +77,69 @@ try {
     } catch {
         Check "evil Origin rejected" ($_.Exception.Response.StatusCode.value__ -eq 403)
     }
+
+    # 5. Normal-mode tools/list still exposes all 13 (guard against regressions).
+    $rList = Post '{"jsonrpc":"2.0","id":10,"method":"tools/list","params":{}}' @{ "Mcp-Session-Id" = $session }
+    $listMsg = RpcData $rList
+    $names = @($listMsg.result.tools | ForEach-Object { $_.name })
+    Check "normal mode lists 13 tools" ($names.Count -eq 13)
 } finally {
     Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue
 }
 if ($fail -gt 0) { exit 1 }
 Write-Host "HTTP smoke: all green"
+
+# --- Read-only mode on a third instance ---
+$port3 = 8939
+$base3 = "http://127.0.0.1:$port3/mcp"
+$p3 = Start-Process -FilePath (Join-Path $root "target\debug\brain.exe") `
+    -ArgumentList "--vault `"$vault`" serve --port $port3 --read-only" `
+    -RedirectStandardOutput "$PWD\http-smoke-ro.log" -NoNewWindow -PassThru
+try {
+    $up3 = $false
+    for ($i = 0; $i -lt 60 -and -not $up3; $i++) {
+        Start-Sleep -Milliseconds 500
+        try {
+            $tcp = New-Object Net.Sockets.TcpClient
+            $iar = $tcp.BeginConnect("127.0.0.1", $port3, $null, $null)
+            $up3 = $iar.AsyncWaitHandle.WaitOne(300)
+            $tcp.Close()
+        } catch { $up3 = $false }
+    }
+    Check "read-only server boots" $up3
+    function Post3($body, $extraHeaders = @{}) {
+        $h = @{ Accept = "application/json, text/event-stream" } + $extraHeaders
+        Invoke-WebRequest -Method Post -Uri $base3 -Headers $h -Body $body -ContentType "application/json" -UseBasicParsing
+    }
+    function RpcData3($resp) {
+        $data = @($resp.Content -split "`n" | Where-Object { $_ -match "^data: " } | ForEach-Object { $_ -replace "^data: ", "" })
+        if ($data.Count -eq 0) { return $null }
+        $data[-1] | ConvertFrom-Json
+    }
+    $init3 = '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-11-25","capabilities":{},"clientInfo":{"name":"http-smoke-ro","version":"0.0.0"}}}'
+    $r1 = Post3 $init3
+    $sess3 = $r1.Headers["Mcp-Session-Id"]; if ($sess3 -is [array]) { $sess3 = $sess3[0] }
+    Check "read-only initialize ok + session" ($r1.StatusCode -eq 200 -and $sess3)
+    Invoke-WebRequest -Method Post -Uri $base3 -Headers @{ Accept = "application/json, text/event-stream"; "Mcp-Session-Id" = $sess3 } `
+        -Body '{"jsonrpc":"2.0","method":"notifications/initialized"}' -ContentType "application/json" -UseBasicParsing | Out-Null
+    $rL = Post3 '{"jsonrpc":"2.0","id":2,"method":"tools/list","params":{}}' @{ "Mcp-Session-Id" = $sess3 }
+    $lm = RpcData3 $rL
+    $roNames = @($lm.result.tools | ForEach-Object { $_.name })
+    Check "read-only lists 8 tools" ($roNames.Count -eq 8)
+    Check "read-only hides create_note" (-not ($roNames -contains "create_note"))
+    Check "read-only hides delete_note" (-not ($roNames -contains "delete_note"))
+    $rS = Post3 '{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"search","arguments":{"query":"roses pruning","limit":3}}}' @{ "Mcp-Session-Id" = $sess3 }
+    $sm = RpcData3 $rS
+    $stext = ($sm.result.content | ForEach-Object { $_.text }) -join "`n"
+    Check "read-only search still works" ($stext -match "projects/garden\.md")
+    $rM = Post3 '{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"create_note","arguments":{"path":"notes/should-not-exist.md","content":"x"}}}' @{ "Mcp-Session-Id" = $sess3 }
+    $mm = RpcData3 $rM
+    Check "read-only create_note rejected (structured error)" ($null -ne $mm.error -and $mm.error.message -match "read-only")
+} finally {
+    Stop-Process -Id $p3.Id -Force -ErrorAction SilentlyContinue
+}
+if ($fail -gt 0) { exit 1 }
+Write-Host "HTTP read-only smoke: all green"
 
 # --- Token auth on a second instance (M4 hardening proof) ---
 $port2 = 8938
