@@ -17,6 +17,12 @@ pub struct Note {
     pub revision_id: Uuid,
     pub updated_at: DateTime<Utc>,
     pub deleted: bool,
+    /// From YAML front matter (`tags:`); empty when absent.
+    #[serde(default)]
+    pub tags: Vec<String>,
+    /// From YAML front matter (`aliases:`); empty when absent.
+    #[serde(default)]
+    pub aliases: Vec<String>,
 }
 
 /// Every mutation creates a revision. Updates require an expected

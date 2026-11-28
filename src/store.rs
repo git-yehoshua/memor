@@ -19,6 +19,9 @@ pub struct Store {
     vault_root: std::path::PathBuf,
 }
 
+/// Current catalog schema version, recorded in `meta` for future migrations.
+pub const SCHEMA_VERSION: &str = "1";
+
 impl Store {
     pub fn open(vault: &Vault) -> Result<Self> {
         register_vec_extension();
@@ -111,7 +114,22 @@ impl Store {
                 key TEXT PRIMARY KEY,
                 value TEXT NOT NULL
             );
+            CREATE TABLE IF NOT EXISTS tags (
+                note_id TEXT NOT NULL,
+                tag TEXT NOT NULL,
+                PRIMARY KEY (note_id, tag)
+            );
+            CREATE TABLE IF NOT EXISTS aliases (
+                note_id TEXT NOT NULL,
+                alias TEXT NOT NULL,
+                PRIMARY KEY (note_id, alias)
+            );
             "#,
+        )?;
+        // Schema version for future migrations (design doc: model + schema versions).
+        self.conn.execute(
+            "INSERT OR IGNORE INTO meta (key, value) VALUES ('schema_version', ?1)",
+            params![SCHEMA_VERSION],
         )?;
         Ok(())
     }
@@ -293,6 +311,28 @@ impl Store {
                 params![note_id.to_string(), dest],
             )?;
         }
+        // Front-matter tags/aliases (storage only; chunk text is untouched).
+        let fm = crate::markdown::parse_front_matter(text);
+        tx.execute(
+            "DELETE FROM tags WHERE note_id = ?1",
+            params![note_id.to_string()],
+        )?;
+        tx.execute(
+            "DELETE FROM aliases WHERE note_id = ?1",
+            params![note_id.to_string()],
+        )?;
+        for tag in &fm.tags {
+            tx.execute(
+                "INSERT OR IGNORE INTO tags (note_id, tag) VALUES (?1, ?2)",
+                params![note_id.to_string(), tag],
+            )?;
+        }
+        for alias in &fm.aliases {
+            tx.execute(
+                "INSERT OR IGNORE INTO aliases (note_id, alias) VALUES (?1, ?2)",
+                params![note_id.to_string(), alias],
+            )?;
+        }
         for c in &chunks {
             let heading = serde_json::to_string(&c.heading_path)?;
             tx.execute(
@@ -311,7 +351,7 @@ impl Store {
 
     pub fn rebuild(&mut self) -> Result<(usize, usize)> {
         self.conn.execute_batch(
-            "DELETE FROM chunks_fts; DELETE FROM chunks; DELETE FROM revisions; DELETE FROM notes; DELETE FROM tombstones; DELETE FROM links;",
+            "DELETE FROM chunks_fts; DELETE FROM chunks; DELETE FROM revisions; DELETE FROM notes; DELETE FROM tombstones; DELETE FROM links; DELETE FROM tags; DELETE FROM aliases;",
         )?;
         let out = self.scan()?;
         self.audit("rebuild", "", "full index rebuild from Markdown")?;
@@ -320,7 +360,10 @@ impl Store {
 
     pub fn list_notes(&self, limit: usize) -> Result<Vec<Note>> {
         let mut stmt = self.conn.prepare(
-            "SELECT id, path, title, content_hash, revision_id, updated_at, deleted FROM notes WHERE deleted = 0 ORDER BY path LIMIT ?1",
+            "SELECT id, path, title, content_hash, revision_id, updated_at, deleted,
+                    (SELECT GROUP_CONCAT(tag, char(9)) FROM tags t WHERE t.note_id = notes.id),
+                    (SELECT GROUP_CONCAT(alias, char(9)) FROM aliases a WHERE a.note_id = notes.id)
+             FROM notes WHERE deleted = 0 ORDER BY path LIMIT ?1",
         )?;
         let rows = stmt.query_map(params![limit as i64], |r| {
             let id: String = r.get(0)?;
@@ -336,6 +379,8 @@ impl Store {
                     .parse()
                     .unwrap_or_else(|_| Utc::now()),
                 deleted: r.get::<_, i64>(6)? != 0,
+                tags: split_list(r.get::<_, Option<String>>(7)?),
+                aliases: split_list(r.get::<_, Option<String>>(8)?),
             })
         })?;
         rows.collect::<std::result::Result<Vec<_>, _>>()
@@ -343,15 +388,28 @@ impl Store {
     }
 
     pub fn read_note_by_path(&self, rel: &str) -> Result<Option<(Note, String)>> {
-        let row: Option<(String, String, String, String, String)> = self
-            .conn
-            .query_row(
-                "SELECT id, title, content_hash, revision_id, updated_at FROM notes WHERE path = ?1 AND deleted = 0",
-                params![rel],
-                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)),
-            )
-            .ok();
-        let Some((id, title, hash, rev, updated)) = row else {
+        let row: Option<NoteRowByPath> = self
+                .conn
+                .query_row(
+                    "SELECT id, title, content_hash, revision_id, updated_at,
+                        (SELECT GROUP_CONCAT(tag, char(9)) FROM tags t WHERE t.note_id = notes.id),
+                        (SELECT GROUP_CONCAT(alias, char(9)) FROM aliases a WHERE a.note_id = notes.id)
+                     FROM notes WHERE path = ?1 AND deleted = 0",
+                    params![rel],
+                    |r| {
+                        Ok((
+                            r.get(0)?,
+                            r.get(1)?,
+                            r.get(2)?,
+                            r.get(3)?,
+                            r.get(4)?,
+                            r.get(5)?,
+                            r.get(6)?,
+                        ))
+                    },
+                )
+                .ok();
+        let Some((id, title, hash, rev, updated, tags, aliases)) = row else {
             return Ok(None);
         };
         let abs = self.vault_root.join(rel);
@@ -365,6 +423,8 @@ impl Store {
                 revision_id: Uuid::parse_str(&rev).unwrap_or_else(|_| Uuid::nil()),
                 updated_at: updated.parse().unwrap_or_else(|_| Utc::now()),
                 deleted: false,
+                tags: split_list(tags),
+                aliases: split_list(aliases),
             },
             text,
         )))
@@ -441,14 +501,35 @@ impl Store {
         let links: i64 = self
             .conn
             .query_row("SELECT COUNT(*) FROM links", [], |r| r.get(0))?;
+        let schema_version: String = self
+            .conn
+            .query_row(
+                "SELECT value FROM meta WHERE key = 'schema_version'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap_or_else(|_| SCHEMA_VERSION.to_string());
         Ok(Status {
             notes: notes as usize,
             chunks: chunks as usize,
             revisions: revisions as usize,
             deleted: deleted as usize,
             links: links as usize,
-            db_size_bytes: 0,
+            db_size_bytes: self.db_bytes(),
+            schema_version,
         })
+    }
+
+    /// On-disk size of the derived database (main + WAL + SHM).
+    fn db_bytes(&self) -> u64 {
+        let base = self.vault_root.join(".memor").join("memor.db");
+        let wal = base.with_extension("db-wal");
+        let shm = base.with_extension("db-shm");
+        [base, wal, shm]
+            .iter()
+            .filter_map(|p| std::fs::metadata(p).ok())
+            .map(|m| m.len())
+            .sum()
     }
 
     fn count_chunks(&self) -> Result<usize> {
@@ -716,6 +797,53 @@ impl Store {
             .context("backlinks")
     }
 
+    /// Operation history (newest first), optionally filtered by op name.
+    /// This is the read surface for the audit records required by §10.
+    pub fn audit_log(&self, limit: usize, op: Option<&str>) -> Result<Vec<AuditEntry>> {
+        let row = |r: &rusqlite::Row| {
+            Ok(AuditEntry {
+                id: r.get(0)?,
+                created_at: r.get(1)?,
+                op: r.get(2)?,
+                note_id: r.get(3)?,
+                detail: r.get(4)?,
+            })
+        };
+        if let Some(op) = op {
+            let mut stmt = self.conn.prepare(
+                "SELECT id, created_at, op, note_id, detail FROM audit WHERE op = ?1 ORDER BY id DESC LIMIT ?2",
+            )?;
+            let rows = stmt.query_map(params![op, limit as i64], row)?;
+            rows.collect::<std::result::Result<Vec<_>, _>>()
+                .context("audit log")
+        } else {
+            let mut stmt = self.conn.prepare(
+                "SELECT id, created_at, op, note_id, detail FROM audit ORDER BY id DESC LIMIT ?1",
+            )?;
+            let rows = stmt.query_map(params![limit as i64], row)?;
+            rows.collect::<std::result::Result<Vec<_>, _>>()
+                .context("audit log")
+        }
+    }
+
+    /// Deleted notes with tombstones (newest first) so restores are
+    /// discoverable without knowing the exact path.
+    pub fn list_deleted(&self, limit: usize) -> Result<Vec<DeletedNote>> {
+        let mut stmt = self.conn.prepare(
+            "SELECT note_id, previous_path, deleted_at, reason FROM tombstones ORDER BY deleted_at DESC LIMIT ?1",
+        )?;
+        let rows = stmt.query_map(params![limit as i64], |r| {
+            Ok(DeletedNote {
+                note_id: r.get(0)?,
+                path: r.get(1)?,
+                deleted_at: r.get(2)?,
+                reason: r.get(3)?,
+            })
+        })?;
+        rows.collect::<std::result::Result<Vec<_>, _>>()
+            .context("deleted notes")
+    }
+
     // ---------------- vector search (embed feature) ----------------
 
     /// Number of chunks with stored vectors (0 when never embedded).
@@ -939,15 +1067,29 @@ impl Store {
     }
 
     fn live_note(&self, id: &str) -> Result<Option<Note>> {
-        let row: Option<(String, String, String, String, String, String)> = self
+        let row: Option<NoteRowById> = self
             .conn
             .query_row(
-                "SELECT id, path, title, content_hash, revision_id, updated_at FROM notes WHERE id = ?1 AND deleted = 0",
+                "SELECT id, path, title, content_hash, revision_id, updated_at,
+                    (SELECT GROUP_CONCAT(tag, char(9)) FROM tags t WHERE t.note_id = notes.id),
+                    (SELECT GROUP_CONCAT(alias, char(9)) FROM aliases a WHERE a.note_id = notes.id)
+                 FROM notes WHERE id = ?1 AND deleted = 0",
                 params![id],
-                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?)),
+                |r| {
+                    Ok((
+                        r.get(0)?,
+                        r.get(1)?,
+                        r.get(2)?,
+                        r.get(3)?,
+                        r.get(4)?,
+                        r.get(5)?,
+                        r.get(6)?,
+                        r.get(7)?,
+                    ))
+                },
             )
             .ok();
-        let Some((id, path, title, hash, rev, updated)) = row else {
+        let Some((id, path, title, hash, rev, updated, tags, aliases)) = row else {
             return Ok(None);
         };
         Ok(Some(Note {
@@ -958,6 +1100,8 @@ impl Store {
             revision_id: Uuid::parse_str(&rev).unwrap_or_else(|_| Uuid::nil()),
             updated_at: updated.parse().unwrap_or_else(|_| Utc::now()),
             deleted: false,
+            tags: split_list(tags),
+            aliases: split_list(aliases),
         }))
     }
 
@@ -1045,6 +1189,29 @@ struct NoteRow {
     revision_id: String,
 }
 
+/// Full note row incl. aggregated tags/aliases (by path lookup).
+type NoteRowByPath = (
+    String,
+    String,
+    String,
+    String,
+    String,
+    Option<String>,
+    Option<String>,
+);
+
+/// Full note row incl. aggregated tags/aliases (by id lookup).
+type NoteRowById = (
+    String,
+    String,
+    String,
+    String,
+    String,
+    String,
+    Option<String>,
+    Option<String>,
+);
+
 /// Returned (as an error) when an update/delete expected-revision check fails.
 /// Nothing is written; the caller can re-read and retry with the current revision.
 #[derive(Debug, Clone)]
@@ -1074,6 +1241,23 @@ pub struct Backlink {
     pub title: String,
 }
 
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct AuditEntry {
+    pub id: i64,
+    pub created_at: String,
+    pub op: String,
+    pub note_id: String,
+    pub detail: String,
+}
+
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct DeletedNote {
+    pub note_id: String,
+    pub path: String,
+    pub deleted_at: String,
+    pub reason: Option<String>,
+}
+
 /// Defense-in-depth path check inside the store (callers validate via Vault first).
 fn check_rel(rel: &str) -> Result<()> {
     if rel.is_empty() || rel.starts_with('/') || rel.starts_with('\\') {
@@ -1101,6 +1285,7 @@ pub struct Status {
     pub deleted: usize,
     pub links: usize,
     pub db_size_bytes: u64,
+    pub schema_version: String,
 }
 
 /// Stale-index and consistency diagnostics (M3): compares the catalog
@@ -1305,6 +1490,16 @@ fn collect_markdown_files(root: &Path) -> Vec<std::path::PathBuf> {
                 .unwrap_or(false)
         })
         .collect()
+}
+
+/// Split a GROUP_CONCAT tab-joined list back into sorted values.
+fn split_list(joined: Option<String>) -> Vec<String> {
+    let Some(s) = joined else {
+        return Vec::new();
+    };
+    let mut v: Vec<String> = s.split('\t').map(|t| t.to_string()).collect();
+    v.sort();
+    v
 }
 
 fn sanitize_fts_query(q: &str) -> Option<String> {
@@ -1537,6 +1732,70 @@ mod tests {
         assert!(store.read_note_by_path("gone.md").unwrap().is_none());
         let restored = store.restore_note("gone.md").unwrap();
         assert_eq!(restored.path, "gone.md");
+    }
+
+    #[test]
+    fn tags_and_aliases_roundtrip() {
+        let (_tmp, mut store) = test_store("vault8");
+        store
+            .create_note(
+                "t.md",
+                "---\ntags: [rust, notes]\naliases:\n  - Memory\n---\n\n# T\n\nbody\n",
+            )
+            .unwrap();
+        let notes = store.list_notes(10).unwrap();
+        assert_eq!(notes.len(), 1);
+        assert_eq!(notes[0].tags, vec!["notes".to_string(), "rust".to_string()]);
+        assert_eq!(notes[0].aliases, vec!["Memory".to_string()]);
+
+        let (note, _) = store.read_note_by_path("t.md").unwrap().unwrap();
+        assert_eq!(note.tags.len(), 2);
+
+        // Updating away the front matter clears tags.
+        let rev = note.revision_id.to_string();
+        store
+            .update_note("t.md", "# T\n\nplain\n", &rev, None)
+            .unwrap();
+        let (note, _) = store.read_note_by_path("t.md").unwrap().unwrap();
+        assert!(note.tags.is_empty() && note.aliases.is_empty());
+    }
+
+    #[test]
+    fn audit_log_and_deleted_listing() {
+        let (_tmp, mut store) = test_store("vault9");
+        let note = store.create_note("x.md", "# X\n\ny\n").unwrap();
+        let rev = note.revision_id.to_string();
+
+        let log = store.audit_log(10, None).unwrap();
+        assert!(
+            log.iter()
+                .any(|e| e.op == "create" && e.note_id == note.id.to_string())
+        );
+        let creates = store.audit_log(10, Some("create")).unwrap();
+        assert!(!creates.is_empty());
+        assert!(store.audit_log(10, Some("nope")).unwrap().is_empty());
+
+        store.delete_note("x.md", &rev, true, Some("tidy")).unwrap();
+        let dead = store.list_deleted(10).unwrap();
+        assert_eq!(dead.len(), 1);
+        assert_eq!(dead[0].path, "x.md");
+        assert_eq!(dead[0].reason.as_deref(), Some("tidy"));
+
+        store.restore_note("x.md").unwrap();
+        assert!(store.list_deleted(10).unwrap().is_empty());
+        let log = store.audit_log(100, None).unwrap();
+        for op in ["create", "delete", "restore"] {
+            assert!(log.iter().any(|e| e.op == op), "missing {op}");
+        }
+    }
+
+    #[test]
+    fn status_reports_size_and_schema() {
+        let (_tmp, mut store) = test_store("vault10");
+        store.create_note("s.md", "# S\n\nbody\n").unwrap();
+        let st = store.status().unwrap();
+        assert!(st.db_size_bytes > 0, "db size: {}", st.db_size_bytes);
+        assert_eq!(st.schema_version, crate::store::SCHEMA_VERSION);
     }
 
     #[test]

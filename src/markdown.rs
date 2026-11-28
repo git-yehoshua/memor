@@ -337,6 +337,122 @@ fn normalize_link_target(note_dir: &str, raw: &str) -> Option<String> {
     Some(parts.join("/"))
 }
 
+/// Obsidian-compatible YAML front-matter subset: `tags:` / `aliases:`.
+///
+/// Only these two keys are read; everything else is ignored. Accepted shapes:
+///
+/// ```text
+/// ---
+/// tags: [rust, second-brain]
+/// aliases: ["Memory", "Notes"]
+/// ---
+/// ```
+///
+/// and block lists (`tags:` followed by `- item` lines), plus singular
+/// `tag:` / `alias:` forms. Values are trimmed, `#`-prefixes stripped,
+/// deduplicated. Returns empty when no (well-formed) front matter exists.
+/// Chunking intentionally ignores front matter: it stays ordinary text.
+#[derive(Debug, Clone, Default)]
+pub struct FrontMatter {
+    pub tags: Vec<String>,
+    pub aliases: Vec<String>,
+}
+
+pub fn parse_front_matter(text: &str) -> FrontMatter {
+    let mut out = FrontMatter::default();
+    let mut lines = text.lines();
+    if lines.next().map(|l| l.trim()) != Some("---") {
+        return out;
+    }
+    let mut body: Vec<&str> = Vec::new();
+    let mut closed = false;
+    for line in lines.by_ref() {
+        if line.trim() == "---" {
+            closed = true;
+            break;
+        }
+        body.push(line);
+    }
+    if !closed {
+        return FrontMatter::default();
+    }
+
+    let mut i = 0;
+    while i < body.len() {
+        let line = body[i];
+        if let Some((key, value)) = line.split_once(':') {
+            let key = key.trim().to_ascii_lowercase();
+            let value = value.trim();
+            if key == "tags" || key == "tag" {
+                out.tags = parse_string_list(value, &mut i, &body);
+            } else if key == "aliases" || key == "alias" {
+                out.aliases = parse_string_list(value, &mut i, &body);
+            } else {
+                i += 1;
+            }
+        } else {
+            i += 1;
+        }
+    }
+    for list in [&mut out.tags, &mut out.aliases] {
+        list.sort();
+        list.dedup();
+    }
+    out
+}
+
+/// Parse `value` as a flow list (`[a, b]`), a single scalar, or — when empty —
+/// consume following `- item` block lines, advancing `i` past them.
+fn parse_string_list(value: &str, i: &mut usize, body: &[&str]) -> Vec<String> {
+    let mut items = Vec::new();
+    if let Some(inner) = value.strip_prefix('[') {
+        let inner = inner.strip_suffix(']').unwrap_or(inner);
+        for part in inner.split(',') {
+            let item = clean_scalar(part);
+            if !item.is_empty() {
+                items.push(item);
+            }
+        }
+        *i += 1;
+        return items;
+    }
+    if !value.is_empty() {
+        let item = clean_scalar(value);
+        if !item.is_empty() {
+            items.push(item);
+        }
+        *i += 1;
+        return items;
+    }
+    // Block list on following lines.
+    *i += 1;
+    while *i < body.len() {
+        let line = body[*i].trim();
+        if let Some(rest) = line.strip_prefix("- ") {
+            let item = clean_scalar(rest);
+            if !item.is_empty() {
+                items.push(item);
+            }
+            *i += 1;
+        } else if line.starts_with('-') && line.len() > 1 {
+            let item = clean_scalar(&line[1..]);
+            if !item.is_empty() {
+                items.push(item);
+            }
+            *i += 1;
+        } else {
+            break;
+        }
+    }
+    items
+}
+
+fn clean_scalar(s: &str) -> String {
+    let s = s.trim().trim_matches(|c| c == '"' || c == '\'').trim();
+    let s = s.strip_prefix('#').unwrap_or(s).trim();
+    s.to_string()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -374,6 +490,40 @@ mod tests {
                 "notes/sub/sib.md".to_string(),
                 "notes/top.md".to_string(),
             ]
+        );
+    }
+
+    #[test]
+    fn parses_flow_front_matter() {
+        let text = "---\ntags: [rust, second-brain]\naliases: [\"Memory\", Notes]\n---\n\n# T\n";
+        let fm = parse_front_matter(text);
+        assert_eq!(
+            fm.tags,
+            vec!["rust".to_string(), "second-brain".to_string()]
+        );
+        assert_eq!(fm.aliases, vec!["Memory".to_string(), "Notes".to_string()]);
+    }
+
+    #[test]
+    fn parses_block_front_matter() {
+        let text = "---\ntags:\n  - rust\n  - '#quoted'\nalias: Solo\n---\n\n# T\n";
+        let fm = parse_front_matter(text);
+        assert_eq!(fm.tags, vec!["quoted".to_string(), "rust".to_string()]);
+        assert_eq!(fm.aliases, vec!["Solo".to_string()]);
+    }
+
+    #[test]
+    fn rejects_missing_fences() {
+        assert!(parse_front_matter("# T\n\nno fence\n").tags.is_empty());
+        assert!(
+            parse_front_matter("---\ntags: [a]\n# unclosed\n")
+                .tags
+                .is_empty()
+        );
+        assert!(
+            parse_front_matter("---\ntitle: only\n---\n")
+                .aliases
+                .is_empty()
         );
     }
 }

@@ -75,20 +75,34 @@ enum Cmd {
     Read { path: String },
     /// Read one section by heading substring.
     ReadSection { path: String, heading: String },
-    /// List notes.
+    /// List notes (or tombstoned notes with --deleted).
     List {
         #[arg(long, default_value_t = 100)]
         limit: usize,
+        /// List deleted notes (tombstones) instead of live notes.
+        #[arg(long, default_value_t = false)]
+        deleted: bool,
+    },
+    /// List notes linking to a path.
+    Backlinks { path: String },
+    /// Show the operation history (audit log), newest first.
+    Audit {
+        #[arg(long, default_value_t = 100)]
+        limit: usize,
+        /// Filter by op (create, update, move, delete, restore, conflict, ...).
+        #[arg(long)]
+        op: Option<String>,
     },
     /// Drop and rebuild all derived indexes from Markdown files.
     Rebuild,
-    /// Consistency check: files vs catalog vs FTS.
+    /// Errors-only consistency check (same engine as `doctor`).
     Validate,
     /// Create a note (fails if the path exists).
     Create {
         path: String,
         /// Full content; if omitted, read from stdin.
-        #[arg(long)]
+        /// Leading dashes allowed so front-matter notes work.
+        #[arg(long, allow_hyphen_values = true)]
         content: Option<String>,
     },
     /// Update a note. Requires --expected revision/hash (compare-and-swap).
@@ -97,7 +111,8 @@ enum Cmd {
         #[arg(long)]
         expected: String,
         /// Full content; if omitted, read from stdin.
-        #[arg(long)]
+        /// Leading dashes allowed so front-matter notes work.
+        #[arg(long, allow_hyphen_values = true)]
         content: Option<String>,
         #[arg(long)]
         reason: Option<String>,
@@ -209,11 +224,30 @@ async fn main() -> Result<()> {
                 None => anyhow::bail!("section not found: {path} # {heading}"),
             }
         }
-        Cmd::List { limit } => {
+        Cmd::Backlinks { path } => {
+            let v = Vault::open(&root)?;
+            v.resolve(&path)
+                .with_context(|| format!("invalid path {path}"))?;
+            let s = Store::open(&v)?;
+            let bl = s.backlinks(&path)?;
+            println!("{}", serde_json::to_string_pretty(&bl)?);
+        }
+        Cmd::Audit { limit, op } => {
             let v = Vault::open(&root)?;
             let s = Store::open(&v)?;
-            let notes = s.list_notes(limit.min(1000))?;
-            println!("{}", serde_json::to_string_pretty(&notes)?);
+            let entries = s.audit_log(limit.min(1000), op.as_deref())?;
+            println!("{}", serde_json::to_string_pretty(&entries)?);
+        }
+        Cmd::List { limit, deleted } => {
+            let v = Vault::open(&root)?;
+            let s = Store::open(&v)?;
+            if deleted {
+                let notes = s.list_deleted(limit.min(1000))?;
+                println!("{}", serde_json::to_string_pretty(&notes)?);
+            } else {
+                let notes = s.list_notes(limit.min(1000))?;
+                println!("{}", serde_json::to_string_pretty(&notes)?);
+            }
         }
         Cmd::Rebuild => {
             let v = Vault::open(&root)?;
@@ -222,27 +256,26 @@ async fn main() -> Result<()> {
             println!("rebuild complete: {notes} notes, {chunks} chunks");
         }
         Cmd::Validate => {
+            // Errors-only view of `doctor` (severity == "error" fails).
             let v = Vault::open(&root)?;
             let s = Store::open(&v)?;
-            let st = s.status()?;
-            // v1 validation: every indexed note path still exists on disk.
-            let notes = s.list_notes(100_000)?;
-            let mut missing = Vec::new();
-            for n in &notes {
-                if !root.join(&n.path).exists() {
-                    missing.push(n.path.clone());
-                }
-            }
+            let report = s.doctor()?;
+            let errors: Vec<_> = report
+                .issues
+                .into_iter()
+                .filter(|i| i.severity == "error")
+                .collect();
+            let ok = errors.is_empty();
             println!(
                 "{}",
                 serde_json::to_string_pretty(&serde_json::json!({
-                    "status": st,
-                    "missing_files": missing,
-                    "ok": missing.is_empty(),
+                    "ok": ok,
+                    "error_count": errors.len(),
+                    "errors": errors,
                 }))?
             );
-            if !missing.is_empty() {
-                anyhow::bail!("{} indexed notes missing on disk", missing.len());
+            if !ok {
+                anyhow::bail!("validate found {} error(s)", errors.len());
             }
         }
         Cmd::Mcp => {

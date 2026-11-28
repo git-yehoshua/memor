@@ -69,7 +69,9 @@ brain status
 brain search "query"
 brain read <path>
 brain read-section <path> <heading>
-brain list
+brain list [--deleted]
+brain backlinks <path>
+brain audit [--op create]
 brain create <path> --content "..."   # or pipe stdin
 brain update <path> --expected <rev|sha256> --content "..."
 brain move <from> <to>
@@ -115,5 +117,7 @@ docs/           architecture + milestones
 ## Security
 
 - Vault-root confinement; rejects absolute paths, `..`, drive/UNC, reserved names
-- Revision checks on mutation (M2); tombstones + restore; external-edit detection
+- Front-matter `tags:`/`aliases:` (Obsidian-compatible) indexed and surfaced
+- Revision checks on mutation; tombstones + restore; external-edit detection
+- Audit log readable via `brain audit`; deleted notes listed via `brain list --deleted`
 - Bounded reads/results; no arbitrary SQL/shell; Markdown treated as untrusted
