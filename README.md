@@ -60,6 +60,8 @@ brain move <from> <to>
 brain delete <path> --expected <rev|sha256> --confirm
 brain restore <path>
 brain embed                               # embed unembedded chunks (embed build)
+brain watch [--embed]                     # auto-rescan on file changes (Ctrl-C to stop)
+brain doctor                              # deep consistency check (files/catalog/FTS/vectors/trash)
 brain rebuild
 brain validate
 brain mcp

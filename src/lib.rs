@@ -14,6 +14,7 @@ pub mod model;
 pub mod retrieval;
 pub mod store;
 pub mod vault;
+pub mod watch;
 
 pub use model::{Chunk, Note, Revision};
 pub use store::Store;

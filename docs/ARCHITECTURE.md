@@ -31,8 +31,11 @@ Agent generates the final answer (server never hides sources)
 2. **Safe CRUD** (done): UUID identity, revisions, CAS updates, tombstones,
    trash-parked deletes, restore, external create/update/delete reconciliation,
    audit log, backlinks, path validation, conflict responses.
-3. **Maintenance** (next): `notify` watcher + debouncer, incremental embedding updates, stale-index diagnostics, rebuild.
-4. **Quality**: evaluate before adding — chunking, expansion, weighting, rerank, model/hybrid tuning.
+3. **Maintenance** (done): `notify` + debouncer watcher (`brain watch`)
+   with rescan-on-uncertainty, warm-embedder incremental embedding
+   (`--embed`), stale-index diagnostics (`brain doctor`), rebuild.
+4. **Quality**: evaluate before adding — chunking, expansion, weighting,
+   rerank, model/hybrid tuning. First battery in `eval/` (§14): hybrid 26/26.
 5. **Service/dist**: localhost streamable HTTP, warm model, `cargo-dist` artifacts.
 6. **Enterprise**: only on real multi-user demand.
 

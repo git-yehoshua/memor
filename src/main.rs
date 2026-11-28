@@ -43,6 +43,19 @@ enum Cmd {
         #[arg(long, default_value_t = 1000)]
         limit: usize,
     },
+    /// Watch the vault and auto-rescan on changes (Ctrl-C to stop).
+    Watch {
+        /// Debounce window for coalescing rapid saves.
+        #[arg(long, default_value_t = 750)]
+        debounce_ms: u64,
+        /// Keep a warm embedder and incrementally embed changes (embed build).
+        #[arg(long, default_value_t = false)]
+        embed: bool,
+        #[arg(long, default_value_t = 1000)]
+        embed_limit: usize,
+    },
+    /// Deep consistency check: files vs catalog vs FTS vs vectors vs trash.
+    Doctor,
     /// Read a note by vault-relative path.
     Read { path: String },
     /// Read one section by heading substring.
@@ -284,6 +297,33 @@ async fn main() -> Result<()> {
             let mut s = Store::open(&v)?;
             let note = s.restore_note(&path)?;
             println!("{}", serde_json::to_string_pretty(&note)?);
+        }
+        Cmd::Watch {
+            debounce_ms,
+            embed,
+            embed_limit,
+        } => {
+            #[cfg(not(feature = "embed"))]
+            if embed {
+                anyhow::bail!("--embed needs the embed build; rebuild with --features embed");
+            }
+            memor::watch::watch_loop(
+                root,
+                memor::watch::WatchConfig {
+                    debounce: std::time::Duration::from_millis(debounce_ms),
+                    embed,
+                    embed_limit,
+                },
+            )?;
+        }
+        Cmd::Doctor => {
+            let v = Vault::open(&root)?;
+            let s = Store::open(&v)?;
+            let report = s.doctor()?;
+            println!("{}", serde_json::to_string_pretty(&report)?);
+            if !report.ok {
+                anyhow::bail!("doctor found errors");
+            }
         }
     }
     Ok(())

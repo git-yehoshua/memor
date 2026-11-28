@@ -1103,6 +1103,176 @@ pub struct Status {
     pub db_size_bytes: u64,
 }
 
+/// Stale-index and consistency diagnostics (M3): compares the catalog
+/// against the actual files, the FTS index, the vector store, and trash.
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct DoctorIssue {
+    /// missing-file | untracked-file | fts-drift | trash-missing |
+    /// unrecoverable-delete | vectors-pending
+    pub kind: String,
+    pub path: String,
+    pub detail: String,
+    pub severity: String,
+}
+
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct DoctorReport {
+    pub ok: bool,
+    pub notes: usize,
+    pub issues: Vec<DoctorIssue>,
+}
+
+impl Store {
+    pub fn doctor(&self) -> Result<DoctorReport> {
+        let mut issues = Vec::new();
+
+        // 1. Indexed but missing on disk (and not tombstoned).
+        let live: Vec<(String, String)> = self
+            .conn
+            .prepare("SELECT id, path FROM notes WHERE deleted = 0")?
+            .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?
+            .collect::<std::result::Result<Vec<_>, _>>()?;
+        for (id, path) in &live {
+            if !self.vault_root.join(path).exists() {
+                issues.push(DoctorIssue {
+                    kind: "missing-file".into(),
+                    path: path.clone(),
+                    detail: format!("note {id} indexed but absent on disk; run scan to tombstone"),
+                    severity: "error".into(),
+                });
+            }
+        }
+
+        // 2. On-disk Markdown with no catalog row at all.
+        let mut indexed: std::collections::HashSet<String> = self
+            .conn
+            .prepare("SELECT path FROM notes")?
+            .query_map([], |r| r.get::<_, String>(0))?
+            .collect::<std::result::Result<std::collections::HashSet<_>, _>>()?;
+        for abs in collect_markdown_files(&self.vault_root) {
+            let rel = abs
+                .strip_prefix(&self.vault_root)
+                .unwrap_or(&abs)
+                .to_string_lossy()
+                .replace('\\', "/");
+            if rel.starts_with(".memor/") {
+                continue;
+            }
+            if !indexed.remove(&rel) {
+                issues.push(DoctorIssue {
+                    kind: "untracked-file".into(),
+                    path: rel.clone(),
+                    detail: "on disk but not indexed; run scan".into(),
+                    severity: "error".into(),
+                });
+            }
+        }
+
+        // 3. FTS row count must match chunk count (deleted notes keep chunks
+        //    AND fts rows; both are excluded from search via the notes join).
+        let chunks: i64 = self
+            .conn
+            .query_row("SELECT COUNT(*) FROM chunks", [], |r| r.get(0))?;
+        let fts: i64 = self
+            .conn
+            .query_row("SELECT COUNT(*) FROM chunks_fts", [], |r| r.get(0))?;
+        if chunks != fts {
+            issues.push(DoctorIssue {
+                kind: "fts-drift".into(),
+                path: String::new(),
+                detail: format!("{chunks} chunks but {fts} FTS rows; run rebuild"),
+                severity: "error".into(),
+            });
+        }
+
+        // 4. Every tombstone should be restorable: trash file or chunks.
+        let tombs: Vec<(String, String)> = self
+            .conn
+            .prepare("SELECT note_id, previous_path FROM tombstones")?
+            .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?
+            .collect::<std::result::Result<Vec<_>, _>>()?;
+        for (id, path) in &tombs {
+            let trash_exists = self
+                .vault_root
+                .join(".memor")
+                .join("trash")
+                .join(format!("{id}.md"))
+                .exists();
+            if trash_exists {
+                continue;
+            }
+            let chunked: i64 = self.conn.query_row(
+                "SELECT COUNT(*) FROM chunks WHERE note_id = ?1",
+                params![id],
+                |r| r.get(0),
+            )?;
+            if chunked > 0 {
+                issues.push(DoctorIssue {
+                    kind: "trash-missing".into(),
+                    path: path.clone(),
+                    detail: "trash file gone; restore reassembles best-effort from chunks".into(),
+                    severity: "warn".into(),
+                });
+            } else {
+                issues.push(DoctorIssue {
+                    kind: "unrecoverable-delete".into(),
+                    path: path.clone(),
+                    detail: "no trash file and no chunks; restore will fail".into(),
+                    severity: "error".into(),
+                });
+            }
+        }
+
+        // 5. Vector coverage (embed build only; plain scan leaves these pending by design).
+        #[cfg(feature = "embed")]
+        {
+            let tables: i64 = self
+                .conn
+                .query_row(
+                    "SELECT COUNT(*) FROM sqlite_master WHERE name IN ('vec_chunks','vec_map')",
+                    [],
+                    |r| r.get(0),
+                )
+                .unwrap_or(0);
+            if tables != 2 {
+                let chunks: i64 = self
+                    .conn
+                    .query_row("SELECT COUNT(*) FROM chunks", [], |r| r.get(0))
+                    .unwrap_or(0);
+                if chunks > 0 {
+                    issues.push(DoctorIssue {
+                        kind: "vectors-pending".into(),
+                        path: String::new(),
+                        detail: format!("no vector store for {chunks} chunks; run `brain embed`"),
+                        severity: "warn".into(),
+                    });
+                }
+            } else {
+                let uncovered: i64 = self
+                    .conn
+                    .query_row(
+                        "SELECT COUNT(*) FROM chunks c LEFT JOIN vec_map m ON m.chunk_id = c.id WHERE m.rowid IS NULL",
+                        [],
+                        |r| r.get(0),
+                    )
+                    .unwrap_or(0);
+                if uncovered > 0 {
+                    issues.push(DoctorIssue {
+                        kind: "vectors-pending".into(),
+                        path: String::new(),
+                        detail: format!("{uncovered} chunks without vectors; run `brain embed`"),
+                        severity: "warn".into(),
+                    });
+                }
+            }
+        }
+
+        let notes = live.len();
+        let ok = !issues.iter().any(|i| i.severity == "error");
+        Ok(DoctorReport { ok, notes, issues })
+    }
+}
+
 /// Register sqlite-vec once per process. Must run BEFORE any connection is
 /// opened: `sqlite3_auto_extension` only affects subsequently opened connections.
 #[cfg(feature = "embed")]
@@ -1319,6 +1489,41 @@ mod tests {
         assert_eq!(restored.id, note.id);
         let (_, text) = store.read_note_by_path("d.md").unwrap().unwrap();
         assert!(text.contains("bye"));
+    }
+
+    #[test]
+    fn doctor_flags_missing_and_untracked() {
+        let (_tmp, mut store) = test_store("vault7");
+        store.create_note("kept.md", "# Kept\n\nstays\n").unwrap();
+        store.create_note("gone.md", "# Gone\n\npoof\n").unwrap();
+        // Externally delete one file, add an untracked one, no scan in between.
+        std::fs::remove_file(store.vault_root.join("gone.md")).unwrap();
+        std::fs::write(store.vault_root.join("new.md"), "# New\n\nuntracked\n").unwrap();
+
+        let report = store.doctor().unwrap();
+        assert!(!report.ok);
+        let kinds: Vec<&str> = report.issues.iter().map(|i| i.kind.as_str()).collect();
+        assert!(kinds.contains(&"missing-file"), "{kinds:?}");
+        assert!(kinds.contains(&"untracked-file"), "{kinds:?}");
+        assert!(
+            report
+                .issues
+                .iter()
+                .filter(|i| i.severity == "error")
+                .all(|i| i.kind == "missing-file" || i.kind == "untracked-file"),
+            "unexpected errors: {:?}",
+            report.issues
+        );
+
+        // After a scan, the index reconciles and doctor is happy (modulo
+        // vectors-pending on embed builds).
+        store.scan().unwrap();
+        let report = store.doctor().unwrap();
+        assert!(
+            report.issues.iter().all(|i| i.kind == "vectors-pending"),
+            "{:?}",
+            report.issues
+        );
     }
 
     #[test]
