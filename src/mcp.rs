@@ -14,11 +14,82 @@ use std::path::PathBuf;
 #[derive(Clone)]
 pub struct MemorService {
     pub vault_root: PathBuf,
+    /// Warm embedding model shared across requests (HTTP service). None =
+    /// load per call (stdio) or embeddings unavailable.
+    #[cfg(feature = "embed")]
+    warm: Option<WarmEmbedder>,
+}
+
+/// Shareable warm embedding model for the persistent HTTP service.
+///
+/// The model lives on a dedicated thread (fastembed's embedder is not
+/// `Send`); requests go through a bounded channel and come back over a
+/// oneshot. No `Send` bound on the embedder itself is required.
+#[cfg(feature = "embed")]
+#[derive(Clone)]
+struct WarmEmbedder {
+    tx: std::sync::mpsc::SyncSender<EmbedJob>,
+}
+
+#[cfg(feature = "embed")]
+struct EmbedJob {
+    query: String,
+    reply: tokio::sync::oneshot::Sender<anyhow::Result<Vec<f32>>>,
+}
+
+#[cfg(feature = "embed")]
+impl WarmEmbedder {
+    fn spawn() -> anyhow::Result<Self> {
+        let embedder = crate::embed::fastembed_provider::BgeSmallEmbedder::load()?;
+        let (tx, rx) = std::sync::mpsc::sync_channel::<EmbedJob>(8);
+        std::thread::spawn(move || {
+            let mut embedder = embedder;
+            for job in rx {
+                let _ = job.reply.send(crate::embed::EmbeddingProvider::embed_query(
+                    &mut embedder,
+                    &job.query,
+                ));
+            }
+        });
+        Ok(Self { tx })
+    }
+
+    async fn embed_query(&self, query: &str) -> anyhow::Result<Vec<f32>> {
+        let (reply_tx, reply_rx) = tokio::sync::oneshot::channel();
+        let tx = self.tx.clone();
+        let q = query.to_string();
+        // Never block the executor on a full channel.
+        tokio::task::spawn_blocking(move || {
+            let _ = tx.send(EmbedJob {
+                query: q,
+                reply: reply_tx,
+            });
+        })
+        .await
+        .map_err(|_| anyhow::anyhow!("embedder task panicked"))?;
+        reply_rx
+            .await
+            .map_err(|_| anyhow::anyhow!("embedder thread gone"))?
+    }
 }
 
 impl MemorService {
     pub fn new(vault_root: PathBuf) -> Self {
-        Self { vault_root }
+        Self {
+            vault_root,
+            #[cfg(feature = "embed")]
+            warm: None,
+        }
+    }
+
+    /// Build a service with a pre-loaded embedding model (fails if the model
+    /// cannot load; callers may fall back to `new` for FTS-only service).
+    #[cfg(feature = "embed")]
+    pub fn with_warm_embedder(vault_root: PathBuf) -> anyhow::Result<Self> {
+        Ok(Self {
+            vault_root,
+            warm: Some(WarmEmbedder::spawn()?),
+        })
     }
 
     fn vault(&self) -> Result<Vault, McpError> {
@@ -234,7 +305,8 @@ impl MemorService {
     ) -> Result<CallToolResult, McpError> {
         let store = self.store()?;
         let limit = p.limit.unwrap_or(10).min(50);
-        let hits = hybrid_search(&store, &p.query, limit)
+        let hits = hybrid_search(self, store, &p.query, limit)
+            .await
             .map_err(|e| McpError::internal_error(format!("search: {e}"), None))?;
         let bounded: Vec<_> = hits
             .into_iter()
@@ -379,23 +451,42 @@ impl MemorService {
 #[tool_handler(name = "memor", version = "0.1.0")]
 impl ServerHandler for MemorService {}
 
-/// Hybrid search shared by the MCP tool: vectors when embedded (embed build),
-/// else FTS5-only. Model load failure degrades to FTS5 with a warning.
-fn hybrid_search(
-    store: &Store,
+/// Hybrid search shared by the MCP tools: warm embedder when present,
+/// per-call model load otherwise (embed build), else FTS5-only.
+/// Model load failure degrades to FTS5 with a warning.
+#[cfg_attr(not(feature = "embed"), allow(unused_variables))]
+async fn hybrid_search(
+    svc: &MemorService,
+    store: Store,
     query: &str,
     limit: usize,
 ) -> anyhow::Result<Vec<crate::retrieval::Hit>> {
     #[cfg(feature = "embed")]
     {
         if store.vec_count().unwrap_or(0) > 0 {
+            if let Some(warm) = svc.warm.as_ref() {
+                // Persistent-service fast path: reuse the warm model.
+                match warm.embed_query(query).await {
+                    Ok(qv) => {
+                        return crate::retrieval::hybrid_search_with_vector(
+                            &store,
+                            query,
+                            Some(&qv),
+                            limit,
+                        );
+                    }
+                    Err(err) => {
+                        tracing::warn!("warm embedder failed, falling back: {err:#}");
+                    }
+                }
+            }
             match crate::embed::fastembed_provider::BgeSmallEmbedder::load() {
                 Ok(mut e) => {
-                    return crate::retrieval::hybrid_search(store, query, Some(&mut e), limit);
+                    return crate::retrieval::hybrid_search(&store, query, Some(&mut e), limit);
                 }
                 Err(err) => tracing::warn!("embedder unavailable, FTS-only: {err:#}"),
             }
         }
     }
-    crate::retrieval::hybrid_search(store, query, None, limit)
+    crate::retrieval::hybrid_search(&store, query, None, limit)
 }

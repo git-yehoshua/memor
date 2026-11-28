@@ -44,6 +44,22 @@ cargo build --features embed --bin brain
 `search` (CLI + MCP) automatically fuses FTS5 and vector results with RRF
 when vectors exist, and degrades to FTS5-only otherwise.
 
+## Persistent service (Streamable HTTP, warm model)
+
+Per-call CLI/MCP-stdio loads the embedding model every time (~350 ms).
+For repeated agent sessions, run one shared process that keeps the model
+and index warm (~90 ms searches):
+
+```powershell
+.\target\debug\brain.exe --vault .\vault serve
+# serving MCP at http://127.0.0.1:8931/mcp
+```
+
+Security posture: loopback-only bind by default (non-loopback needs
+`--allow-remote` **plus** `--token`), Origin-header validation
+(DNS-rebinding protection), optional bearer token, 1 MiB request cap,
+bounded tool outputs. `stdio` (`brain mcp`) remains available.
+
 ## CLI
 
 ```text
@@ -61,6 +77,7 @@ brain delete <path> --expected <rev|sha256> --confirm
 brain restore <path>
 brain embed                               # embed unembedded chunks (embed build)
 brain watch [--embed]                     # auto-rescan on file changes (Ctrl-C to stop)
+brain serve [--port 8931]                 # persistent localhost MCP service
 brain doctor                              # deep consistency check (files/catalog/FTS/vectors/trash)
 brain rebuild
 brain validate

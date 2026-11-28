@@ -36,7 +36,10 @@ Agent generates the final answer (server never hides sources)
    (`--embed`), stale-index diagnostics (`brain doctor`), rebuild.
 4. **Quality**: evaluate before adding — chunking, expansion, weighting,
    rerank, model/hybrid tuning. First battery in `eval/` (§14): hybrid 26/26.
-5. **Service/dist**: localhost streamable HTTP, warm model, `cargo-dist` artifacts.
+5. **Service/dist**: localhost Streamable HTTP service (done: `brain serve`,
+   warm model via dedicated embedder thread, session reuse, loopback-only +
+   Origin/token/body-limit guards, `eval/http-smoke.ps1`). Native release
+   artifacts (`cargo-dist`, installers) deferred until the CLI stabilizes.
 6. **Enterprise**: only on real multi-user demand.
 
 ## Derived-data rule

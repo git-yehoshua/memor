@@ -32,12 +32,27 @@ pub fn hybrid_search(
     embedder: Option<&mut dyn crate::embed::EmbeddingProvider>,
     limit: usize,
 ) -> anyhow::Result<Vec<Hit>> {
+    let qv = match embedder {
+        Some(e) if store.vec_count().unwrap_or(0) > 0 => Some(e.embed_query(query)?),
+        _ => None,
+    };
+    hybrid_search_with_vector(store, query, qv.as_deref(), limit)
+}
+
+/// Hybrid fusion with a precomputed query vector (for embedders that live on
+/// a dedicated thread and can't be passed as `&mut dyn`).
+#[cfg(feature = "embed")]
+pub fn hybrid_search_with_vector(
+    store: &crate::store::Store,
+    query: &str,
+    query_vec: Option<&[f32]>,
+    limit: usize,
+) -> anyhow::Result<Vec<Hit>> {
     let fts = store.fts_search(query, limit)?;
     let mut lists = vec![fts];
-    if let Some(e) = embedder {
+    if let Some(v) = query_vec {
         if store.vec_count().unwrap_or(0) > 0 {
-            let qv = e.embed_query(query)?;
-            let vhits = store.vector_search_hits(&qv, limit)?;
+            let vhits = store.vector_search_hits(v, limit)?;
             if !vhits.is_empty() {
                 tracing::debug!(hits = vhits.len(), "vector results fused");
                 lists.push(vhits);

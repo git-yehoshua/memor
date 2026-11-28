@@ -56,6 +56,21 @@ enum Cmd {
     },
     /// Deep consistency check: files vs catalog vs FTS vs vectors vs trash.
     Doctor,
+    /// Run the persistent localhost MCP service (Streamable HTTP, warm model).
+    Serve {
+        /// Bind IP. Loopback only unless --allow-remote with --token.
+        #[arg(long, default_value = "127.0.0.1")]
+        bind: String,
+        /// Port to listen on.
+        #[arg(long, default_value_t = 8931)]
+        port: u16,
+        /// Bearer token (mandatory for non-loopback binds).
+        #[arg(long)]
+        token: Option<String>,
+        /// Explicit opt-in to non-loopback binds (requires --token).
+        #[arg(long, default_value_t = false)]
+        allow_remote: bool,
+    },
     /// Read a note by vault-relative path.
     Read { path: String },
     /// Read one section by heading substring.
@@ -324,6 +339,20 @@ async fn main() -> Result<()> {
             if !report.ok {
                 anyhow::bail!("doctor found errors");
             }
+        }
+        Cmd::Serve {
+            bind,
+            port,
+            token,
+            allow_remote,
+        } => {
+            let cfg = memor::service::ServeConfig {
+                bind_ip: bind,
+                port,
+                token,
+                allow_remote,
+            };
+            memor::service::serve_http(root, &cfg).await?;
         }
     }
     Ok(())
