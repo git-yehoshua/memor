@@ -47,7 +47,8 @@ pub fn hybrid_search(
     if lists.len() == 1 {
         return Ok(lists.pop().unwrap_or_default());
     }
-    Ok(rrf_fuse(lists, 60.0))
+    // Bounded: never return more than requested (§10 bounded results).
+    Ok(rrf_fuse(lists, 60.0).into_iter().take(limit).collect())
 }
 
 /// Hybrid search without the `embed` feature: FTS5-only.
@@ -58,7 +59,7 @@ pub fn hybrid_search(
     _embedder: Option<&mut dyn crate::embed::EmbeddingProvider>,
     limit: usize,
 ) -> anyhow::Result<Vec<Hit>> {
-    Ok(store.fts_search(query, limit)?)
+    store.fts_search(query, limit)
 }
 /// Reciprocal Rank Fusion: score = sum(1 / (k + rank)) over result lists.
 pub fn rrf_fuse(lists: Vec<Vec<Hit>>, k: f64) -> Vec<Hit> {

@@ -12,10 +12,11 @@
 .fastembed_cache/
 ~/.cache/fastembed/
 
-# Vault data (never commit user notes)
-vault/
-notes/
-test-vault/
+# Vault data (never commit user notes; root-anchored so eval/vault fixture is safe)
+/vault/
+/notes/
+/test-vault/
+/smoke*/
 
 # cargo-dist
 /dist/

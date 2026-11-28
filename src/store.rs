@@ -376,7 +376,11 @@ impl Store {
              FROM chunks_fts JOIN notes n ON n.id = chunks_fts.note_id
              WHERE chunks_fts MATCH ?1 AND n.deleted = 0 ORDER BY rank LIMIT ?2",
         )?;
-        let safe = sanitize_fts_query(query);
+        let safe = match sanitize_fts_query(query) {
+            Some(s) => s,
+            // Query reduced to stopwords only: nothing discriminative to match.
+            None => return Ok(vec![]),
+        };
         let rows = stmt.query_map(params![safe, limit as i64], |r| {
             Ok((
                 r.get::<_, String>(0)?,
@@ -718,7 +722,7 @@ impl Store {
     pub fn vec_count(&self) -> Result<usize> {
         #[cfg(not(feature = "embed"))]
         {
-            return Ok(0);
+            Ok(0)
         }
         #[cfg(feature = "embed")]
         {
@@ -1133,18 +1137,104 @@ fn collect_markdown_files(root: &Path) -> Vec<std::path::PathBuf> {
         .collect()
 }
 
-fn sanitize_fts_query(q: &str) -> String {
+fn sanitize_fts_query(q: &str) -> Option<String> {
     // Quote each term so special FTS5 chars in error messages / code don't break MATCH.
-    let terms: Vec<String> = q
+    // Drop English stopwords and 1-char fragments: they match everywhere and
+    // drown out the discriminative terms (precision for unanswerable queries).
+    // Single-term queries are never filtered: exact identifiers must always work.
+    let raw: Vec<String> = q
         .split_whitespace()
         .take(20)
-        .map(|t| format!("\"{}\"", t.replace('"', "")))
+        .map(|t| t.replace('"', ""))
+        .filter(|t| !t.is_empty())
         .collect();
-    if terms.is_empty() {
-        "\"\"".to_string()
-    } else {
-        terms.join(" OR ")
+    if raw.is_empty() {
+        return None;
     }
+    let terms: Vec<String> = if raw.len() == 1 {
+        raw
+    } else {
+        raw.into_iter()
+            .filter(|t| t.len() > 1 && !is_stopword(t))
+            .collect()
+    };
+    if terms.is_empty() {
+        return None;
+    }
+    Some(
+        terms
+            .into_iter()
+            .map(|t| format!("\"{t}\""))
+            .collect::<Vec<_>>()
+            .join(" OR "),
+    )
+}
+
+fn is_stopword(t: &str) -> bool {
+    matches!(
+        t.to_ascii_lowercase().as_str(),
+        "a" | "an"
+            | "the"
+            | "is"
+            | "are"
+            | "was"
+            | "were"
+            | "be"
+            | "been"
+            | "being"
+            | "what"
+            | "when"
+            | "where"
+            | "who"
+            | "whom"
+            | "whose"
+            | "how"
+            | "why"
+            | "which"
+            | "that"
+            | "this"
+            | "these"
+            | "those"
+            | "it"
+            | "its"
+            | "of"
+            | "in"
+            | "on"
+            | "at"
+            | "to"
+            | "for"
+            | "with"
+            | "and"
+            | "from"
+            | "into"
+            | "does"
+            | "do"
+            | "did"
+            | "have"
+            | "has"
+            | "had"
+            | "will"
+            | "would"
+            | "should"
+            | "could"
+            | "can"
+            | "may"
+            | "might"
+            | "must"
+            | "shall"
+            | "many"
+            | "much"
+            | "more"
+            | "most"
+            | "such"
+            | "than"
+            | "then"
+            | "them"
+            | "they"
+            | "there"
+            | "here"
+            | "per"
+    )
 }
 
 #[allow(dead_code)]

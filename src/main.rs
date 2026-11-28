@@ -5,6 +5,7 @@
 
 use anyhow::{Context, Result};
 use clap::{Parser, Subcommand};
+#[cfg(feature = "embed")]
 use memor::embed::EmbeddingProvider;
 use memor::{Store, Vault};
 use std::path::PathBuf;
@@ -33,6 +34,9 @@ enum Cmd {
         query: String,
         #[arg(long, default_value_t = 10)]
         limit: usize,
+        /// Retrieval mode: fts, vector, or hybrid (default). Vector needs --features embed + embedded vault.
+        #[arg(long, default_value = "hybrid")]
+        mode: String,
     },
     /// Embed unembedded chunks with local BGE-small (needs --features embed).
     Embed {
@@ -131,10 +135,10 @@ async fn main() -> Result<()> {
             let st = s.status()?;
             println!("{}", serde_json::to_string_pretty(&st)?);
         }
-        Cmd::Search { query, limit } => {
+        Cmd::Search { query, limit, mode } => {
             let v = Vault::open(&root)?;
             let s = Store::open(&v)?;
-            let hits = run_search(&s, &query, limit.min(50))?;
+            let hits = run_search(&s, &query, limit.min(50), &mode)?;
             println!("{}", serde_json::to_string_pretty(&hits)?);
         }
         Cmd::Embed { limit } => {
@@ -292,10 +296,27 @@ fn read_stdin() -> Result<String> {
     Ok(buf)
 }
 
-/// Hybrid search: vectors when embedded (embed build), else FTS5-only.
-fn run_search(s: &Store, query: &str, limit: usize) -> Result<Vec<memor::retrieval::Hit>> {
+/// Search in the requested mode: fts, vector, or hybrid.
+/// Vector mode requires the embed build plus an embedded vault.
+fn run_search(
+    s: &Store,
+    query: &str,
+    limit: usize,
+    mode: &str,
+) -> Result<Vec<memor::retrieval::Hit>> {
     #[cfg(feature = "embed")]
     {
+        if mode == "vector" {
+            if s.vec_count().unwrap_or(0) == 0 {
+                anyhow::bail!("no vectors indexed; run `brain embed` first");
+            }
+            let mut e = memor::embed::fastembed_provider::BgeSmallEmbedder::load()?;
+            let qv = memor::embed::EmbeddingProvider::embed_query(&mut e, query)?;
+            return s.vector_search_hits(&qv, limit);
+        }
+        if mode == "fts" {
+            return memor::retrieval::hybrid_search(s, query, None, limit);
+        }
         if s.vec_count().unwrap_or(0) > 0 {
             match memor::embed::fastembed_provider::BgeSmallEmbedder::load() {
                 Ok(mut e) => {
@@ -304,6 +325,13 @@ fn run_search(s: &Store, query: &str, limit: usize) -> Result<Vec<memor::retriev
                 Err(err) => eprintln!("embedder unavailable, FTS-only: {err:#}"),
             }
         }
+        memor::retrieval::hybrid_search(s, query, None, limit)
     }
-    memor::retrieval::hybrid_search(s, query, None, limit)
+    #[cfg(not(feature = "embed"))]
+    {
+        if mode == "vector" {
+            anyhow::bail!("vector mode needs --features embed; use fts or hybrid");
+        }
+        memor::retrieval::hybrid_search(s, query, None, limit)
+    }
 }
