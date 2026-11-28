@@ -98,10 +98,8 @@ pub fn parse_note(text: &str) -> ParsedNote {
                 }
                 stack.push((heading_level, heading_text.trim().to_string(), range.start));
             }
-            Event::Text(t) | Event::Code(t) => {
-                if in_heading {
-                    heading_text.push_str(&t);
-                }
+            Event::Text(t) | Event::Code(t) if in_heading => {
+                heading_text.push_str(&t);
             }
             _ => {}
         }
@@ -176,12 +174,7 @@ pub fn parse_note(text: &str) -> ParsedNote {
 /// Never splits inside fenced code blocks: if a section exceeds the cap and
 /// contains fences, the whole section becomes one chunk (retrieval can use
 /// neighbor expansion instead of mid-block splits).
-pub fn chunk_note(
-    note_id: Uuid,
-    revision_id: Uuid,
-    text: &str,
-    max_chars: usize,
-) -> Vec<Chunk> {
+pub fn chunk_note(note_id: Uuid, revision_id: Uuid, text: &str, max_chars: usize) -> Vec<Chunk> {
     let parsed = parse_note(text);
     let mut chunks = Vec::new();
 
@@ -252,6 +245,98 @@ pub fn chunk_note(
     chunks
 }
 
+/// Extract vault-internal Markdown link targets for the backlinks index.
+///
+/// Handles standard `[text](target.md)` links (via pulldown-cmark) and
+/// `[[target]]` wiki-style links. Returns paths normalized to vault-relative
+/// posix form, resolved against `note_dir` (the containing directory, "" for root).
+pub fn extract_links(note_dir: &str, text: &str) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+
+    let mut options = Options::empty();
+    options.insert(Options::ENABLE_TABLES);
+    options.insert(Options::ENABLE_FOOTNOTES);
+    options.insert(Options::ENABLE_STRIKETHROUGH);
+    options.insert(Options::ENABLE_TASKLISTS);
+    let parser = Parser::new_ext(text, options);
+    for event in parser {
+        if let Event::Start(Tag::Link { dest_url, .. }) = event {
+            if let Some(p) = normalize_link_target(note_dir, &dest_url) {
+                out.push(p);
+            }
+        }
+    }
+
+    // [[target]] wiki links (may carry #fragment or |alias).
+    let bytes = text.as_bytes();
+    let mut i = 0;
+    while i + 1 < bytes.len() {
+        if bytes[i] == b'[' && bytes[i + 1] == b'[' {
+            if let Some(end) = text[i + 2..].find("]]") {
+                let inner = text[i + 2..i + 2 + end].trim();
+                let target = inner.split('|').next().unwrap_or("").trim();
+                if let Some(p) = normalize_link_target(note_dir, target) {
+                    out.push(p);
+                }
+                i += 2 + end + 2;
+                continue;
+            }
+            break;
+        }
+        i += 1;
+    }
+
+    out.sort();
+    out.dedup();
+    out
+}
+
+fn normalize_link_target(note_dir: &str, raw: &str) -> Option<String> {
+    let raw = raw.trim();
+    if raw.is_empty() || raw.starts_with('#') {
+        return None;
+    }
+    // Skip external URLs.
+    if raw.contains("://") || raw.starts_with("mailto:") {
+        return None;
+    }
+    let no_frag = raw
+        .split('#')
+        .next()
+        .unwrap_or("")
+        .split('?')
+        .next()
+        .unwrap_or("");
+    let no_frag = no_frag.trim();
+    if !no_frag.to_ascii_lowercase().ends_with(".md") {
+        return None;
+    }
+    // Vault-root-absolute ("/notes/x.md") vs note-relative.
+    let joined = if let Some(stripped) = no_frag.strip_prefix('/') {
+        stripped.to_string()
+    } else if note_dir.is_empty() {
+        no_frag.to_string()
+    } else {
+        format!("{note_dir}/{no_frag}")
+    };
+    let joined = joined.replace('\\', "/");
+    // Lexical normalization (no fs access): drop "." and resolve ".." without escaping root.
+    let mut parts: Vec<&str> = Vec::new();
+    for comp in joined.split('/') {
+        match comp {
+            "" | "." => {}
+            ".." => {
+                parts.pop()?;
+            }
+            _ => parts.push(comp),
+        }
+    }
+    if parts.is_empty() {
+        return None;
+    }
+    Some(parts.join("/"))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -269,5 +354,26 @@ mod tests {
         let code = format!("# T\n\n```rust\n{}\n```\n", "x\n".repeat(500));
         let chunks = chunk_note(Uuid::new_v4(), Uuid::new_v4(), &code, 1200);
         assert_eq!(chunks.len(), 1);
+    }
+
+    #[test]
+    fn extracts_internal_links() {
+        let text = "# A\n\nSee [B](b.md) and [[sub/c.md]] and [ext](https://x.example/y) and [img](i.png).\n";
+        let links = extract_links("", text);
+        assert_eq!(links, vec!["b.md".to_string(), "sub/c.md".to_string()]);
+    }
+
+    #[test]
+    fn resolves_relative_links() {
+        let text = "[up](../top.md) [frag](sib.md#sec) [root](/abs/path.md)";
+        let links = extract_links("notes/sub", text);
+        assert_eq!(
+            links,
+            vec![
+                "abs/path.md".to_string(),
+                "notes/sub/sib.md".to_string(),
+                "notes/top.md".to_string(),
+            ]
+        );
     }
 }

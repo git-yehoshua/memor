@@ -97,8 +97,13 @@ impl Vault {
                         return Err(VaultError::InvalidName(rel));
                     }
                     // Only .md files may be addressed as notes (dirs excluded here).
-                    if s.contains(':') || s.contains('*') || s.contains('?') || s.contains('"')
-                        || s.contains('<') || s.contains('>') || s.contains('|')
+                    if s.contains(':')
+                        || s.contains('*')
+                        || s.contains('?')
+                        || s.contains('"')
+                        || s.contains('<')
+                        || s.contains('>')
+                        || s.contains('|')
                     {
                         return Err(VaultError::InvalidName(rel));
                     }

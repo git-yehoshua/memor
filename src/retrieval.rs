@@ -35,8 +35,13 @@ pub fn rrf_fuse(lists: Vec<Vec<Hit>>, k: f64) -> Vec<Hit> {
                 .or_insert((s, hit));
         }
     }
-    let mut fused: Vec<(f64, Hit)> =
-        scores.into_values().map(|(s, mut h)| { h.score = s; (s, h) }).collect();
+    let mut fused: Vec<(f64, Hit)> = scores
+        .into_values()
+        .map(|(s, mut h)| {
+            h.score = s;
+            (s, h)
+        })
+        .collect();
     fused.sort_by(|a, b| b.0.partial_cmp(&a.0).unwrap_or(std::cmp::Ordering::Equal));
     fused.into_iter().map(|(_, h)| h).collect()
 }
@@ -76,7 +81,10 @@ mod tests {
 
     #[test]
     fn rrf_prefers_common_hits() {
-        let fused = rrf_fuse(vec![vec![hit("a"), hit("b")], vec![hit("b"), hit("a")]], 60.0);
+        let fused = rrf_fuse(
+            vec![vec![hit("a"), hit("b")], vec![hit("b"), hit("a")]],
+            60.0,
+        );
         assert_eq!(fused.len(), 2);
     }
 }

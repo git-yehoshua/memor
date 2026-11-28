@@ -4,12 +4,13 @@
 //! index can be rebuilt with `brain rebuild`. Uses `rusqlite` bundled
 //! SQLite so Windows needs no system SQLite.
 
-use crate::markdown::chunk_note;
-use crate::model::{Chunk, Note, RevisionOrigin, sha256_hex};
+use crate::markdown::{chunk_note, extract_links};
+use crate::model::{Chunk, Note, RevisionOrigin, Tombstone, sha256_hex};
 use crate::vault::Vault;
-use anyhow::{Context, Result};
+use anyhow::{Context, Result, anyhow, bail};
 use chrono::Utc;
 use rusqlite::{Connection, params};
+use std::fmt;
 use std::path::Path;
 use uuid::Uuid;
 
@@ -92,6 +93,18 @@ impl Store {
                 chunk_id UNINDEXED, note_id UNINDEXED, title, heading_path, text,
                 tokenize='porter'
             );
+            CREATE TABLE IF NOT EXISTS links (
+                src_note TEXT NOT NULL,
+                dest_path TEXT NOT NULL,
+                PRIMARY KEY (src_note, dest_path)
+            );
+            CREATE TABLE IF NOT EXISTS audit (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                created_at TEXT NOT NULL,
+                op TEXT NOT NULL,
+                note_id TEXT NOT NULL DEFAULT '',
+                detail TEXT NOT NULL DEFAULT ''
+            );
             "#,
         )?;
         Ok(())
@@ -116,26 +129,69 @@ impl Store {
             let hash = sha256_hex(&bytes);
             let text = String::from_utf8_lossy(&bytes).to_string();
 
-            let existing: Option<(String, String)> = self
+            let existing: Option<(String, String, i64)> = self
                 .conn
                 .query_row(
-                    "SELECT id, content_hash FROM notes WHERE path = ?1",
+                    "SELECT id, content_hash, deleted FROM notes WHERE path = ?1",
                     params![rel],
-                    |r| Ok((r.get(0)?, r.get(1)?)),
+                    |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
                 )
                 .ok();
 
-            if let Some((id, old_hash)) = existing {
-                if old_hash == hash {
+            if let Some((id, old_hash, deleted)) = existing {
+                if old_hash == hash && deleted == 0 {
                     continue;
                 }
                 let note_id = Uuid::parse_str(&id).unwrap_or_else(|_| Uuid::new_v4());
-                self.apply_new_revision(&note_id, &rel, &text, &hash, RevisionOrigin::External, None)?;
+                if deleted != 0 {
+                    // File reappeared on a tombstoned path: un-delete as external restore.
+                    self.apply_new_revision(
+                        &note_id,
+                        &rel,
+                        &text,
+                        &hash,
+                        RevisionOrigin::External,
+                        Some("file recreated externally after delete"),
+                    )?;
+                    self.conn.execute(
+                        "DELETE FROM tombstones WHERE note_id = ?1",
+                        params![note_id.to_string()],
+                    )?;
+                    self.audit(
+                        "external_restore",
+                        &note_id.to_string(),
+                        &format!("{rel} recreated on disk"),
+                    )?;
+                } else {
+                    self.apply_new_revision(
+                        &note_id,
+                        &rel,
+                        &text,
+                        &hash,
+                        RevisionOrigin::External,
+                        None,
+                    )?;
+                    self.audit("external_update", &note_id.to_string(), &rel)?;
+                }
             } else {
                 let note_id = Uuid::new_v4();
                 self.insert_note(&note_id, &rel, &text, &hash, RevisionOrigin::Created)?;
+                self.audit("external_create", &note_id.to_string(), &rel)?;
             }
             note_count += 1;
+        }
+        // Detect files deleted outside the app: tombstone them so they stay recoverable.
+        let live: Vec<(String, String)> = self
+            .conn
+            .prepare("SELECT id, path FROM notes WHERE deleted = 0")?
+            .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?
+            .collect::<std::result::Result<Vec<_>, _>>()?;
+        for (id, path) in live {
+            if !self.vault_root.join(&path).exists() {
+                let note_id = Uuid::parse_str(&id).unwrap_or_else(|_| Uuid::new_v4());
+                self.external_delete(&note_id, &path)?;
+                note_count += 1;
+            }
         }
         let chunk_count = self.count_chunks()?;
         Ok((note_count, chunk_count))
@@ -152,7 +208,9 @@ impl Store {
         let parsed = crate::markdown::parse_note(text);
         let rev_id = Uuid::new_v4();
         let now = Utc::now().to_rfc3339();
-        let origin_s = serde_json::to_string(&origin)?.trim_matches('"').to_string();
+        let origin_s = serde_json::to_string(&origin)?
+            .trim_matches('"')
+            .to_string();
         let tx = self.conn.transaction()?;
         tx.execute(
             "INSERT INTO notes (id, path, title, content_hash, revision_id, updated_at, deleted) VALUES (?1,?2,?3,?4,?5,?6,0)
@@ -180,7 +238,9 @@ impl Store {
         let parsed = crate::markdown::parse_note(text);
         let rev_id = Uuid::new_v4();
         let now = Utc::now().to_rfc3339();
-        let origin_s = serde_json::to_string(&origin)?.trim_matches('"').to_string();
+        let origin_s = serde_json::to_string(&origin)?
+            .trim_matches('"')
+            .to_string();
         let tx = self.conn.transaction()?;
         tx.execute(
             "UPDATE notes SET title=?1, content_hash=?2, revision_id=?3, updated_at=?4, deleted=0 WHERE id=?5",
@@ -204,12 +264,27 @@ impl Store {
         text: &str,
     ) -> Result<()> {
         let chunks: Vec<Chunk> = chunk_note(*note_id, *rev_id, text, 1200);
+        let note_dir = rel.rsplit_once('/').map(|(d, _)| d).unwrap_or("");
+        let links = extract_links(note_dir, text);
         let tx = self.conn.transaction()?;
-        tx.execute("DELETE FROM chunks WHERE note_id = ?1", params![note_id.to_string()])?;
+        tx.execute(
+            "DELETE FROM chunks WHERE note_id = ?1",
+            params![note_id.to_string()],
+        )?;
         tx.execute(
             "DELETE FROM chunks_fts WHERE note_id = ?1",
             params![note_id.to_string()],
         )?;
+        tx.execute(
+            "DELETE FROM links WHERE src_note = ?1",
+            params![note_id.to_string()],
+        )?;
+        for dest in &links {
+            tx.execute(
+                "INSERT OR IGNORE INTO links (src_note, dest_path) VALUES (?1, ?2)",
+                params![note_id.to_string(), dest],
+            )?;
+        }
         for c in &chunks {
             let heading = serde_json::to_string(&c.heading_path)?;
             tx.execute(
@@ -228,9 +303,11 @@ impl Store {
 
     pub fn rebuild(&mut self) -> Result<(usize, usize)> {
         self.conn.execute_batch(
-            "DELETE FROM chunks_fts; DELETE FROM chunks; DELETE FROM revisions; DELETE FROM notes; DELETE FROM tombstones;",
+            "DELETE FROM chunks_fts; DELETE FROM chunks; DELETE FROM revisions; DELETE FROM notes; DELETE FROM tombstones; DELETE FROM links;",
         )?;
-        self.scan()
+        let out = self.scan()?;
+        self.audit("rebuild", "", "full index rebuild from Markdown")?;
+        Ok(out)
     }
 
     pub fn list_notes(&self, limit: usize) -> Result<Vec<Note>> {
@@ -253,7 +330,8 @@ impl Store {
                 deleted: r.get::<_, i64>(6)? != 0,
             })
         })?;
-        rows.collect::<std::result::Result<Vec<_>, _>>().context("list notes")
+        rows.collect::<std::result::Result<Vec<_>, _>>()
+            .context("list notes")
     }
 
     pub fn read_note_by_path(&self, rel: &str) -> Result<Option<(Note, String)>> {
@@ -284,14 +362,11 @@ impl Store {
         )))
     }
 
-    pub fn fts_search(
-        &self,
-        query: &str,
-        limit: usize,
-    ) -> Result<Vec<crate::retrieval::Hit>> {
+    pub fn fts_search(&self, query: &str, limit: usize) -> Result<Vec<crate::retrieval::Hit>> {
         let mut stmt = self.conn.prepare(
-            "SELECT chunk_id, note_id, title, heading_path, snippet(chunks_fts, 4, '<mark>', '</mark>', '…', 24) AS snippet, bm25(chunks_fts) AS rank
-             FROM chunks_fts WHERE chunks_fts MATCH ?1 ORDER BY rank LIMIT ?2",
+            "SELECT chunks_fts.chunk_id, chunks_fts.note_id, chunks_fts.title, chunks_fts.heading_path, snippet(chunks_fts, 4, '<mark>', '</mark>', '…', 24) AS snippet, bm25(chunks_fts) AS rank
+             FROM chunks_fts JOIN notes n ON n.id = chunks_fts.note_id
+             WHERE chunks_fts MATCH ?1 AND n.deleted = 0 ORDER BY rank LIMIT ?2",
         )?;
         let safe = sanitize_fts_query(query);
         let rows = stmt.query_map(params![safe, limit as i64], |r| {
@@ -335,22 +410,39 @@ impl Store {
     }
 
     pub fn status(&self) -> Result<Status> {
-        let notes: i64 = self
+        let notes: i64 =
+            self.conn
+                .query_row("SELECT COUNT(*) FROM notes WHERE deleted = 0", [], |r| {
+                    r.get(0)
+                })?;
+        let chunks: i64 = self
             .conn
-            .query_row("SELECT COUNT(*) FROM notes WHERE deleted = 0", [], |r| r.get(0))?;
-        let chunks: i64 = self.conn.query_row("SELECT COUNT(*) FROM chunks", [], |r| r.get(0))?;
-        let revisions: i64 =
-            self.conn.query_row("SELECT COUNT(*) FROM revisions", [], |r| r.get(0))?;
+            .query_row("SELECT COUNT(*) FROM chunks", [], |r| r.get(0))?;
+        let revisions: i64 = self
+            .conn
+            .query_row("SELECT COUNT(*) FROM revisions", [], |r| r.get(0))?;
+        let deleted: i64 =
+            self.conn
+                .query_row("SELECT COUNT(*) FROM notes WHERE deleted != 0", [], |r| {
+                    r.get(0)
+                })?;
+        let links: i64 = self
+            .conn
+            .query_row("SELECT COUNT(*) FROM links", [], |r| r.get(0))?;
         Ok(Status {
             notes: notes as usize,
             chunks: chunks as usize,
             revisions: revisions as usize,
+            deleted: deleted as usize,
+            links: links as usize,
             db_size_bytes: 0,
         })
     }
 
     fn count_chunks(&self) -> Result<usize> {
-        let n: i64 = self.conn.query_row("SELECT COUNT(*) FROM chunks", [], |r| r.get(0))?;
+        let n: i64 = self
+            .conn
+            .query_row("SELECT COUNT(*) FROM chunks", [], |r| r.get(0))?;
         Ok(n as usize)
     }
 
@@ -358,9 +450,11 @@ impl Store {
     pub fn read_section(&self, rel: &str, heading: &str) -> Result<Option<String>> {
         let note_id: Option<String> = self
             .conn
-            .query_row("SELECT id FROM notes WHERE path = ?1 AND deleted = 0", params![rel], |r| {
-                r.get(0)
-            })
+            .query_row(
+                "SELECT id FROM notes WHERE path = ?1 AND deleted = 0",
+                params![rel],
+                |r| r.get(0),
+            )
             .ok();
         let Some(note_id) = note_id else {
             return Ok(None);
@@ -380,6 +474,410 @@ impl Store {
         }
         Ok(Some(out))
     }
+
+    // ---------------- Milestone 2: safe knowledge operations ----------------
+
+    /// Create a note. Fails if the path is already taken (no silent overwrites).
+    pub fn create_note(&mut self, rel: &str, content: &str) -> Result<Note> {
+        check_rel(rel)?;
+        let abs = self.vault_root.join(rel);
+        if abs.exists() {
+            bail!("note already exists: {rel} (refusing to overwrite; use update_note)");
+        }
+        if self.note_row(rel)?.is_some() {
+            bail!("note already exists: {rel} (refusing to overwrite; use update_note)");
+        }
+        if let Some(parent) = abs.parent() {
+            std::fs::create_dir_all(parent)?;
+        }
+        std::fs::write(&abs, content)?;
+        let hash = sha256_hex(content.as_bytes());
+        let note_id = Uuid::new_v4();
+        self.insert_note(&note_id, rel, content, &hash, RevisionOrigin::Created)?;
+        self.audit("create", &note_id.to_string(), rel)?;
+        Ok(self.live_note(&note_id.to_string())?.expect("just created"))
+    }
+
+    /// Update a note. `expected` (revision ID or sha256) is required and must
+    /// match, otherwise a [`Conflict`] is returned and nothing is written.
+    pub fn update_note(
+        &mut self,
+        rel: &str,
+        content: &str,
+        expected: &str,
+        reason: Option<&str>,
+    ) -> Result<Note> {
+        check_rel(rel)?;
+        let row = self
+            .note_row(rel)?
+            .ok_or_else(|| anyhow!("note not found: {rel}"))?;
+        if expected != row.revision_id && expected != row.content_hash {
+            let c = Conflict {
+                note_id: row.id.clone(),
+                path: rel.to_string(),
+                expected: expected.to_string(),
+                actual_revision: row.revision_id.clone(),
+                actual_hash: row.content_hash.clone(),
+            };
+            self.audit("conflict", &row.id, &c.to_string())?;
+            bail!(c);
+        }
+        let note_id = Uuid::parse_str(&row.id).unwrap_or_else(|_| Uuid::new_v4());
+        let abs = self.vault_root.join(rel);
+        if let Some(parent) = abs.parent() {
+            std::fs::create_dir_all(parent)?;
+        }
+        std::fs::write(&abs, content)?;
+        let hash = sha256_hex(content.as_bytes());
+        self.apply_new_revision(
+            &note_id,
+            rel,
+            content,
+            &hash,
+            RevisionOrigin::Updated,
+            reason,
+        )?;
+        self.audit("update", &row.id, rel)?;
+        Ok(self.live_note(&row.id)?.expect("just updated"))
+    }
+
+    /// Move/rename a note. The UUID identity is preserved; only the path changes.
+    pub fn move_note(&mut self, from: &str, to: &str) -> Result<Note> {
+        check_rel(from)?;
+        check_rel(to)?;
+        if from == to {
+            bail!("source and destination are identical: {from}");
+        }
+        let row = self
+            .note_row(from)?
+            .ok_or_else(|| anyhow!("note not found: {from}"))?;
+        if self.note_row(to)?.is_some() || self.vault_root.join(to).exists() {
+            bail!("destination already exists: {to} (refusing to overwrite)");
+        }
+        let src_abs = self.vault_root.join(from);
+        let dst_abs = self.vault_root.join(to);
+        if let Some(parent) = dst_abs.parent() {
+            std::fs::create_dir_all(parent)?;
+        }
+        std::fs::rename(&src_abs, &dst_abs)?;
+        let note_id = Uuid::parse_str(&row.id).unwrap_or_else(|_| Uuid::new_v4());
+        let bytes = std::fs::read(&dst_abs)?;
+        let hash = sha256_hex(&bytes);
+        let text = String::from_utf8_lossy(&bytes).to_string();
+        let rev_id = Uuid::new_v4();
+        let now = Utc::now().to_rfc3339();
+        let tx = self.conn.transaction()?;
+        tx.execute(
+            "UPDATE notes SET path=?1, content_hash=?2, revision_id=?3, updated_at=?4 WHERE id=?5",
+            params![to, hash, rev_id.to_string(), now, row.id],
+        )?;
+        tx.execute(
+            "INSERT INTO revisions (id, note_id, content_hash, created_at, origin, message) VALUES (?1,?2,?3,?4,'moved',NULL)",
+            params![rev_id.to_string(), row.id, hash, now],
+        )?;
+        tx.commit()?;
+        let parsed = crate::markdown::parse_note(&text);
+        self.rewrite_chunks(&note_id, &rev_id, to, &parsed.title, &text)?;
+        self.audit("move", &row.id, &format!("{from} -> {to}"))?;
+        Ok(self.live_note(&row.id)?.expect("just moved"))
+    }
+
+    /// Delete a note to a recoverable tombstone. Requires the expected
+    /// revision/hash AND explicit confirmation. File content is parked under
+    /// `.memor/trash/<note-id>.md`; chunks stay indexed for restore.
+    pub fn delete_note(
+        &mut self,
+        rel: &str,
+        expected: &str,
+        confirm: bool,
+        reason: Option<&str>,
+    ) -> Result<Tombstone> {
+        check_rel(rel)?;
+        if !confirm {
+            bail!("delete_note requires explicit confirmation (confirm=true)");
+        }
+        let row = self
+            .note_row(rel)?
+            .ok_or_else(|| anyhow!("note not found: {rel}"))?;
+        if expected != row.revision_id && expected != row.content_hash {
+            let c = Conflict {
+                note_id: row.id.clone(),
+                path: rel.to_string(),
+                expected: expected.to_string(),
+                actual_revision: row.revision_id.clone(),
+                actual_hash: row.content_hash.clone(),
+            };
+            self.audit("conflict", &row.id, &c.to_string())?;
+            bail!(c);
+        }
+        let note_id = Uuid::parse_str(&row.id).unwrap_or_else(|_| Uuid::new_v4());
+        let trash = self.trash_path(&note_id);
+        if let Some(parent) = trash.parent() {
+            std::fs::create_dir_all(parent)?;
+        }
+        let abs = self.vault_root.join(rel);
+        if abs.exists() {
+            std::fs::rename(&abs, &trash)?;
+        }
+        let now = Utc::now().to_rfc3339();
+        let rev_id = Uuid::new_v4();
+        let tx = self.conn.transaction()?;
+        tx.execute(
+            "UPDATE notes SET deleted=1, revision_id=?1, updated_at=?2 WHERE id=?3",
+            params![rev_id.to_string(), now, row.id],
+        )?;
+        tx.execute(
+            "INSERT INTO revisions (id, note_id, content_hash, created_at, origin, message) VALUES (?1,?2,?3,?4,'deleted',?5)",
+            params![rev_id.to_string(), row.id, row.content_hash, now, reason],
+        )?;
+        tx.execute(
+            "INSERT OR REPLACE INTO tombstones (note_id, previous_revision, previous_hash, previous_path, deleted_at, reason) VALUES (?1,?2,?3,?4,?5,?6)",
+            params![row.id, row.revision_id, row.content_hash, rel, now, reason],
+        )?;
+        tx.commit()?;
+        self.audit("delete", &row.id, rel)?;
+        Ok(Tombstone {
+            note_id,
+            previous_revision: Uuid::parse_str(&row.revision_id).unwrap_or_else(|_| Uuid::nil()),
+            previous_hash: row.content_hash,
+            previous_path: rel.to_string(),
+            deleted_at: Utc::now(),
+            reason: reason.map(|s| s.to_string()),
+        })
+    }
+
+    /// Restore a deleted note from its tombstone.
+    pub fn restore_note(&mut self, rel: &str) -> Result<Note> {
+        check_rel(rel)?;
+        let tomb: Option<(String, String)> = self
+            .conn
+            .query_row(
+                "SELECT t.note_id, t.previous_path FROM tombstones t JOIN notes n ON n.id = t.note_id WHERE t.previous_path = ?1 AND n.deleted != 0",
+                params![rel],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .ok();
+        let Some((note_id_s, _)) = tomb else {
+            bail!("no deleted note to restore at: {rel}");
+        };
+        if self.vault_root.join(rel).exists() {
+            bail!("cannot restore: a file already exists at {rel}");
+        }
+        let note_id = Uuid::parse_str(&note_id_s).unwrap_or_else(|_| Uuid::new_v4());
+        let trash = self.trash_path(&note_id);
+        let abs = self.vault_root.join(rel);
+        if let Some(parent) = abs.parent() {
+            std::fs::create_dir_all(parent)?;
+        }
+        let text = if trash.exists() {
+            std::fs::rename(&trash, &abs)?;
+            std::fs::read_to_string(&abs).unwrap_or_default()
+        } else {
+            // Best effort: reassemble from indexed chunks.
+            let rebuilt = self.reconstruct_from_chunks(&note_id_s)?;
+            std::fs::write(&abs, &rebuilt)?;
+            rebuilt
+        };
+        let bytes = text.as_bytes();
+        let hash = sha256_hex(bytes);
+        self.apply_new_revision(&note_id, rel, &text, &hash, RevisionOrigin::Restored, None)?;
+        self.conn.execute(
+            "DELETE FROM tombstones WHERE note_id = ?1",
+            params![note_id_s],
+        )?;
+        self.audit("restore", &note_id_s, rel)?;
+        Ok(self.live_note(&note_id_s)?.expect("just restored"))
+    }
+
+    /// Notes linking to `rel` (backlinks), live notes only.
+    pub fn backlinks(&self, rel: &str) -> Result<Vec<Backlink>> {
+        let mut stmt = self.conn.prepare(
+            "SELECT n.path, n.title FROM links l JOIN notes n ON n.id = l.src_note WHERE l.dest_path = ?1 AND n.deleted = 0 ORDER BY n.path",
+        )?;
+        let rows = stmt.query_map(params![rel], |r| {
+            Ok(Backlink {
+                path: r.get(0)?,
+                title: r.get(1)?,
+            })
+        })?;
+        rows.collect::<std::result::Result<Vec<_>, _>>()
+            .context("backlinks")
+    }
+
+    // ---------------- internal helpers ----------------
+
+    fn note_row(&self, rel: &str) -> Result<Option<NoteRow>> {
+        let row: Option<NoteRow> = self
+            .conn
+            .query_row(
+                "SELECT id, title, content_hash, revision_id FROM notes WHERE path = ?1 AND deleted = 0",
+                params![rel],
+                |r| {
+                    Ok(NoteRow {
+                        id: r.get(0)?,
+                        title: r.get(1)?,
+                        content_hash: r.get(2)?,
+                        revision_id: r.get(3)?,
+                    })
+                },
+            )
+            .ok();
+        Ok(row)
+    }
+
+    fn live_note(&self, id: &str) -> Result<Option<Note>> {
+        let row: Option<(String, String, String, String, String, String)> = self
+            .conn
+            .query_row(
+                "SELECT id, path, title, content_hash, revision_id, updated_at FROM notes WHERE id = ?1 AND deleted = 0",
+                params![id],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?)),
+            )
+            .ok();
+        let Some((id, path, title, hash, rev, updated)) = row else {
+            return Ok(None);
+        };
+        Ok(Some(Note {
+            id: Uuid::parse_str(&id).unwrap_or_else(|_| Uuid::nil()),
+            path,
+            title,
+            content_hash: hash,
+            revision_id: Uuid::parse_str(&rev).unwrap_or_else(|_| Uuid::nil()),
+            updated_at: updated.parse().unwrap_or_else(|_| Utc::now()),
+            deleted: false,
+        }))
+    }
+
+    fn trash_path(&self, note_id: &Uuid) -> std::path::PathBuf {
+        self.vault_root
+            .join(".memor")
+            .join("trash")
+            .join(format!("{note_id}.md"))
+    }
+
+    fn audit(&self, op: &str, note_id: &str, detail: &str) -> Result<()> {
+        self.conn.execute(
+            "INSERT INTO audit (created_at, op, note_id, detail) VALUES (?1, ?2, ?3, ?4)",
+            params![Utc::now().to_rfc3339(), op, note_id, detail],
+        )?;
+        Ok(())
+    }
+
+    /// Tombstone a file that vanished outside the app. Content is
+    /// reassembled best-effort from indexed chunks into trash.
+    fn external_delete(&mut self, note_id: &Uuid, rel: &str) -> Result<()> {
+        let row: Option<(String, String)> = self
+            .conn
+            .query_row(
+                "SELECT content_hash, revision_id FROM notes WHERE id = ?1",
+                params![note_id.to_string()],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .ok();
+        let Some((hash, rev)) = row else {
+            return Ok(());
+        };
+        let rebuilt = self
+            .reconstruct_from_chunks(&note_id.to_string())
+            .unwrap_or_default();
+        let trash = self.trash_path(note_id);
+        if let Some(parent) = trash.parent() {
+            std::fs::create_dir_all(parent)?;
+        }
+        if !rebuilt.is_empty() {
+            std::fs::write(&trash, &rebuilt)?;
+        }
+        let now = Utc::now().to_rfc3339();
+        let rev_id = Uuid::new_v4();
+        let tx = self.conn.transaction()?;
+        tx.execute(
+            "UPDATE notes SET deleted=1, revision_id=?1, updated_at=?2 WHERE id=?3",
+            params![rev_id.to_string(), now, note_id.to_string()],
+        )?;
+        tx.execute(
+            "INSERT INTO revisions (id, note_id, content_hash, created_at, origin, message) VALUES (?1,?2,?3,?4,'deleted','externally deleted')",
+            params![rev_id.to_string(), note_id.to_string(), hash, now],
+        )?;
+        tx.execute(
+            "INSERT OR REPLACE INTO tombstones (note_id, previous_revision, previous_hash, previous_path, deleted_at, reason) VALUES (?1,?2,?3,?4,?5,'externally deleted; content reassembled best-effort from index')",
+            params![note_id.to_string(), rev, hash, rel, now],
+        )?;
+        tx.commit()?;
+        self.audit("external_delete", &note_id.to_string(), rel)?;
+        Ok(())
+    }
+
+    fn reconstruct_from_chunks(&self, note_id: &str) -> Result<String> {
+        let mut stmt = self
+            .conn
+            .prepare("SELECT text FROM chunks WHERE note_id = ?1 ORDER BY start_byte")?;
+        let rows = stmt.query_map(params![note_id], |r| r.get::<_, String>(0))?;
+        let mut out = String::new();
+        for r in rows {
+            if !out.is_empty() {
+                out.push('\n');
+            }
+            out.push_str(&r?);
+        }
+        Ok(out)
+    }
+}
+
+#[derive(Debug, Clone)]
+struct NoteRow {
+    id: String,
+    #[allow(dead_code)]
+    title: String,
+    content_hash: String,
+    revision_id: String,
+}
+
+/// Returned (as an error) when an update/delete expected-revision check fails.
+/// Nothing is written; the caller can re-read and retry with the current revision.
+#[derive(Debug, Clone)]
+pub struct Conflict {
+    pub note_id: String,
+    pub path: String,
+    pub expected: String,
+    pub actual_revision: String,
+    pub actual_hash: String,
+}
+
+impl fmt::Display for Conflict {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(
+            f,
+            "revision conflict for {}: expected '{}', but current revision is '{}' (sha256:{}). Re-read the note and retry.",
+            self.path, self.expected, self.actual_revision, self.actual_hash
+        )
+    }
+}
+
+impl std::error::Error for Conflict {}
+
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct Backlink {
+    pub path: String,
+    pub title: String,
+}
+
+/// Defense-in-depth path check inside the store (callers validate via Vault first).
+fn check_rel(rel: &str) -> Result<()> {
+    if rel.is_empty() || rel.starts_with('/') || rel.starts_with('\\') {
+        bail!("invalid vault-relative path: {rel}");
+    }
+    if rel.len() >= 2 && rel.as_bytes()[1] == b':' {
+        bail!("invalid vault-relative path: {rel}");
+    }
+    for comp in rel.replace('\\', "/").split('/') {
+        if comp == ".." {
+            bail!("path escapes vault root: {rel}");
+        }
+    }
+    if !rel.to_ascii_lowercase().ends_with(".md") {
+        bail!("only .md notes are addressable in v1: {rel}");
+    }
+    Ok(())
 }
 
 #[derive(Debug, Clone, serde::Serialize)]
@@ -387,6 +885,8 @@ pub struct Status {
     pub notes: usize,
     pub chunks: usize,
     pub revisions: usize,
+    pub deleted: usize,
+    pub links: usize,
     pub db_size_bytes: u64,
 }
 
@@ -397,7 +897,10 @@ fn collect_markdown_files(root: &Path) -> Vec<std::path::PathBuf> {
         .filter_map(|e| e.ok())
         .map(|e| e.into_path())
         .filter(|p| {
-            p.extension().and_then(|e| e.to_str()).map(|e| e.eq_ignore_ascii_case("md")).unwrap_or(false)
+            p.extension()
+                .and_then(|e| e.to_str())
+                .map(|e| e.eq_ignore_ascii_case("md"))
+                .unwrap_or(false)
         })
         .collect()
 }
@@ -422,7 +925,104 @@ fn _revision_origin_label(o: &RevisionOrigin) -> &'static str {
         RevisionOrigin::Created => "created",
         RevisionOrigin::Updated => "updated",
         RevisionOrigin::Moved => "moved",
+        RevisionOrigin::Deleted => "deleted",
         RevisionOrigin::External => "external",
         RevisionOrigin::Restored => "restored",
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::vault::Vault;
+
+    fn test_store(name: &str) -> (tempfile::TempDir, Store) {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let vault_path = dir.path().join(name);
+        let vault = Vault::open(&vault_path).expect("open vault");
+        let store = Store::open(&vault).expect("open store");
+        (dir, store)
+    }
+
+    #[test]
+    fn create_update_conflict_roundtrip() {
+        let (_tmp, mut store) = test_store("vault1");
+        let note = store.create_note("notes/a.md", "# A\n\nhello\n").unwrap();
+        assert_eq!(note.path, "notes/a.md");
+
+        // Wrong expected revision -> conflict, nothing written.
+        let err = store
+            .update_note("notes/a.md", "# A\n\nchanged\n", "bogus", None)
+            .unwrap_err();
+        assert!(err.to_string().contains("revision conflict"), "{err}");
+
+        // Correct CAS succeeds.
+        let rev = note.revision_id.to_string();
+        let updated = store
+            .update_note("notes/a.md", "# A\n\nchanged\n", &rev, Some("test"))
+            .unwrap();
+        assert_ne!(updated.revision_id, note.revision_id);
+        let (_, text) = store.read_note_by_path("notes/a.md").unwrap().unwrap();
+        assert!(text.contains("changed"));
+
+        // Duplicate create refused.
+        assert!(store.create_note("notes/a.md", "other").is_err());
+    }
+
+    #[test]
+    fn move_preserves_identity() {
+        let (_tmp, mut store) = test_store("vault2");
+        let note = store.create_note("a.md", "# A\n\nx\n").unwrap();
+        let moved = store.move_note("a.md", "sub/b.md").unwrap();
+        assert_eq!(moved.id, note.id);
+        assert_eq!(moved.path, "sub/b.md");
+        assert!(store.read_note_by_path("a.md").unwrap().is_none());
+    }
+
+    #[test]
+    fn delete_requires_confirm_and_restores() {
+        let (_tmp, mut store) = test_store("vault3");
+        let note = store.create_note("d.md", "# D\n\nbye\n").unwrap();
+        let rev = note.revision_id.to_string();
+
+        // No confirm -> refused.
+        assert!(store.delete_note("d.md", &rev, false, None).is_err());
+        // Wrong expected -> conflict.
+        assert!(store.delete_note("d.md", "bogus", true, None).is_err());
+
+        store
+            .delete_note("d.md", &rev, true, Some("cleanup"))
+            .unwrap();
+        assert!(store.read_note_by_path("d.md").unwrap().is_none());
+        // Deleted notes are excluded from search.
+        assert!(store.fts_search("bye", 10).unwrap().is_empty());
+
+        let restored = store.restore_note("d.md").unwrap();
+        assert_eq!(restored.id, note.id);
+        let (_, text) = store.read_note_by_path("d.md").unwrap().unwrap();
+        assert!(text.contains("bye"));
+    }
+
+    #[test]
+    fn scan_detects_external_delete() {
+        let (_tmp, mut store) = test_store("vault4");
+        store.create_note("gone.md", "# Gone\n\npoof\n").unwrap();
+        store.scan().unwrap();
+        std::fs::remove_file(store.vault_root.join("gone.md")).unwrap();
+        store.scan().unwrap();
+        // Externally deleted: gone from reads, restorable.
+        assert!(store.read_note_by_path("gone.md").unwrap().is_none());
+        let restored = store.restore_note("gone.md").unwrap();
+        assert_eq!(restored.path, "gone.md");
+    }
+
+    #[test]
+    fn backlinks_are_indexed() {
+        let (_tmp, mut store) = test_store("vault5");
+        store.create_note("b.md", "# B\n\ntarget\n").unwrap();
+        store.create_note("a.md", "# A\n\nsee [B](b.md)\n").unwrap();
+        let bl = store.backlinks("b.md").unwrap();
+        assert_eq!(bl.len(), 1);
+        assert_eq!(bl[0].path, "a.md");
     }
 }

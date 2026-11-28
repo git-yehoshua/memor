@@ -46,16 +46,18 @@ brain init
 brain scan
 brain status
 brain search "query"
-brain read <note-id-or-path>
+brain read <path>
 brain read-section <path> <heading>
 brain list
+brain create <path> --content "..."   # or pipe stdin
+brain update <path> --expected <rev|sha256> --content "..."
+brain move <from> <to>
+brain delete <path> --expected <rev|sha256> --confirm
+brain restore <path>
 brain rebuild
 brain validate
 brain mcp
 ```
-
-CRUD (`create/update/move/delete/restore`) lands in Milestone 2 with
-revision compare-and-swap, tombstones, and external-edit reconciliation.
 
 ## MCP tools (stdio)
 

@@ -25,9 +25,11 @@ Agent generates the final answer (server never hides sources)
 
 ## Milestones
 
-1. **RAG core** (this scaffold): scan, chunk, FTS5, CLI search/read/status, MCP stdio search/read/status.
-2. **Safe CRUD**: UUID identity, revisions, CAS updates, tombstones, external-edit reconciliation, path validation.
-3. **Maintenance**: `notify` watcher + debouncer, incremental embedding updates, stale-index diagnostics, rebuild.
+1. **RAG core** (done): scan, chunk, FTS5, CLI search/read/status, MCP stdio search/read/status.
+2. **Safe CRUD** (done): UUID identity, revisions, CAS updates, tombstones,
+   trash-parked deletes, restore, external create/update/delete reconciliation,
+   audit log, backlinks, path validation, conflict responses.
+3. **Maintenance** (next): `notify` watcher + debouncer, incremental embedding updates, stale-index diagnostics, rebuild.
 4. **Quality**: evaluate before adding — chunking, expansion, weighting, rerank, model/hybrid tuning.
 5. **Service/dist**: localhost streamable HTTP, warm model, `cargo-dist` artifacts.
 6. **Enterprise**: only on real multi-user demand.

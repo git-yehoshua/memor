@@ -88,6 +88,8 @@ pub struct NoteWriteParams {
     pub expected: Option<String>,
     /// Reason recorded in the revision/tombstone.
     pub reason: Option<String>,
+    /// Explicit confirmation for destructive deletes.
+    pub confirm: Option<bool>,
 }
 
 #[derive(Debug, serde::Deserialize, schemars::JsonSchema)]
@@ -111,7 +113,10 @@ impl MemorService {
         &self,
         Parameters(p): Parameters<VaultParams>,
     ) -> Result<CallToolResult, McpError> {
-        let root = p.vault.map(PathBuf::from).unwrap_or_else(|| self.vault_root.clone());
+        let root = p
+            .vault
+            .map(PathBuf::from)
+            .unwrap_or_else(|| self.vault_root.clone());
         let v = Vault::open(&root)
             .map_err(|e| McpError::internal_error(format!("open vault: {e}"), None))?;
         let mut store = Store::open(&v)
@@ -133,10 +138,15 @@ impl MemorService {
         let (notes, chunks) = store
             .scan()
             .map_err(|e| McpError::internal_error(format!("scan: {e}"), None))?;
-        Self::ok_text(format!("scan complete: {notes} changed notes, {chunks} total chunks"))
+        Self::ok_text(format!(
+            "scan complete: {notes} changed notes, {chunks} total chunks"
+        ))
     }
 
-    #[tool(description = "Index status: note/chunk/revision counts. Read-only.", annotations(read_only_hint = true))]
+    #[tool(
+        description = "Index status: note/chunk/revision counts. Read-only.",
+        annotations(read_only_hint = true)
+    )]
     async fn status(&self) -> Result<CallToolResult, McpError> {
         let store = self.store()?;
         let st = store
@@ -145,7 +155,10 @@ impl MemorService {
         Self::ok_text(serde_json::to_string_pretty(&st).unwrap_or_default())
     }
 
-    #[tool(description = "List notes in the vault. Read-only.", annotations(read_only_hint = true))]
+    #[tool(
+        description = "List notes in the vault. Read-only.",
+        annotations(read_only_hint = true)
+    )]
     async fn list_notes(
         &self,
         Parameters(p): Parameters<ListNotesParams>,
@@ -158,7 +171,10 @@ impl MemorService {
         Self::ok_text(serde_json::to_string_pretty(&notes).unwrap_or_default())
     }
 
-    #[tool(description = "Read a full note by vault-relative path. Read-only.", annotations(read_only_hint = true))]
+    #[tool(
+        description = "Read a full note by vault-relative path. Read-only.",
+        annotations(read_only_hint = true)
+    )]
     async fn read_note(
         &self,
         Parameters(p): Parameters<ReadNoteParams>,
@@ -186,7 +202,10 @@ impl MemorService {
         }
     }
 
-    #[tool(description = "Read one section of a note by heading substring. Read-only.", annotations(read_only_hint = true))]
+    #[tool(
+        description = "Read one section of a note by heading substring. Read-only.",
+        annotations(read_only_hint = true)
+    )]
     async fn read_section(
         &self,
         Parameters(p): Parameters<ReadSectionParams>,
@@ -205,7 +224,10 @@ impl MemorService {
         }
     }
 
-    #[tool(description = "Hybrid keyword search over the vault with exact citations. Read-only.", annotations(read_only_hint = true))]
+    #[tool(
+        description = "Hybrid keyword search over the vault with exact citations. Read-only.",
+        annotations(read_only_hint = true)
+    )]
     async fn search(
         &self,
         Parameters(p): Parameters<SearchParams>,
@@ -225,52 +247,133 @@ impl MemorService {
         Self::ok_text(serde_json::to_string_pretty(&bounded).unwrap_or_default())
     }
 
-    #[tool(description = "Find notes linking to a path (stub: backlinks land in M2). Read-only.", annotations(read_only_hint = true))]
+    #[tool(
+        description = "Find notes linking to a path. Read-only.",
+        annotations(read_only_hint = true)
+    )]
     async fn get_backlinks(
         &self,
-        Parameters(_p): Parameters<PathParams>,
+        Parameters(p): Parameters<PathParams>,
     ) -> Result<CallToolResult, McpError> {
-        Self::ok_text("[]".to_string())
+        let v = self.vault()?;
+        if v.resolve(&p.path).is_err() {
+            return Self::err_text(format!("invalid path: {}", p.path));
+        }
+        let store = self.store()?;
+        let bl = store
+            .backlinks(&p.path)
+            .map_err(|e| McpError::internal_error(format!("backlinks: {e}"), None))?;
+        Self::ok_text(serde_json::to_string_pretty(&bl).unwrap_or_default())
     }
 
-    #[tool(description = "Create a note (M2: safe CRUD lands in milestone 2).")]
+    #[tool(
+        description = "Create a note. Fails if the path already exists.",
+        annotations(destructive_hint = false)
+    )]
     async fn create_note(
         &self,
-        Parameters(_p): Parameters<NoteWriteParams>,
+        Parameters(p): Parameters<NoteWriteParams>,
     ) -> Result<CallToolResult, McpError> {
-        Self::err_text("create_note is not yet implemented (milestone 2: safe CRUD)".to_string())
+        let v = self.vault()?;
+        if v.resolve(&p.path).is_err() {
+            return Self::err_text(format!("invalid path: {}", p.path));
+        }
+        let Some(content) = p.content else {
+            return Self::err_text("content is required".to_string());
+        };
+        let mut store = self.store()?;
+        match store.create_note(&p.path, &content) {
+            Ok(note) => Self::ok_text(serde_json::to_string_pretty(&note).unwrap_or_default()),
+            Err(e) => Self::err_text(format!("create failed: {e}")),
+        }
     }
 
-    #[tool(description = "Update a note with revision check (M2).")]
+    #[tool(
+        description = "Update a note. Requires expected revision ID or SHA-256; fails on conflict instead of overwriting.",
+        annotations(destructive_hint = false)
+    )]
     async fn update_note(
         &self,
-        Parameters(_p): Parameters<NoteWriteParams>,
+        Parameters(p): Parameters<NoteWriteParams>,
     ) -> Result<CallToolResult, McpError> {
-        Self::err_text("update_note is not yet implemented (milestone 2)".to_string())
+        let v = self.vault()?;
+        if v.resolve(&p.path).is_err() {
+            return Self::err_text(format!("invalid path: {}", p.path));
+        }
+        let (Some(content), Some(expected)) = (p.content, p.expected) else {
+            return Self::err_text("content and expected revision/hash are required".to_string());
+        };
+        let mut store = self.store()?;
+        match store.update_note(&p.path, &content, &expected, p.reason.as_deref()) {
+            Ok(note) => Self::ok_text(serde_json::to_string_pretty(&note).unwrap_or_default()),
+            Err(e) => Self::err_text(format!("update failed: {e}")),
+        }
     }
 
-    #[tool(description = "Move/rename a note, preserving identity (M2).")]
+    #[tool(
+        description = "Move/rename a note, preserving its stable identity.",
+        annotations(destructive_hint = false)
+    )]
     async fn move_note(
         &self,
-        Parameters(_p): Parameters<MoveParams>,
+        Parameters(p): Parameters<MoveParams>,
     ) -> Result<CallToolResult, McpError> {
-        Self::err_text("move_note is not yet implemented (milestone 2)".to_string())
+        let v = self.vault()?;
+        if v.resolve(&p.from).is_err() {
+            return Self::err_text(format!("invalid path: {}", p.from));
+        }
+        if v.resolve(&p.to).is_err() {
+            return Self::err_text(format!("invalid path: {}", p.to));
+        }
+        let mut store = self.store()?;
+        match store.move_note(&p.from, &p.to) {
+            Ok(note) => Self::ok_text(serde_json::to_string_pretty(&note).unwrap_or_default()),
+            Err(e) => Self::err_text(format!("move failed: {e}")),
+        }
     }
 
-    #[tool(description = "Delete a note to a recoverable tombstone (M2).")]
+    #[tool(
+        description = "Delete a note to a recoverable tombstone. Requires expected revision/hash and confirm=true.",
+        annotations(destructive_hint = true)
+    )]
     async fn delete_note(
         &self,
-        Parameters(_p): Parameters<NoteWriteParams>,
+        Parameters(p): Parameters<NoteWriteParams>,
     ) -> Result<CallToolResult, McpError> {
-        Self::err_text("delete_note is not yet implemented (milestone 2)".to_string())
+        let v = self.vault()?;
+        if v.resolve(&p.path).is_err() {
+            return Self::err_text(format!("invalid path: {}", p.path));
+        }
+        let Some(expected) = p.expected else {
+            return Self::err_text("expected revision/hash is required".to_string());
+        };
+        if !p.confirm.unwrap_or(false) {
+            return Self::err_text("delete requires confirm=true".to_string());
+        }
+        let mut store = self.store()?;
+        match store.delete_note(&p.path, &expected, true, p.reason.as_deref()) {
+            Ok(t) => Self::ok_text(serde_json::to_string_pretty(&t).unwrap_or_default()),
+            Err(e) => Self::err_text(format!("delete failed: {e}")),
+        }
     }
 
-    #[tool(description = "Restore a deleted note (M2).")]
+    #[tool(
+        description = "Restore a deleted note from its tombstone.",
+        annotations(destructive_hint = false)
+    )]
     async fn restore_note(
         &self,
-        Parameters(_p): Parameters<PathParams>,
+        Parameters(p): Parameters<PathParams>,
     ) -> Result<CallToolResult, McpError> {
-        Self::err_text("restore_note is not yet implemented (milestone 2)".to_string())
+        let v = self.vault()?;
+        if v.resolve(&p.path).is_err() {
+            return Self::err_text(format!("invalid path: {}", p.path));
+        }
+        let mut store = self.store()?;
+        match store.restore_note(&p.path) {
+            Ok(note) => Self::ok_text(serde_json::to_string_pretty(&note).unwrap_or_default()),
+            Err(e) => Self::err_text(format!("restore failed: {e}")),
+        }
     }
 }
 

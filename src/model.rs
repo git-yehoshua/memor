@@ -37,6 +37,7 @@ pub enum RevisionOrigin {
     Created,
     Updated,
     Moved,
+    Deleted,
     External,
     Restored,
 }

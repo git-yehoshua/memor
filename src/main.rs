@@ -1,4 +1,4 @@
-//! `brain` CLI: init/scan/status/search/read/rebuild/validate/mcp.
+//! `brain` CLI: init/scan/status/search/read/rebuild/validate + safe CRUD + mcp.
 //!
 //! The CLI is built before MCP becomes the main test interface so indexing,
 //! retrieval, revisions, and recovery can be tested without an LLM.
@@ -34,14 +34,9 @@ enum Cmd {
         limit: usize,
     },
     /// Read a note by vault-relative path.
-    Read {
-        path: String,
-    },
+    Read { path: String },
     /// Read one section by heading substring.
-    ReadSection {
-        path: String,
-        heading: String,
-    },
+    ReadSection { path: String, heading: String },
     /// List notes.
     List {
         #[arg(long, default_value_t = 100)]
@@ -51,6 +46,39 @@ enum Cmd {
     Rebuild,
     /// Consistency check: files vs catalog vs FTS.
     Validate,
+    /// Create a note (fails if the path exists).
+    Create {
+        path: String,
+        /// Full content; if omitted, read from stdin.
+        #[arg(long)]
+        content: Option<String>,
+    },
+    /// Update a note. Requires --expected revision/hash (compare-and-swap).
+    Update {
+        path: String,
+        #[arg(long)]
+        expected: String,
+        /// Full content; if omitted, read from stdin.
+        #[arg(long)]
+        content: Option<String>,
+        #[arg(long)]
+        reason: Option<String>,
+    },
+    /// Move/rename a note, preserving its stable identity.
+    Move { from: String, to: String },
+    /// Delete a note to a recoverable tombstone. Requires --expected and --confirm.
+    Delete {
+        path: String,
+        #[arg(long)]
+        expected: String,
+        #[arg(long)]
+        reason: Option<String>,
+        /// Explicit confirmation for the destructive delete.
+        #[arg(long, default_value_t = false)]
+        confirm: bool,
+    },
+    /// Restore a deleted note.
+    Restore { path: String },
     /// Run the MCP server over stdio.
     Mcp,
 }
@@ -80,7 +108,10 @@ async fn main() -> Result<()> {
             let v = Vault::open(&root)?;
             let mut s = Store::open(&v)?;
             let (notes, chunks) = s.scan()?;
-            println!("vault ready at {} ({notes} notes, {chunks} chunks)", root.display());
+            println!(
+                "vault ready at {} ({notes} notes, {chunks} chunks)",
+                root.display()
+            );
         }
         Cmd::Scan => {
             let v = Vault::open(&root)?;
@@ -102,13 +133,16 @@ async fn main() -> Result<()> {
         }
         Cmd::Read { path } => {
             let v = Vault::open(&root)?;
-            let abs = v.resolve(&path).with_context(|| format!("invalid path {path}"))?;
+            let abs = v
+                .resolve(&path)
+                .with_context(|| format!("invalid path {path}"))?;
             let text = std::fs::read_to_string(&abs)?;
             print!("{text}");
         }
         Cmd::ReadSection { path, heading } => {
             let v = Vault::open(&root)?;
-            v.resolve(&path).with_context(|| format!("invalid path {path}"))?;
+            v.resolve(&path)
+                .with_context(|| format!("invalid path {path}"))?;
             let s = Store::open(&v)?;
             match s.read_section(&path, &heading)? {
                 Some(t) => print!("{t}"),
@@ -139,11 +173,14 @@ async fn main() -> Result<()> {
                     missing.push(n.path.clone());
                 }
             }
-            println!("{}", serde_json::to_string_pretty(&serde_json::json!({
-                "status": st,
-                "missing_files": missing,
-                "ok": missing.is_empty(),
-            }))?);
+            println!(
+                "{}",
+                serde_json::to_string_pretty(&serde_json::json!({
+                    "status": st,
+                    "missing_files": missing,
+                    "ok": missing.is_empty(),
+                }))?
+            );
             if !missing.is_empty() {
                 anyhow::bail!("{} indexed notes missing on disk", missing.len());
             }
@@ -156,6 +193,73 @@ async fn main() -> Result<()> {
             let server = service.serve(stdio()).await?;
             server.waiting().await?;
         }
+        Cmd::Create { path, content } => {
+            let v = Vault::open(&root)?;
+            v.resolve(&path)
+                .with_context(|| format!("invalid path {path}"))?;
+            let content = match content {
+                Some(c) => c,
+                None => read_stdin()?,
+            };
+            let mut s = Store::open(&v)?;
+            let note = s.create_note(&path, &content)?;
+            println!("{}", serde_json::to_string_pretty(&note)?);
+        }
+        Cmd::Update {
+            path,
+            expected,
+            content,
+            reason,
+        } => {
+            let v = Vault::open(&root)?;
+            v.resolve(&path)
+                .with_context(|| format!("invalid path {path}"))?;
+            let content = match content {
+                Some(c) => c,
+                None => read_stdin()?,
+            };
+            let mut s = Store::open(&v)?;
+            let note = s.update_note(&path, &content, &expected, reason.as_deref())?;
+            println!("{}", serde_json::to_string_pretty(&note)?);
+        }
+        Cmd::Move { from, to } => {
+            let v = Vault::open(&root)?;
+            v.resolve(&from)
+                .with_context(|| format!("invalid path {from}"))?;
+            v.resolve(&to)
+                .with_context(|| format!("invalid path {to}"))?;
+            let mut s = Store::open(&v)?;
+            let note = s.move_note(&from, &to)?;
+            println!("{}", serde_json::to_string_pretty(&note)?);
+        }
+        Cmd::Delete {
+            path,
+            expected,
+            reason,
+            confirm,
+        } => {
+            let v = Vault::open(&root)?;
+            v.resolve(&path)
+                .with_context(|| format!("invalid path {path}"))?;
+            let mut s = Store::open(&v)?;
+            let tomb = s.delete_note(&path, &expected, confirm, reason.as_deref())?;
+            println!("{}", serde_json::to_string_pretty(&tomb)?);
+        }
+        Cmd::Restore { path } => {
+            let v = Vault::open(&root)?;
+            v.resolve(&path)
+                .with_context(|| format!("invalid path {path}"))?;
+            let mut s = Store::open(&v)?;
+            let note = s.restore_note(&path)?;
+            println!("{}", serde_json::to_string_pretty(&note)?);
+        }
     }
     Ok(())
+}
+
+fn read_stdin() -> Result<String> {
+    use std::io::Read;
+    let mut buf = String::new();
+    std::io::stdin().read_to_string(&mut buf)?;
+    Ok(buf)
 }
