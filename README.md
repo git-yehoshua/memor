@@ -97,6 +97,9 @@ restore_note
 Results are bounded and carry citations: note ID, relative path, title,
 heading path, line range, chunk ID, method, score, snippet, hash, revision.
 
+See `docs/opencode.md` for wiring memor into OpenCode (Notes/Coding
+agent split per §10).
+
 ## Layout
 
 ```text
