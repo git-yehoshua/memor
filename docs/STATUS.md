@@ -38,6 +38,9 @@ sync story of its own, tested by hand on Windows only.
 | `brain embed` | Generate local meaning-vectors (one-time model download, then offline) |
 
 Measured on the 29-note test vault: init 0.2 s, embed 1.3 s, DB 1.8 MB.
+Live vault (`Documents\Notes`): 71 notes, 1714 chunks, 1714 vectors,
+DB 7.6 MB, `doctor`/`validate` clean. `watch --embed` running in the
+background (auto re-index + incremental embed on every save).
 
 ### 3. Find things (the core value)
 
@@ -59,6 +62,9 @@ Measured on the 29-note test vault: init 0.2 s, embed 1.3 s, DB 1.8 MB.
   `brain list --deleted`, `brain backlinks <path>`.
 - 13 MCP tools expose the same surface to AI agents over stdio
   (`brain mcp`) or HTTP (`brain serve` → `http://127.0.0.1:8931/mcp`).
+  Both transports accept `--read-only`: the 5 mutating tools disappear
+  from `tools/list` and direct calls fail with a structured `-32602`
+  error — enforced server-side, not just by agent config.
 
 ### 5. Write safely (nothing silently lost)
 
@@ -73,13 +79,25 @@ Measured on the 29-note test vault: init 0.2 s, embed 1.3 s, DB 1.8 MB.
 
 ### 6. Use it inside OpenCode (already wired on this PC)
 
-- `memor` MCP server registered globally and connected.
-- **Notes agent** (subagent): full vault tools, no shell/file-edit/web —
+- Two MCP servers registered globally and connected: `memor` (full)
+  and `memor-ro` (`mcp --read-only`). Binary is built with
+  `--features embed` for hybrid search.
+- **Notes agent** (subagent): full `memor_*` tools (the 8 `memor-ro_*`
+  duplicates are denied to avoid confusion), no shell/file-edit/web —
   ask it to find, summarize, and curate notes.
-- **Coding agent guardrail**: verified live — the coding agent only ever
-  sees the 8 read-only memor tools and refuses mutations.
-- Your vault has 2 starter notes (`welcome`, `inbox`); drop real `.md`
-  files in and run `brain scan` + `brain embed`.
+- **Coding agent guardrail**: verified live — the build agent sees
+  exactly the 8 `memor-ro_*` tools (prefix keeps the hyphen:
+  `memor-ro_search`, …), zero `memor_*` tools (all 13 denied
+  individually — the V1 `tools` map has no wildcard), and refuses a
+  delete request instead of executing it.
+- Your vault now holds 71 real notes (starters + everything moved out
+  of `Downloads`, which is empty of `.md` files): git-tracked on `main`
+  (3 commits), fully scanned + embedded. A same-disk bare mirror was
+  tried and then removed by your decision — no second copy, no cloud,
+  deliberately out of scope.
+- Dogfooding has started: misses and tool failures go in
+  `eval/dogfood-log.md` (day 1 entry covers the `welcome`-search
+  timeout saga and its root cause — see limitation 7).
 
 ### 7. Trust but verify
 
@@ -87,7 +105,13 @@ Measured on the 29-note test vault: init 0.2 s, embed 1.3 s, DB 1.8 MB.
   vault; `eval/run.ps1` replays FTS vs vector vs hybrid and checks
   citations and headings.
 - `eval/mcp-smoke.ps1` and `eval/http-smoke.ps1` prove both transports
-  end-to-end against real servers (13 + 16 checks, all passing).
+  end-to-end against real servers (20 + 19 asserts, all passing —
+  including read-only blocks: 8-tool list, mutators hidden, direct
+  mutator calls rejected with a structured error on each transport).
+- `eval/dogfood-log.md` is the running miss log for the next 2–4 weeks.
+- The vault itself is git-tracked (`main`, `.memor/` ignored); routine
+  is documented in `docs/vault-protection.md` — history only, no
+  off-machine copy by your decision.
 
 ## Honest limitations (as of today)
 
@@ -96,9 +120,9 @@ Measured on the 29-note test vault: init 0.2 s, embed 1.3 s, DB 1.8 MB.
    your embargo on releases.)
 2. **Terminal + agent only.** No windowed app, no mobile, no web UI.
    Interaction is `brain ...` commands or talking to OpenCode.
-3. **Single user, one vault at a time.** No logins, sharing, or sync —
-   sync today means pointing the vault at OneDrive/Dropbox/git yourself
-   (the files are plain Markdown, so that works).
+3. **Single user, one vault at a time.** No logins, sharing, or sync.
+   The vault has local git history (your decision: no second copy, no
+   cloud) — whole-disk loss is the one unprotected scenario.
 4. **Windows-tested by hand.** Linux/macOS compile in CI but have never
    been run by a human here.
 5. **English notes, Markdown only.** No PDF/Office/web ingestion.
@@ -107,7 +131,14 @@ Measured on the 29-note test vault: init 0.2 s, embed 1.3 s, DB 1.8 MB.
    found" when evidence is thin. A calibrated automatic cutoff needs a
    much bigger vault first (measured, not guessed).
 7. **First embedding model download needs internet** (~40 MB, once);
-   afterwards everything works fully offline (verified).
+   afterwards everything works fully offline (verified). The model
+   cache lives at `%USERPROFILE%\.cache\fastembed` via
+   `FASTEMBED_CACHE_DIR` (set on both MCP server entries and on your
+   user environment — previously the cache was cwd-relative, so every
+   fresh server process re-downloaded and in-agent search timed out
+  with `-32001`; fixed, no timeout raise needed). Note: the very first
+   search after a rebuild still pays a one-time model load of a few
+   seconds inside the server process.
 8. **Version is still 0.1.0**, no tags, no changelog discipline yet —
    deliberately, until you lift the release embargo.
 
