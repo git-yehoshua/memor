@@ -1,0 +1,151 @@
+# Memor — current capabilities (first-user report)
+
+**Date:** 2026-11-28 · **Version:** 0.1.0 (unreleased, local builds only)
+**Audience:** you, the first user. This document describes what the app can
+do for you today, how to use it, and what is honestly still rough.
+
+## Verdict
+
+**Yes — usable now, for one person, on this machine.** The complete loop
+works: keep Markdown notes in a folder, get them indexed (keywords +
+meanings), search them from the terminal or through OpenCode, and edit them
+through guarded tools that cannot silently destroy anything. Everything
+below has been executed and verified, not just written.
+
+What it is **not** yet: a polished product. No installer (needs a Rust
+build environment — already set up on this PC), no graphical interface, no
+sync story of its own, tested by hand on Windows only.
+
+## What you can do today
+
+### 1. Keep notes in a plain folder (your vault: `Documents\Notes`)
+
+- Notes are ordinary `.md` files. They are the source of truth; everything
+  else (index, embeddings) is rebuildable with `brain rebuild`.
+- Optional YAML front matter (`tags:` / `aliases:`) is indexed and shown.
+  `[link](other.md)` and `[[other.md]]` links build a backlink graph.
+- OpenCode, VS Code, Obsidian, or Notepad can edit the same files; external
+  edits are detected and reconciled, never silently overwritten.
+
+### 2. Index and maintain it
+
+| Command | What it does |
+|---|---|
+| `brain init / scan / rebuild` | Build, update, or fully rebuild the index |
+| `brain watch [--embed]` | Stay running; auto re-index on every save |
+| `brain status` | Notes, chunks, revisions, DB size, schema version |
+| `brain doctor` / `brain validate` | Deep consistency check (files vs index vs vectors vs trash) |
+| `brain embed` | Generate local meaning-vectors (one-time model download, then offline) |
+
+Measured on the 29-note test vault: init 0.2 s, embed 1.3 s, DB 1.8 MB.
+
+### 3. Find things (the core value)
+
+- `brain search "query"` — hybrid keyword + semantic search, fused ranking.
+  `--mode fts|vector|hybrid` available for comparison.
+- Every hit carries a full citation: file, heading path, line range,
+  snippet, content hash, revision, and which methods found it.
+- Measured on a 42-question test battery: **34/34 answerable questions**
+  retrieve the right note in the top 5; all snippets word-faithful.
+- Semantic search understands paraphrase (`overnight job keeps failing`
+  finds the nightly-sync note); keyword search nails identifiers, error
+  strings, and config keys.
+- `brain serve` runs a persistent local HTTP service so repeat searches
+  take ~90 ms instead of ~350 ms (model stays loaded).
+
+### 4. Read and navigate
+
+- `brain read <path>`, `brain read-section <path> <heading>`, `brain list`,
+  `brain list --deleted`, `brain backlinks <path>`.
+- 13 MCP tools expose the same surface to AI agents over stdio
+  (`brain mcp`) or HTTP (`brain serve` → `http://127.0.0.1:8931/mcp`).
+
+### 5. Write safely (nothing silently lost)
+
+- `create` refuses overwrites; `update`/`delete` require the current
+  revision ID or content hash — stale edits fail with the current version
+  shown instead of clobbering.
+- `delete` needs explicit `--confirm` and parks content in trash;
+  `restore` brings it back with the same identity.
+- `move` preserves the note's stable ID.
+- `brain audit` shows the full operation history (including conflicts
+  and external edits).
+
+### 6. Use it inside OpenCode (already wired on this PC)
+
+- `memor` MCP server registered globally and connected.
+- **Notes agent** (subagent): full vault tools, no shell/file-edit/web —
+  ask it to find, summarize, and curate notes.
+- **Coding agent guardrail**: verified live — the coding agent only ever
+  sees the 8 read-only memor tools and refuses mutations.
+- Your vault has 2 starter notes (`welcome`, `inbox`); drop real `.md`
+  files in and run `brain scan` + `brain embed`.
+
+### 7. Trust but verify
+
+- `eval/` holds a 42-question regression battery with a committed fixture
+  vault; `eval/run.ps1` replays FTS vs vector vs hybrid and checks
+  citations and headings.
+- `eval/mcp-smoke.ps1` and `eval/http-smoke.ps1` prove both transports
+  end-to-end against real servers (13 + 16 checks, all passing).
+
+## Honest limitations (as of today)
+
+1. **No installer.** Using it on another machine means installing Rust +
+   C++ build tools and compiling. (Packaging is designed, on hold per
+   your embargo on releases.)
+2. **Terminal + agent only.** No windowed app, no mobile, no web UI.
+   Interaction is `brain ...` commands or talking to OpenCode.
+3. **Single user, one vault at a time.** No logins, sharing, or sync —
+   sync today means pointing the vault at OneDrive/Dropbox/git yourself
+   (the files are plain Markdown, so that works).
+4. **Windows-tested by hand.** Linux/macOS compile in CI but have never
+   been run by a human here.
+5. **English notes, Markdown only.** No PDF/Office/web ingestion.
+6. **Unanswerable questions return ranked neighbors, not silence.** The
+   server ranks evidence; the Notes agent is instructed to say "not
+   found" when evidence is thin. A calibrated automatic cutoff needs a
+   much bigger vault first (measured, not guessed).
+7. **First embedding model download needs internet** (~40 MB, once);
+   afterwards everything works fully offline (verified).
+8. **Version is still 0.1.0**, no tags, no changelog discipline yet —
+   deliberately, until you lift the release embargo.
+
+## Deliberately not built (with reasons)
+
+- Installer / releases / versioning — embargoed by you.
+- Reranking, Tantivy, LanceDB/Qdrant, multilingual embeddings — measured
+  triggers not met (current retrieval already scores 34/34).
+- Multi-user auth, SSO, remote hosting — no second user exists.
+- GUI — see "branding and interface" below.
+
+## Branding and interface: when?
+
+**Branding can start now.** It touches no code paths: the name (`memor`,
+CLI `brain`), a logo/icon, color language, tone of voice, and a
+rewritten README for humans (current README is written for developers).
+Nothing technical blocks it, and doing it early is good — it forces the
+"what is this for" sentence to be sharp before an interface bakes in
+assumptions.
+
+**Interface should wait for 2–4 weeks of dogfooding.** The interface you
+need depends on how you actually use the vault, which neither of us knows
+yet. The architecture already supports every plausible frontend (CLI +
+MCP + local HTTP API all exist and are tested), so no code will be wasted
+whichever you pick. Candidate directions when the time comes:
+
+1. **Local web UI on top of `brain serve`** (recommended when ready) —
+   richest interactions, cross-platform for free, reuses the tested HTTP
+   API. Best if daily use centers on searching/reading/curating.
+2. **Terminal UI in Rust** (e.g. ratatui) — fastest to build, matches the
+   CLI's spirit, zero new dependencies for users. Best if you live in
+   the terminal.
+3. **Obsidian plugin** — meet note-takers where they already write. Best
+   if the vault becomes an Obsidian garden.
+4. **VS Code extension** — matches the OpenCode workflow. Best if most
+   retrieval happens mid-coding.
+
+Suggested order: brand now (parallel, non-blocking) → dogfood CLI+MCP
+for a few weeks and note which interactions repeat → pick the interface
+that serves those interactions → then lift the release embargo so the
+thing can actually ship.
