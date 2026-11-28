@@ -1,0 +1,161 @@
+//! `brain` CLI: init/scan/status/search/read/rebuild/validate/mcp.
+//!
+//! The CLI is built before MCP becomes the main test interface so indexing,
+//! retrieval, revisions, and recovery can be tested without an LLM.
+
+use anyhow::{Context, Result};
+use clap::{Parser, Subcommand};
+use memor::{Store, Vault};
+use std::path::PathBuf;
+
+#[derive(Parser)]
+#[command(name = "brain", version, about = "Local-first Markdown second brain")]
+struct Cli {
+    /// Vault root (or set MEMOR_VAULT / BRAIN_VAULT).
+    #[arg(long, env = "MEMOR_VAULT", global = true)]
+    vault: Option<PathBuf>,
+
+    #[command(subcommand)]
+    cmd: Cmd,
+}
+
+#[derive(Subcommand)]
+enum Cmd {
+    /// Create/open a vault and build the index.
+    Init,
+    /// Rescan changed Markdown files.
+    Scan,
+    /// Show note/chunk/revision counts.
+    Status,
+    /// Keyword search with citations.
+    Search {
+        query: String,
+        #[arg(long, default_value_t = 10)]
+        limit: usize,
+    },
+    /// Read a note by vault-relative path.
+    Read {
+        path: String,
+    },
+    /// Read one section by heading substring.
+    ReadSection {
+        path: String,
+        heading: String,
+    },
+    /// List notes.
+    List {
+        #[arg(long, default_value_t = 100)]
+        limit: usize,
+    },
+    /// Drop and rebuild all derived indexes from Markdown files.
+    Rebuild,
+    /// Consistency check: files vs catalog vs FTS.
+    Validate,
+    /// Run the MCP server over stdio.
+    Mcp,
+}
+
+fn vault_root(cli_vault: Option<PathBuf>) -> Result<PathBuf> {
+    if let Some(v) = cli_vault {
+        return Ok(v);
+    }
+    if let Ok(v) = std::env::var("BRAIN_VAULT") {
+        return Ok(PathBuf::from(v));
+    }
+    Ok(std::env::current_dir()?.join("vault"))
+}
+
+#[tokio::main]
+async fn main() -> Result<()> {
+    tracing_subscriber::fmt()
+        .with_env_filter(tracing_subscriber::EnvFilter::from_default_env())
+        .with_writer(std::io::stderr)
+        .init();
+
+    let cli = Cli::parse();
+    let root = vault_root(cli.vault)?;
+
+    match cli.cmd {
+        Cmd::Init => {
+            let v = Vault::open(&root)?;
+            let mut s = Store::open(&v)?;
+            let (notes, chunks) = s.scan()?;
+            println!("vault ready at {} ({notes} notes, {chunks} chunks)", root.display());
+        }
+        Cmd::Scan => {
+            let v = Vault::open(&root)?;
+            let mut s = Store::open(&v)?;
+            let (notes, chunks) = s.scan()?;
+            println!("scan complete: {notes} changed notes, {chunks} total chunks");
+        }
+        Cmd::Status => {
+            let v = Vault::open(&root)?;
+            let s = Store::open(&v)?;
+            let st = s.status()?;
+            println!("{}", serde_json::to_string_pretty(&st)?);
+        }
+        Cmd::Search { query, limit } => {
+            let v = Vault::open(&root)?;
+            let s = Store::open(&v)?;
+            let hits = s.fts_search(&query, limit.min(50))?;
+            println!("{}", serde_json::to_string_pretty(&hits)?);
+        }
+        Cmd::Read { path } => {
+            let v = Vault::open(&root)?;
+            let abs = v.resolve(&path).with_context(|| format!("invalid path {path}"))?;
+            let text = std::fs::read_to_string(&abs)?;
+            print!("{text}");
+        }
+        Cmd::ReadSection { path, heading } => {
+            let v = Vault::open(&root)?;
+            v.resolve(&path).with_context(|| format!("invalid path {path}"))?;
+            let s = Store::open(&v)?;
+            match s.read_section(&path, &heading)? {
+                Some(t) => print!("{t}"),
+                None => anyhow::bail!("section not found: {path} # {heading}"),
+            }
+        }
+        Cmd::List { limit } => {
+            let v = Vault::open(&root)?;
+            let s = Store::open(&v)?;
+            let notes = s.list_notes(limit.min(1000))?;
+            println!("{}", serde_json::to_string_pretty(&notes)?);
+        }
+        Cmd::Rebuild => {
+            let v = Vault::open(&root)?;
+            let mut s = Store::open(&v)?;
+            let (notes, chunks) = s.rebuild()?;
+            println!("rebuild complete: {notes} notes, {chunks} chunks");
+        }
+        Cmd::Validate => {
+            let v = Vault::open(&root)?;
+            let s = Store::open(&v)?;
+            let st = s.status()?;
+            // v1 validation: every indexed note path still exists on disk.
+            let notes = s.list_notes(100_000)?;
+            let mut missing = Vec::new();
+            for n in &notes {
+                if !root.join(&n.path).exists() {
+                    missing.push(n.path.clone());
+                }
+            }
+            println!("{}", serde_json::to_string_pretty(&serde_json::json!({
+                "status": st,
+                "missing_files": missing,
+                "ok": missing.is_empty(),
+            }))?);
+            if !missing.is_empty() {
+                anyhow::bail!("{} indexed notes missing on disk", missing.len());
+            }
+        }
+        Cmd::Mcp => {
+            use memor::mcp::MemorService;
+            use rmcp::{ServiceExt, transport::stdio};
+
+            let service = MemorService::new(root);
+            let server = service.serve(stdio()).await?;
+            server.waiting().await?;
+        }
+    }
+    Ok(())
+}

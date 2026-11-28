@@ -1,0 +1,278 @@
+//! MCP server (stdio first) exposing the vault to agents.
+//!
+//! Domain logic lives in `store`/`retrieval`; this layer only maps
+//! MCP tools to those functions and bounds outputs.
+
+use crate::retrieval::bound_snippet;
+use crate::store::Store;
+use crate::vault::Vault;
+use rmcp::handler::server::wrapper::Parameters;
+use rmcp::model::{CallToolResult, ContentBlock};
+use rmcp::{ErrorData as McpError, ServerHandler, schemars, tool, tool_handler, tool_router};
+use std::path::PathBuf;
+
+#[derive(Clone)]
+pub struct MemorService {
+    pub vault_root: PathBuf,
+}
+
+impl MemorService {
+    pub fn new(vault_root: PathBuf) -> Self {
+        Self { vault_root }
+    }
+
+    fn vault(&self) -> Result<Vault, McpError> {
+        Vault::open(&self.vault_root)
+            .map_err(|e| McpError::internal_error(format!("open vault: {e}"), None))
+    }
+
+    fn store(&self) -> Result<Store, McpError> {
+        let v = self.vault()?;
+        Store::open(&v).map_err(|e| McpError::internal_error(format!("open store: {e}"), None))
+    }
+
+    fn ok_text(text: String) -> Result<CallToolResult, McpError> {
+        Ok(CallToolResult::success(vec![ContentBlock::text(text)]))
+    }
+
+    fn err_text(msg: String) -> Result<CallToolResult, McpError> {
+        Ok(CallToolResult::error(vec![ContentBlock::text(msg)]))
+    }
+}
+
+// ---- param schemas (field docs become JSON Schema descriptions) ----
+
+#[derive(Debug, serde::Deserialize, schemars::JsonSchema)]
+pub struct VaultParams {
+    /// Vault root directory. Defaults to the server's configured vault.
+    pub vault: Option<String>,
+}
+
+#[derive(Debug, serde::Deserialize, schemars::JsonSchema)]
+pub struct SearchParams {
+    /// Query text (exact terms, names, error messages, or natural language).
+    pub query: String,
+    /// Max hits to return (default 10, max 50).
+    pub limit: Option<usize>,
+}
+
+#[derive(Debug, serde::Deserialize, schemars::JsonSchema)]
+pub struct ReadNoteParams {
+    /// Vault-relative path, e.g. "notes/hello.md".
+    pub path: String,
+    /// Max characters to return (default 20000).
+    pub max_chars: Option<usize>,
+}
+
+#[derive(Debug, serde::Deserialize, schemars::JsonSchema)]
+pub struct ReadSectionParams {
+    /// Vault-relative path, e.g. "notes/hello.md".
+    pub path: String,
+    /// Heading text to match (substring).
+    pub heading: String,
+}
+
+#[derive(Debug, serde::Deserialize, schemars::JsonSchema)]
+pub struct ListNotesParams {
+    /// Max notes to return (default 100, max 1000).
+    pub limit: Option<usize>,
+}
+
+#[derive(Debug, serde::Deserialize, schemars::JsonSchema)]
+pub struct NoteWriteParams {
+    /// Vault-relative path, e.g. "notes/new.md".
+    pub path: String,
+    /// Full Markdown content.
+    pub content: Option<String>,
+    /// Expected revision ID or SHA-256 (required for update/delete).
+    pub expected: Option<String>,
+    /// Reason recorded in the revision/tombstone.
+    pub reason: Option<String>,
+}
+
+#[derive(Debug, serde::Deserialize, schemars::JsonSchema)]
+pub struct MoveParams {
+    /// Source vault-relative path.
+    pub from: String,
+    /// Destination vault-relative path.
+    pub to: String,
+}
+
+#[derive(Debug, serde::Deserialize, schemars::JsonSchema)]
+pub struct PathParams {
+    /// Vault-relative path.
+    pub path: String,
+}
+
+#[tool_router]
+impl MemorService {
+    #[tool(description = "Open (or create) a vault at the given path and ensure the index exists.")]
+    async fn initialize_vault(
+        &self,
+        Parameters(p): Parameters<VaultParams>,
+    ) -> Result<CallToolResult, McpError> {
+        let root = p.vault.map(PathBuf::from).unwrap_or_else(|| self.vault_root.clone());
+        let v = Vault::open(&root)
+            .map_err(|e| McpError::internal_error(format!("open vault: {e}"), None))?;
+        let mut store = Store::open(&v)
+            .map_err(|e| McpError::internal_error(format!("open store: {e}"), None))?;
+        let (notes, chunks) = store
+            .scan()
+            .map_err(|e| McpError::internal_error(format!("scan: {e}"), None))?;
+        Self::ok_text(format!(
+            "vault ready at {} ({} notes, {} chunks)",
+            root.display(),
+            notes,
+            chunks
+        ))
+    }
+
+    #[tool(description = "Rescan the vault for changed Markdown files and update the index.")]
+    async fn scan_vault(&self) -> Result<CallToolResult, McpError> {
+        let mut store = self.store()?;
+        let (notes, chunks) = store
+            .scan()
+            .map_err(|e| McpError::internal_error(format!("scan: {e}"), None))?;
+        Self::ok_text(format!("scan complete: {notes} changed notes, {chunks} total chunks"))
+    }
+
+    #[tool(description = "Index status: note/chunk/revision counts. Read-only.", annotations(read_only_hint = true))]
+    async fn status(&self) -> Result<CallToolResult, McpError> {
+        let store = self.store()?;
+        let st = store
+            .status()
+            .map_err(|e| McpError::internal_error(format!("status: {e}"), None))?;
+        Self::ok_text(serde_json::to_string_pretty(&st).unwrap_or_default())
+    }
+
+    #[tool(description = "List notes in the vault. Read-only.", annotations(read_only_hint = true))]
+    async fn list_notes(
+        &self,
+        Parameters(p): Parameters<ListNotesParams>,
+    ) -> Result<CallToolResult, McpError> {
+        let store = self.store()?;
+        let limit = p.limit.unwrap_or(100).min(1000);
+        let notes = store
+            .list_notes(limit)
+            .map_err(|e| McpError::internal_error(format!("list: {e}"), None))?;
+        Self::ok_text(serde_json::to_string_pretty(&notes).unwrap_or_default())
+    }
+
+    #[tool(description = "Read a full note by vault-relative path. Read-only.", annotations(read_only_hint = true))]
+    async fn read_note(
+        &self,
+        Parameters(p): Parameters<ReadNoteParams>,
+    ) -> Result<CallToolResult, McpError> {
+        let v = self.vault()?;
+        let abs = match v.resolve(&p.path) {
+            Ok(a) => a,
+            Err(e) => return Self::err_text(format!("invalid path: {e}")),
+        };
+        let store = self.store()?;
+        match store
+            .read_note_by_path(&p.path)
+            .map_err(|e| McpError::internal_error(format!("read: {e}"), None))?
+        {
+            Some((note, text)) => {
+                let max = p.max_chars.unwrap_or(20_000).min(100_000);
+                let body = bound_snippet(&text, max);
+                let _ = abs;
+                Self::ok_text(format!(
+                    "# {} ({})\nrevision: {}\nhash: sha256:{}\n\n{}",
+                    note.path, note.title, note.revision_id, note.content_hash, body
+                ))
+            }
+            None => Self::err_text(format!("note not found: {}", p.path)),
+        }
+    }
+
+    #[tool(description = "Read one section of a note by heading substring. Read-only.", annotations(read_only_hint = true))]
+    async fn read_section(
+        &self,
+        Parameters(p): Parameters<ReadSectionParams>,
+    ) -> Result<CallToolResult, McpError> {
+        let v = self.vault()?;
+        if v.resolve(&p.path).is_err() {
+            return Self::err_text(format!("invalid path: {}", p.path));
+        }
+        let store = self.store()?;
+        match store
+            .read_section(&p.path, &p.heading)
+            .map_err(|e| McpError::internal_error(format!("read_section: {e}"), None))?
+        {
+            Some(text) => Self::ok_text(bound_snippet(&text, 20_000)),
+            None => Self::err_text(format!("section not found: {} # {}", p.path, p.heading)),
+        }
+    }
+
+    #[tool(description = "Hybrid keyword search over the vault with exact citations. Read-only.", annotations(read_only_hint = true))]
+    async fn search(
+        &self,
+        Parameters(p): Parameters<SearchParams>,
+    ) -> Result<CallToolResult, McpError> {
+        let store = self.store()?;
+        let limit = p.limit.unwrap_or(10).min(50);
+        let hits = store
+            .fts_search(&p.query, limit)
+            .map_err(|e| McpError::internal_error(format!("search: {e}"), None))?;
+        let bounded: Vec<_> = hits
+            .into_iter()
+            .map(|mut h| {
+                h.snippet = bound_snippet(&h.snippet, 800);
+                h
+            })
+            .collect();
+        Self::ok_text(serde_json::to_string_pretty(&bounded).unwrap_or_default())
+    }
+
+    #[tool(description = "Find notes linking to a path (stub: backlinks land in M2). Read-only.", annotations(read_only_hint = true))]
+    async fn get_backlinks(
+        &self,
+        Parameters(_p): Parameters<PathParams>,
+    ) -> Result<CallToolResult, McpError> {
+        Self::ok_text("[]".to_string())
+    }
+
+    #[tool(description = "Create a note (M2: safe CRUD lands in milestone 2).")]
+    async fn create_note(
+        &self,
+        Parameters(_p): Parameters<NoteWriteParams>,
+    ) -> Result<CallToolResult, McpError> {
+        Self::err_text("create_note is not yet implemented (milestone 2: safe CRUD)".to_string())
+    }
+
+    #[tool(description = "Update a note with revision check (M2).")]
+    async fn update_note(
+        &self,
+        Parameters(_p): Parameters<NoteWriteParams>,
+    ) -> Result<CallToolResult, McpError> {
+        Self::err_text("update_note is not yet implemented (milestone 2)".to_string())
+    }
+
+    #[tool(description = "Move/rename a note, preserving identity (M2).")]
+    async fn move_note(
+        &self,
+        Parameters(_p): Parameters<MoveParams>,
+    ) -> Result<CallToolResult, McpError> {
+        Self::err_text("move_note is not yet implemented (milestone 2)".to_string())
+    }
+
+    #[tool(description = "Delete a note to a recoverable tombstone (M2).")]
+    async fn delete_note(
+        &self,
+        Parameters(_p): Parameters<NoteWriteParams>,
+    ) -> Result<CallToolResult, McpError> {
+        Self::err_text("delete_note is not yet implemented (milestone 2)".to_string())
+    }
+
+    #[tool(description = "Restore a deleted note (M2).")]
+    async fn restore_note(
+        &self,
+        Parameters(_p): Parameters<PathParams>,
+    ) -> Result<CallToolResult, McpError> {
+        Self::err_text("restore_note is not yet implemented (milestone 2)".to_string())
+    }
+}
+
+#[tool_handler(name = "memor", version = "0.1.0")]
+impl ServerHandler for MemorService {}

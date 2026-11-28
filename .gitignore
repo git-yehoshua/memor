@@ -1,0 +1,28 @@
+# Rust
+/target/
+**/*.rs.bk
+
+# SQLite derived data (rebuildable)
+/.memor/
+*.db
+*.db-wal
+*.db-shm
+
+# fastembed / ONNX model cache
+.fastembed_cache/
+~/.cache/fastembed/
+
+# Vault data (never commit user notes)
+vault/
+notes/
+test-vault/
+
+# cargo-dist
+/dist/
+
+# IDE / OS
+.idea/
+.vscode/
+*.swp
+.DS_Store
+Thumbs.db

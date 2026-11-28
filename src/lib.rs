@@ -1,0 +1,20 @@
+//! memor — local-first Markdown second brain for AI agents.
+//!
+//! Markdown files are the canonical source of truth. SQLite catalogs,
+//! FTS5 indexes, embeddings, and vector indexes are derived and rebuildable.
+//!
+//! Milestone 1 (this scaffold): vault scan, heading-aware chunking,
+//! SQLite + FTS5 catalog, CLI search/read/status, MCP stdio search/read/status.
+//! Embeddings (`fastembed` + `sqlite-vec`) live behind the `embed` feature.
+
+pub mod embed;
+pub mod markdown;
+pub mod mcp;
+pub mod model;
+pub mod retrieval;
+pub mod store;
+pub mod vault;
+
+pub use model::{Chunk, Note, Revision};
+pub use store::Store;
+pub use vault::{Vault, VaultError};

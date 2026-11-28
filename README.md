@@ -1,0 +1,92 @@
+# memor
+
+Local-first Markdown second brain for AI agents.
+
+Markdown files are the **canonical source of truth**. SQLite catalogs, FTS5
+indexes, embeddings, and vector indexes are derived and rebuildable.
+
+- Vault scanning + heading-aware chunking (`pulldown-cmark`)
+- SQLite catalog + FTS5/BM25 keyword search (`rusqlite` bundled)
+- Local embeddings (`fastembed` + `BGE-small-en-v1.5`) behind `embed` feature
+- Vector search (`sqlite-vec`) + Reciprocal Rank Fusion hybrid retrieval
+- MCP server over stdio (`rmcp` 3.x), CLI `brain` for setup/diagnostics
+- No cloud, no note-content telemetry by default
+
+See `second-brain-final-design-decisions.md` (project plan, in Downloads) and
+`docs/ARCHITECTURE.md` for the staged milestones.
+
+## Quickstart (Windows / Linux / macOS)
+
+```powershell
+# 1. Build
+cargo build -p memor --bin brain
+
+# 2. Init a vault and index it
+.\target\debug\brain.exe --vault .\vault init
+.\target\debug\brain.exe --vault .\vault status
+
+# 3. Search / read without an LLM
+.\target\debug\brain.exe --vault .\vault search "exact error message" --limit 10
+.\target\debug\brain.exe --vault .\vault read notes/hello.md
+
+# 4. Run the MCP server (stdio — launched by OpenCode / Codex)
+.\target\debug\brain.exe --vault .\vault mcp
+```
+
+With embeddings (downloads BGE-small on first use):
+
+```powershell
+cargo build --features embed --bin brain
+```
+
+## CLI
+
+```text
+brain init
+brain scan
+brain status
+brain search "query"
+brain read <note-id-or-path>
+brain read-section <path> <heading>
+brain list
+brain rebuild
+brain validate
+brain mcp
+```
+
+CRUD (`create/update/move/delete/restore`) lands in Milestone 2 with
+revision compare-and-swap, tombstones, and external-edit reconciliation.
+
+## MCP tools (stdio)
+
+```text
+initialize_vault, scan_vault, status, list_notes, read_note, read_section,
+search, get_backlinks, create_note, update_note, move_note, delete_note,
+restore_note
+```
+
+Results are bounded and carry citations: note ID, relative path, title,
+heading path, line range, chunk ID, method, score, snippet, hash, revision.
+
+## Layout
+
+```text
+src/
+  lib.rs        crate root
+  vault.rs      path confinement (vault-relative only)
+  model.rs      Note / Revision / Tombstone / Chunk + sha256
+  markdown.rs   heading-aware parse + chunk
+  store.rs      rusqlite catalog + FTS5, scan/rebuild/status
+  embed.rs      EmbeddingProvider (stub; fastembed behind `embed`)
+  retrieval.rs  RRF fusion + bounded snippets
+  mcp.rs        rmcp 3.x stdio server
+  main.rs       `brain` CLI
+eval/           30-question regression set (skeleton)
+docs/           architecture + milestones
+```
+
+## Security
+
+- Vault-root confinement; rejects absolute paths, `..`, drive/UNC, reserved names
+- Revision checks on mutation (M2); tombstones + restore; external-edit detection
+- Bounded reads/results; no arbitrary SQL/shell; Markdown treated as untrusted
