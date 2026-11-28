@@ -5,12 +5,13 @@
         "mode":  "fts",
         "hits":  1,
         "top5":  "notes/errors.md",
-        "top1_score":  3.0344,
+        "top1_score":  3.4997,
         "top1_method":  "fts",
+        "top3":  "fts=3.4997",
         "expected_in_top5":  true,
         "citations_ok":  true,
         "heading_ok":  true,
-        "ms":  90
+        "ms":  120
     },
     {
         "id":  "exact-01",
@@ -20,10 +21,11 @@
         "top5":  "notes/errors.md,notes/runbook.md,notes/deprecated-cache.md,notes/todo.md,notes/code.md",
         "top1_score":  -0.7091,
         "top1_method":  "vector",
+        "top3":  "vector=-0.7091 | vector=-0.8327 | vector=-0.8695",
         "expected_in_top5":  true,
         "citations_ok":  true,
         "heading_ok":  true,
-        "ms":  404
+        "ms":  453
     },
     {
         "id":  "exact-01",
@@ -33,10 +35,11 @@
         "top5":  "notes/errors.md,notes/runbook.md,notes/deprecated-cache.md,notes/todo.md,notes/code.md",
         "top1_score":  0.0328,
         "top1_method":  "hybrid:fts",
+        "top3":  "hybrid:fts=0.0328 | hybrid:vector=0.0161 | hybrid:vector=0.0159",
         "expected_in_top5":  true,
         "citations_ok":  true,
         "heading_ok":  true,
-        "ms":  354
+        "ms":  352
     },
     {
         "id":  "exact-02",
@@ -44,12 +47,13 @@
         "mode":  "fts",
         "hits":  2,
         "top5":  "notes/api-auth.md,notes/deprecated-cache.md",
-        "top1_score":  2.5837,
+        "top1_score":  3.0528,
         "top1_method":  "fts",
+        "top3":  "fts=3.0528 | fts=2.2004",
         "expected_in_top5":  true,
         "citations_ok":  true,
         "heading_ok":  true,
-        "ms":  31
+        "ms":  26
     },
     {
         "id":  "exact-02",
@@ -59,10 +63,11 @@
         "top5":  "notes/api-auth.md,notes/deprecated-cache.md,notes/todo.md,notes/projects/memor.md,notes/heading-lab.md",
         "top1_score":  -0.7238,
         "top1_method":  "vector",
+        "top3":  "vector=-0.7238 | vector=-0.7943 | vector=-0.8795",
         "expected_in_top5":  true,
         "citations_ok":  true,
         "heading_ok":  true,
-        "ms":  473
+        "ms":  376
     },
     {
         "id":  "exact-02",
@@ -72,23 +77,25 @@
         "top5":  "notes/api-auth.md,notes/deprecated-cache.md,notes/todo.md,notes/projects/memor.md,notes/heading-lab.md",
         "top1_score":  0.0328,
         "top1_method":  "hybrid:fts",
+        "top3":  "hybrid:fts=0.0328 | hybrid:fts=0.0323 | hybrid:vector=0.0159",
         "expected_in_top5":  true,
         "citations_ok":  true,
         "heading_ok":  true,
-        "ms":  523
+        "ms":  364
     },
     {
         "id":  "exact-03",
         "category":  "exact-term",
         "mode":  "fts",
         "hits":  5,
-        "top5":  "notes/errors.md,notes/api-auth.md,notes/errors.md,notes/meeting-2026-11-20.md,notes/dates.md",
-        "top1_score":  9.8331,
+        "top5":  "notes/errors.md,notes/api-auth.md,notes/errors.md,notes/meeting-2026-11-20.md,notes/finance/investing.md",
+        "top1_score":  11.1228,
         "top1_method":  "fts",
+        "top3":  "fts=11.1228 | fts=4.4649 | fts=2.8023",
         "expected_in_top5":  true,
         "citations_ok":  true,
         "heading_ok":  true,
-        "ms":  27
+        "ms":  30
     },
     {
         "id":  "exact-03",
@@ -98,23 +105,25 @@
         "top5":  "notes/errors.md,notes/deprecated-cache.md,notes/heading-lab.md,notes/runbook.md,notes/api-auth.md",
         "top1_score":  -0.7132,
         "top1_method":  "vector",
+        "top3":  "vector=-0.7132 | vector=-0.8454 | vector=-0.8463",
         "expected_in_top5":  true,
         "citations_ok":  true,
         "heading_ok":  true,
-        "ms":  414
+        "ms":  370
     },
     {
         "id":  "exact-03",
         "category":  "exact-term",
         "mode":  "hybrid",
         "hits":  5,
-        "top5":  "notes/errors.md,notes/api-auth.md,notes/deprecated-cache.md,notes/heading-lab.md,notes/errors.md",
+        "top5":  "notes/errors.md,notes/api-auth.md,notes/deprecated-cache.md,notes/errors.md,notes/heading-lab.md",
         "top1_score":  0.0328,
         "top1_method":  "hybrid:fts",
+        "top3":  "hybrid:fts=0.0328 | hybrid:fts=0.0315 | hybrid:vector=0.0161",
         "expected_in_top5":  true,
         "citations_ok":  true,
         "heading_ok":  true,
-        "ms":  459
+        "ms":  363
     },
     {
         "id":  "exact-04",
@@ -122,12 +131,13 @@
         "mode":  "fts",
         "hits":  1,
         "top5":  "notes/code.md",
-        "top1_score":  2.3860,
+        "top1_score":  2.7766,
         "top1_method":  "fts",
+        "top3":  "fts=2.7766",
         "expected_in_top5":  true,
         "citations_ok":  true,
         "heading_ok":  true,
-        "ms":  47
+        "ms":  26
     },
     {
         "id":  "exact-04",
@@ -137,10 +147,11 @@
         "top5":  "notes/code.md,notes/deprecated-cache.md,notes/decisions.md,notes/meeting-2026-11-20.md,notes/projects/memor.md",
         "top1_score":  -0.6233,
         "top1_method":  "vector",
+        "top3":  "vector=-0.6233 | vector=-0.8687 | vector=-0.8829",
         "expected_in_top5":  true,
         "citations_ok":  true,
         "heading_ok":  true,
-        "ms":  514
+        "ms":  350
     },
     {
         "id":  "exact-04",
@@ -150,10 +161,11 @@
         "top5":  "notes/code.md,notes/deprecated-cache.md,notes/decisions.md,notes/meeting-2026-11-20.md,notes/projects/memor.md",
         "top1_score":  0.0328,
         "top1_method":  "hybrid:fts",
+        "top3":  "hybrid:fts=0.0328 | hybrid:vector=0.0161 | hybrid:vector=0.0159",
         "expected_in_top5":  true,
         "citations_ok":  true,
         "heading_ok":  true,
-        "ms":  570
+        "ms":  407
     },
     {
         "id":  "exact-05",
@@ -161,12 +173,13 @@
         "mode":  "fts",
         "hits":  3,
         "top5":  "notes/sync.md,notes/runbook.md,notes/glossary.md",
-        "top1_score":  8.6050,
+        "top1_score":  10.0394,
         "top1_method":  "fts",
+        "top3":  "fts=10.0394 | fts=2.7224 | fts=1.9974",
         "expected_in_top5":  true,
         "citations_ok":  true,
         "heading_ok":  true,
-        "ms":  92
+        "ms":  37
     },
     {
         "id":  "exact-05",
@@ -176,10 +189,11 @@
         "top5":  "notes/sync.md,notes/runbook.md,notes/errors.md,notes/decisions.md,notes/glossary.md",
         "top1_score":  -0.6375,
         "top1_method":  "vector",
+        "top3":  "vector=-0.6375 | vector=-0.8348 | vector=-0.8794",
         "expected_in_top5":  true,
         "citations_ok":  true,
         "heading_ok":  true,
-        "ms":  1030
+        "ms":  350
     },
     {
         "id":  "exact-05",
@@ -189,23 +203,25 @@
         "top5":  "notes/sync.md,notes/runbook.md,notes/glossary.md,notes/errors.md,notes/decisions.md",
         "top1_score":  0.0328,
         "top1_method":  "hybrid:fts",
+        "top3":  "hybrid:fts=0.0328 | hybrid:fts=0.0323 | hybrid:fts=0.0313",
         "expected_in_top5":  true,
         "citations_ok":  true,
         "heading_ok":  true,
-        "ms":  673
+        "ms":  360
     },
     {
         "id":  "sem-01",
         "category":  "semantic",
         "mode":  "fts",
         "hits":  5,
-        "top5":  "notes/meeting-2026-11-20.md,notes/errors.md,notes/decisions.md,notes/sync.md,notes/api-auth.md",
-        "top1_score":  2.7074,
+        "top5":  "notes/errors.md,notes/decisions.md,notes/sync.md,notes/api-auth.md,notes/home/repairs.md",
+        "top1_score":  2.9644,
         "top1_method":  "fts",
+        "top3":  "fts=2.9644 | fts=2.6918 | fts=2.5671",
         "expected_in_top5":  true,
         "citations_ok":  true,
         "heading_ok":  true,
-        "ms":  41
+        "ms":  46
     },
     {
         "id":  "sem-01",
@@ -215,23 +231,25 @@
         "top5":  "notes/sync.md,notes/sync.md,notes/projects/memor.md,notes/runbook.md,notes/runbook.md",
         "top1_score":  -0.8435,
         "top1_method":  "vector",
+        "top3":  "vector=-0.8435 | vector=-0.8591 | vector=-0.8807",
         "expected_in_top5":  true,
         "citations_ok":  true,
         "heading_ok":  true,
-        "ms":  827
+        "ms":  341
     },
     {
         "id":  "sem-01",
         "category":  "semantic",
         "mode":  "hybrid",
         "hits":  5,
-        "top5":  "notes/sync.md,notes/meeting-2026-11-20.md,notes/errors.md,notes/sync.md,notes/projects/memor.md",
-        "top1_score":  0.0320,
+        "top5":  "notes/sync.md,notes/errors.md,notes/decisions.md,notes/sync.md,notes/projects/memor.md",
+        "top1_score":  0.0323,
         "top1_method":  "hybrid:fts",
+        "top3":  "hybrid:fts=0.0323 | hybrid:fts=0.0164 | hybrid:fts=0.0161",
         "expected_in_top5":  true,
         "citations_ok":  true,
         "heading_ok":  true,
-        "ms":  501
+        "ms":  353
     },
     {
         "id":  "sem-02",
@@ -239,38 +257,41 @@
         "mode":  "fts",
         "hits":  4,
         "top5":  "notes/projects/garden.md,notes/projects/garden.md,notes/heading-lab.md,notes/dates.md",
-        "top1_score":  5.4833,
+        "top1_score":  6.4859,
         "top1_method":  "fts",
+        "top3":  "fts=6.4859 | fts=3.5878 | fts=2.7233",
         "expected_in_top5":  true,
         "citations_ok":  true,
         "heading_ok":  false,
-        "ms":  37
+        "ms":  27
     },
     {
         "id":  "sem-02",
         "category":  "semantic",
         "mode":  "vector",
         "hits":  5,
-        "top5":  "notes/projects/garden.md,notes/projects/garden.md,notes/heading-lab.md,notes/projects/garden.md,notes/dates.md",
+        "top5":  "notes/projects/garden.md,notes/projects/garden.md,notes/heading-lab.md,notes/cooking/pasta.md,notes/projects/garden.md",
         "top1_score":  -0.6457,
         "top1_method":  "vector",
+        "top3":  "vector=-0.6457 | vector=-0.8038 | vector=-0.8734",
         "expected_in_top5":  true,
         "citations_ok":  true,
         "heading_ok":  false,
-        "ms":  439
+        "ms":  351
     },
     {
         "id":  "sem-02",
         "category":  "semantic",
         "mode":  "hybrid",
         "hits":  5,
-        "top5":  "notes/projects/garden.md,notes/projects/garden.md,notes/heading-lab.md,notes/dates.md,notes/projects/garden.md",
+        "top5":  "notes/projects/garden.md,notes/projects/garden.md,notes/heading-lab.md,notes/cooking/pasta.md,notes/dates.md",
         "top1_score":  0.0328,
         "top1_method":  "hybrid:fts",
+        "top3":  "hybrid:fts=0.0328 | hybrid:fts=0.0323 | hybrid:fts=0.0317",
         "expected_in_top5":  true,
         "citations_ok":  true,
         "heading_ok":  false,
-        "ms":  489
+        "ms":  356
     },
     {
         "id":  "sem-03",
@@ -278,12 +299,13 @@
         "mode":  "fts",
         "hits":  1,
         "top5":  "notes/projects/memor.md",
-        "top1_score":  2.6022,
+        "top1_score":  3.0192,
         "top1_method":  "fts",
+        "top3":  "fts=3.0192",
         "expected_in_top5":  false,
         "citations_ok":  true,
         "heading_ok":  true,
-        "ms":  40
+        "ms":  47
     },
     {
         "id":  "sem-03",
@@ -293,6 +315,7 @@
         "top5":  "notes/projects/memor.md,notes/sync.md,notes/runbook.md,notes/deprecated-cache.md,notes/runbook.md",
         "top1_score":  -0.8086,
         "top1_method":  "vector",
+        "top3":  "vector=-0.8086 | vector=-0.8251 | vector=-0.8262",
         "expected_in_top5":  true,
         "citations_ok":  true,
         "heading_ok":  true,
@@ -306,23 +329,25 @@
         "top5":  "notes/projects/memor.md,notes/sync.md,notes/runbook.md,notes/deprecated-cache.md,notes/runbook.md",
         "top1_score":  0.0328,
         "top1_method":  "hybrid:fts",
+        "top3":  "hybrid:fts=0.0328 | hybrid:vector=0.0161 | hybrid:vector=0.0159",
         "expected_in_top5":  true,
         "citations_ok":  true,
         "heading_ok":  true,
-        "ms":  385
+        "ms":  345
     },
     {
         "id":  "sem-04",
         "category":  "semantic",
         "mode":  "fts",
         "hits":  5,
-        "top5":  "notes/api-auth.md,notes/api-auth.md,notes/heading-lab.md,notes/deprecated-cache.md,notes/dates.md",
-        "top1_score":  2.2493,
+        "top5":  "notes/travel/japan.md,notes/api-auth.md,notes/api-auth.md,notes/heading-lab.md,notes/deprecated-cache.md",
+        "top1_score":  5.9640,
         "top1_method":  "fts",
+        "top3":  "fts=5.9640 | fts=3.0383 | fts=2.9802",
         "expected_in_top5":  true,
         "citations_ok":  true,
         "heading_ok":  true,
-        "ms":  46
+        "ms":  32
     },
     {
         "id":  "sem-04",
@@ -332,62 +357,67 @@
         "top5":  "notes/api-auth.md,notes/deprecated-cache.md,notes/api-auth.md,notes/dates.md,notes/projects/memor.md",
         "top1_score":  -0.7196,
         "top1_method":  "vector",
+        "top3":  "vector=-0.7196 | vector=-0.7420 | vector=-0.7529",
         "expected_in_top5":  true,
         "citations_ok":  true,
         "heading_ok":  true,
-        "ms":  401
+        "ms":  342
     },
     {
         "id":  "sem-04",
         "category":  "semantic",
         "mode":  "hybrid",
         "hits":  5,
-        "top5":  "notes/api-auth.md,notes/api-auth.md,notes/deprecated-cache.md,notes/dates.md,notes/heading-lab.md",
-        "top1_score":  0.0328,
+        "top5":  "notes/api-auth.md,notes/api-auth.md,notes/deprecated-cache.md,notes/travel/japan.md,notes/heading-lab.md",
+        "top1_score":  0.0325,
         "top1_method":  "hybrid:fts",
+        "top3":  "hybrid:fts=0.0325 | hybrid:fts=0.0317 | hybrid:fts=0.0315",
         "expected_in_top5":  true,
         "citations_ok":  true,
         "heading_ok":  true,
-        "ms":  381
+        "ms":  358
     },
     {
         "id":  "sem-05",
         "category":  "semantic",
         "mode":  "fts",
         "hits":  5,
-        "top5":  "notes/runbook.md,notes/errors.md,notes/sync.md,notes/api-auth.md,notes/code.md",
-        "top1_score":  2.8997,
+        "top5":  "notes/runbook.md,notes/books/reading-log.md,notes/cooking/pasta.md,notes/errors.md,notes/sync.md",
+        "top1_score":  3.4082,
         "top1_method":  "fts",
+        "top3":  "fts=3.4082 | fts=3.4013 | fts=3.4013",
         "expected_in_top5":  true,
         "citations_ok":  true,
         "heading_ok":  true,
-        "ms":  47
+        "ms":  35
     },
     {
         "id":  "sem-05",
         "category":  "semantic",
         "mode":  "vector",
         "hits":  5,
-        "top5":  "notes/runbook.md,notes/decisions.md,notes/runbook.md,notes/meeting-2026-11-20.md,notes/todo.md",
+        "top5":  "notes/runbook.md,notes/work/launch-checklist.md,notes/work/standup.md,notes/decisions.md,notes/runbook.md",
         "top1_score":  -0.8844,
         "top1_method":  "vector",
+        "top3":  "vector=-0.8844 | vector=-0.8859 | vector=-0.9148",
         "expected_in_top5":  true,
         "citations_ok":  true,
         "heading_ok":  true,
-        "ms":  379
+        "ms":  349
     },
     {
         "id":  "sem-05",
         "category":  "semantic",
         "mode":  "hybrid",
         "hits":  5,
-        "top5":  "notes/runbook.md,notes/runbook.md,notes/decisions.md,notes/errors.md,notes/runbook.md",
+        "top5":  "notes/runbook.md,notes/runbook.md,notes/books/reading-log.md,notes/work/launch-checklist.md,notes/work/standup.md",
         "top1_score":  0.0164,
         "top1_method":  "hybrid:vector",
+        "top3":  "hybrid:vector=0.0164 | hybrid:fts=0.0164 | hybrid:fts=0.0161",
         "expected_in_top5":  true,
         "citations_ok":  true,
         "heading_ok":  true,
-        "ms":  371
+        "ms":  356
     },
     {
         "id":  "file-01",
@@ -395,12 +425,13 @@
         "mode":  "fts",
         "hits":  1,
         "top5":  "notes/code.md",
-        "top1_score":  2.3860,
+        "top1_score":  2.7766,
         "top1_method":  "fts",
+        "top3":  "fts=2.7766",
         "expected_in_top5":  true,
         "citations_ok":  true,
         "heading_ok":  true,
-        "ms":  42
+        "ms":  29
     },
     {
         "id":  "file-01",
@@ -410,10 +441,11 @@
         "top5":  "notes/code.md,notes/heading-lab.md,notes/errors.md,notes/sync.md,notes/api-auth.md",
         "top1_score":  -0.7693,
         "top1_method":  "vector",
+        "top3":  "vector=-0.7693 | vector=-0.8583 | vector=-0.9252",
         "expected_in_top5":  true,
         "citations_ok":  true,
         "heading_ok":  true,
-        "ms":  381
+        "ms":  331
     },
     {
         "id":  "file-01",
@@ -423,10 +455,11 @@
         "top5":  "notes/code.md,notes/heading-lab.md,notes/errors.md,notes/sync.md,notes/api-auth.md",
         "top1_score":  0.0328,
         "top1_method":  "hybrid:fts",
+        "top3":  "hybrid:fts=0.0328 | hybrid:vector=0.0161 | hybrid:vector=0.0159",
         "expected_in_top5":  true,
         "citations_ok":  true,
         "heading_ok":  true,
-        "ms":  381
+        "ms":  347
     },
     {
         "id":  "file-02",
@@ -434,12 +467,13 @@
         "mode":  "fts",
         "hits":  1,
         "top5":  "notes/code.md",
-        "top1_score":  7.1579,
+        "top1_score":  8.3299,
         "top1_method":  "fts",
+        "top3":  "fts=8.3299",
         "expected_in_top5":  true,
         "citations_ok":  true,
         "heading_ok":  true,
-        "ms":  33
+        "ms":  29
     },
     {
         "id":  "file-02",
@@ -449,10 +483,11 @@
         "top5":  "notes/glossary.md,notes/code.md,notes/errors.md,notes/runbook.md,notes/todo.md",
         "top1_score":  -0.7764,
         "top1_method":  "vector",
+        "top3":  "vector=-0.7764 | vector=-0.7940 | vector=-0.8520",
         "expected_in_top5":  true,
         "citations_ok":  true,
         "heading_ok":  true,
-        "ms":  359
+        "ms":  338
     },
     {
         "id":  "file-02",
@@ -462,10 +497,11 @@
         "top5":  "notes/code.md,notes/glossary.md,notes/errors.md,notes/runbook.md,notes/todo.md",
         "top1_score":  0.0325,
         "top1_method":  "hybrid:fts",
+        "top3":  "hybrid:fts=0.0325 | hybrid:vector=0.0164 | hybrid:vector=0.0159",
         "expected_in_top5":  true,
         "citations_ok":  true,
         "heading_ok":  true,
-        "ms":  363
+        "ms":  353
     },
     {
         "id":  "file-03",
@@ -473,38 +509,41 @@
         "mode":  "fts",
         "hits":  1,
         "top5":  "notes/code.md",
-        "top1_score":  2.3860,
+        "top1_score":  2.7766,
         "top1_method":  "fts",
+        "top3":  "fts=2.7766",
         "expected_in_top5":  true,
         "citations_ok":  true,
         "heading_ok":  true,
-        "ms":  75
+        "ms":  31
     },
     {
         "id":  "file-03",
         "category":  "filename-identifier",
         "mode":  "vector",
         "hits":  5,
-        "top5":  "notes/code.md,notes/errors.md,notes/errors.md,notes/runbook.md,notes/heading-lab.md",
+        "top5":  "notes/code.md,notes/finance/budget.md,notes/errors.md,notes/errors.md,notes/runbook.md",
         "top1_score":  -0.7786,
         "top1_method":  "vector",
+        "top3":  "vector=-0.7786 | vector=-0.9475 | vector=-0.9597",
         "expected_in_top5":  true,
         "citations_ok":  true,
         "heading_ok":  true,
-        "ms":  349
+        "ms":  409
     },
     {
         "id":  "file-03",
         "category":  "filename-identifier",
         "mode":  "hybrid",
         "hits":  5,
-        "top5":  "notes/code.md,notes/errors.md,notes/errors.md,notes/runbook.md,notes/heading-lab.md",
+        "top5":  "notes/code.md,notes/finance/budget.md,notes/errors.md,notes/errors.md,notes/runbook.md",
         "top1_score":  0.0328,
         "top1_method":  "hybrid:fts",
+        "top3":  "hybrid:fts=0.0328 | hybrid:vector=0.0161 | hybrid:vector=0.0159",
         "expected_in_top5":  true,
         "citations_ok":  true,
         "heading_ok":  true,
-        "ms":  370
+        "ms":  351
     },
     {
         "id":  "file-04",
@@ -512,38 +551,41 @@
         "mode":  "fts",
         "hits":  5,
         "top5":  "notes/runbook.md,notes/runbook.md,notes/sync.md,notes/runbook.md,notes/oncall.md",
-        "top1_score":  2.8093,
+        "top1_score":  3.5376,
         "top1_method":  "fts",
+        "top3":  "fts=3.5376 | fts=2.9768 | fts=2.9768",
         "expected_in_top5":  true,
         "citations_ok":  true,
         "heading_ok":  true,
-        "ms":  60
+        "ms":  31
     },
     {
         "id":  "file-04",
         "category":  "filename-identifier",
         "mode":  "vector",
         "hits":  5,
-        "top5":  "notes/runbook.md,notes/sync.md,notes/meeting-2026-11-20.md,notes/heading-lab.md,notes/todo.md",
+        "top5":  "notes/runbook.md,notes/sync.md,notes/fitness/running.md,notes/books/reading-log.md,notes/books/favorites.md",
         "top1_score":  -0.8093,
         "top1_method":  "vector",
+        "top3":  "vector=-0.8093 | vector=-0.8451 | vector=-0.8521",
         "expected_in_top5":  true,
         "citations_ok":  true,
         "heading_ok":  true,
-        "ms":  379
+        "ms":  339
     },
     {
         "id":  "file-04",
         "category":  "filename-identifier",
         "mode":  "hybrid",
         "hits":  5,
-        "top5":  "notes/runbook.md,notes/sync.md,notes/runbook.md,notes/meeting-2026-11-20.md,notes/runbook.md",
+        "top5":  "notes/runbook.md,notes/sync.md,notes/runbook.md,notes/fitness/running.md,notes/runbook.md",
         "top1_score":  0.0328,
         "top1_method":  "hybrid:fts",
+        "top3":  "hybrid:fts=0.0328 | hybrid:fts=0.0320 | hybrid:fts=0.0161",
         "expected_in_top5":  true,
         "citations_ok":  true,
         "heading_ok":  true,
-        "ms":  381
+        "ms":  393
     },
     {
         "id":  "head-01",
@@ -551,12 +593,13 @@
         "mode":  "fts",
         "hits":  5,
         "top5":  "notes/api-auth.md,notes/todo.md,notes/heading-lab.md,notes/dates.md,notes/oncall.md",
-        "top1_score":  5.3946,
+        "top1_score":  6.8944,
         "top1_method":  "fts",
+        "top3":  "fts=6.8944 | fts=5.7405 | fts=4.5899",
         "expected_in_top5":  true,
         "citations_ok":  true,
         "heading_ok":  true,
-        "ms":  46
+        "ms":  28
     },
     {
         "id":  "head-01",
@@ -566,10 +609,11 @@
         "top5":  "notes/api-auth.md,notes/deprecated-cache.md,notes/dates.md,notes/todo.md,notes/heading-lab.md",
         "top1_score":  -0.5068,
         "top1_method":  "vector",
+        "top3":  "vector=-0.5068 | vector=-0.7385 | vector=-0.7526",
         "expected_in_top5":  true,
         "citations_ok":  true,
         "heading_ok":  true,
-        "ms":  369
+        "ms":  343
     },
     {
         "id":  "head-01",
@@ -579,10 +623,11 @@
         "top5":  "notes/api-auth.md,notes/todo.md,notes/dates.md,notes/heading-lab.md,notes/deprecated-cache.md",
         "top1_score":  0.0328,
         "top1_method":  "hybrid:fts",
+        "top3":  "hybrid:fts=0.0328 | hybrid:fts=0.0318 | hybrid:fts=0.0315",
         "expected_in_top5":  true,
         "citations_ok":  true,
         "heading_ok":  true,
-        "ms":  401
+        "ms":  360
     },
     {
         "id":  "head-02",
@@ -590,12 +635,13 @@
         "mode":  "fts",
         "hits":  4,
         "top5":  "notes/heading-lab.md,notes/heading-lab.md,notes/heading-lab.md,notes/runbook.md",
-        "top1_score":  17.8790,
+        "top1_score":  20.7665,
         "top1_method":  "fts",
+        "top3":  "fts=20.7665 | fts=8.3565 | fts=4.5156",
         "expected_in_top5":  true,
         "citations_ok":  true,
         "heading_ok":  true,
-        "ms":  50
+        "ms":  40
     },
     {
         "id":  "head-02",
@@ -605,10 +651,11 @@
         "top5":  "notes/heading-lab.md,notes/heading-lab.md,notes/runbook.md,notes/deprecated-cache.md,notes/runbook.md",
         "top1_score":  -0.4305,
         "top1_method":  "vector",
+        "top3":  "vector=-0.4305 | vector=-0.7231 | vector=-0.8556",
         "expected_in_top5":  true,
         "citations_ok":  true,
         "heading_ok":  true,
-        "ms":  337
+        "ms":  343
     },
     {
         "id":  "head-02",
@@ -618,10 +665,11 @@
         "top5":  "notes/heading-lab.md,notes/heading-lab.md,notes/runbook.md,notes/heading-lab.md,notes/runbook.md",
         "top1_score":  0.0328,
         "top1_method":  "hybrid:fts",
+        "top3":  "hybrid:fts=0.0328 | hybrid:fts=0.0323 | hybrid:fts=0.0310",
         "expected_in_top5":  true,
         "citations_ok":  true,
         "heading_ok":  true,
-        "ms":  398
+        "ms":  355
     },
     {
         "id":  "head-03",
@@ -629,12 +677,13 @@
         "mode":  "fts",
         "hits":  5,
         "top5":  "notes/decisions.md,notes/decisions.md,notes/decisions.md,notes/meeting-2026-11-20.md,notes/errors.md",
-        "top1_score":  14.6646,
+        "top1_score":  17.0951,
         "top1_method":  "fts",
+        "top3":  "fts=17.0951 | fts=4.3758 | fts=3.1961",
         "expected_in_top5":  true,
         "citations_ok":  true,
         "heading_ok":  true,
-        "ms":  48
+        "ms":  27
     },
     {
         "id":  "head-03",
@@ -644,10 +693,11 @@
         "top5":  "notes/decisions.md,notes/errors.md,notes/decisions.md,notes/meeting-2026-11-20.md,notes/decisions.md",
         "top1_score":  -0.6274,
         "top1_method":  "vector",
+        "top3":  "vector=-0.6274 | vector=-0.8525 | vector=-0.8666",
         "expected_in_top5":  true,
         "citations_ok":  true,
         "heading_ok":  true,
-        "ms":  335
+        "ms":  450
     },
     {
         "id":  "head-03",
@@ -657,10 +707,11 @@
         "top5":  "notes/decisions.md,notes/decisions.md,notes/errors.md,notes/decisions.md,notes/meeting-2026-11-20.md",
         "top1_score":  0.0328,
         "top1_method":  "hybrid:fts",
+        "top3":  "hybrid:fts=0.0328 | hybrid:fts=0.0320 | hybrid:fts=0.0315",
         "expected_in_top5":  true,
         "citations_ok":  true,
         "heading_ok":  true,
-        "ms":  366
+        "ms":  340
     },
     {
         "id":  "head-04",
@@ -668,12 +719,13 @@
         "mode":  "fts",
         "hits":  5,
         "top5":  "notes/heading-lab.md,notes/heading-lab.md,notes/heading-lab.md,notes/projects/garden.md,notes/projects/garden.md",
-        "top1_score":  14.2466,
+        "top1_score":  16.6522,
         "top1_method":  "fts",
+        "top3":  "fts=16.6522 | fts=5.1925 | fts=4.5156",
         "expected_in_top5":  true,
         "citations_ok":  true,
         "heading_ok":  true,
-        "ms":  56
+        "ms":  28
     },
     {
         "id":  "head-04",
@@ -683,10 +735,11 @@
         "top5":  "notes/heading-lab.md,notes/projects/garden.md,notes/heading-lab.md,notes/code.md,notes/projects/garden.md",
         "top1_score":  -0.5982,
         "top1_method":  "vector",
+        "top3":  "vector=-0.5982 | vector=-0.8281 | vector=-0.9171",
         "expected_in_top5":  true,
         "citations_ok":  true,
         "heading_ok":  true,
-        "ms":  394
+        "ms":  348
     },
     {
         "id":  "head-04",
@@ -696,23 +749,25 @@
         "top5":  "notes/heading-lab.md,notes/heading-lab.md,notes/projects/garden.md,notes/projects/garden.md,notes/heading-lab.md",
         "top1_score":  0.0328,
         "top1_method":  "hybrid:fts",
+        "top3":  "hybrid:fts=0.0328 | hybrid:fts=0.0320 | hybrid:fts=0.0318",
         "expected_in_top5":  true,
         "citations_ok":  true,
         "heading_ok":  true,
-        "ms":  347
+        "ms":  343
     },
     {
         "id":  "cross-01",
         "category":  "cross-note",
         "mode":  "fts",
         "hits":  5,
-        "top5":  "notes/runbook.md,notes/runbook.md,notes/sync.md,notes/sync.md,notes/runbook.md",
-        "top1_score":  8.4096,
+        "top5":  "notes/runbook.md,notes/runbook.md,notes/sync.md,notes/runbook.md,notes/sync.md",
+        "top1_score":  11.3355,
         "top1_method":  "fts",
+        "top3":  "fts=11.3355 | fts=7.6740 | fts=7.4961",
         "expected_in_top5":  true,
         "citations_ok":  true,
         "heading_ok":  true,
-        "ms":  75
+        "ms":  37
     },
     {
         "id":  "cross-01",
@@ -722,36 +777,39 @@
         "top5":  "notes/runbook.md,notes/oncall.md,notes/projects/memor.md,notes/sync.md,notes/errors.md",
         "top1_score":  -0.5449,
         "top1_method":  "vector",
+        "top3":  "vector=-0.5449 | vector=-0.7710 | vector=-0.7809",
         "expected_in_top5":  true,
         "citations_ok":  true,
         "heading_ok":  true,
-        "ms":  382
+        "ms":  412
     },
     {
         "id":  "cross-01",
         "category":  "cross-note",
         "mode":  "hybrid",
         "hits":  5,
-        "top5":  "notes/runbook.md,notes/sync.md,notes/oncall.md,notes/runbook.md,notes/sync.md",
+        "top5":  "notes/runbook.md,notes/sync.md,notes/runbook.md,notes/oncall.md,notes/projects/memor.md",
         "top1_score":  0.0328,
         "top1_method":  "hybrid:fts",
+        "top3":  "hybrid:fts=0.0328 | hybrid:fts=0.0310 | hybrid:fts=0.0161",
         "expected_in_top5":  true,
         "citations_ok":  true,
         "heading_ok":  true,
-        "ms":  436
+        "ms":  399
     },
     {
         "id":  "cross-02",
         "category":  "cross-note",
         "mode":  "fts",
         "hits":  5,
-        "top5":  "notes/projects/memor.md,notes/dates.md,notes/meeting-2026-11-20.md,notes/oncall.md,notes/api-auth.md",
-        "top1_score":  10.8468,
+        "top5":  "notes/projects/memor.md,notes/dates.md,notes/oncall.md,notes/meeting-2026-11-20.md,notes/api-auth.md",
+        "top1_score":  13.6207,
         "top1_method":  "fts",
+        "top3":  "fts=13.6207 | fts=4.7774 | fts=3.2795",
         "expected_in_top5":  true,
         "citations_ok":  true,
         "heading_ok":  true,
-        "ms":  52
+        "ms":  27
     },
     {
         "id":  "cross-02",
@@ -761,23 +819,25 @@
         "top5":  "notes/projects/memor.md,notes/dates.md,notes/deprecated-cache.md,notes/glossary.md,notes/runbook.md",
         "top1_score":  -0.6029,
         "top1_method":  "vector",
+        "top3":  "vector=-0.6029 | vector=-0.7540 | vector=-0.7715",
         "expected_in_top5":  true,
         "citations_ok":  true,
         "heading_ok":  true,
-        "ms":  350
+        "ms":  338
     },
     {
         "id":  "cross-02",
         "category":  "cross-note",
         "mode":  "hybrid",
         "hits":  5,
-        "top5":  "notes/projects/memor.md,notes/dates.md,notes/meeting-2026-11-20.md,notes/deprecated-cache.md,notes/glossary.md",
+        "top5":  "notes/projects/memor.md,notes/dates.md,notes/deprecated-cache.md,notes/oncall.md,notes/glossary.md",
         "top1_score":  0.0328,
         "top1_method":  "hybrid:fts",
+        "top3":  "hybrid:fts=0.0328 | hybrid:fts=0.0323 | hybrid:vector=0.0159",
         "expected_in_top5":  true,
         "citations_ok":  true,
         "heading_ok":  true,
-        "ms":  360
+        "ms":  338
     },
     {
         "id":  "cross-03",
@@ -785,12 +845,13 @@
         "mode":  "fts",
         "hits":  5,
         "top5":  "notes/runbook.md,notes/oncall.md,notes/glossary.md,notes/runbook.md,notes/runbook.md",
-        "top1_score":  5.9690,
+        "top1_score":  7.7961,
         "top1_method":  "fts",
+        "top3":  "fts=7.7961 | fts=7.2559 | fts=5.9409",
         "expected_in_top5":  true,
         "citations_ok":  true,
         "heading_ok":  true,
-        "ms":  40
+        "ms":  31
     },
     {
         "id":  "cross-03",
@@ -800,10 +861,11 @@
         "top5":  "notes/oncall.md,notes/runbook.md,notes/projects/memor.md,notes/deprecated-cache.md,notes/sync.md",
         "top1_score":  -0.7209,
         "top1_method":  "vector",
+        "top3":  "vector=-0.7209 | vector=-0.7965 | vector=-0.8332",
         "expected_in_top5":  true,
         "citations_ok":  true,
         "heading_ok":  true,
-        "ms":  327
+        "ms":  349
     },
     {
         "id":  "cross-03",
@@ -813,23 +875,25 @@
         "top5":  "notes/oncall.md,notes/runbook.md,notes/runbook.md,notes/glossary.md,notes/projects/memor.md",
         "top1_score":  0.0325,
         "top1_method":  "hybrid:fts",
+        "top3":  "hybrid:fts=0.0325 | hybrid:fts=0.0318 | hybrid:fts=0.0164",
         "expected_in_top5":  true,
         "citations_ok":  true,
         "heading_ok":  true,
-        "ms":  358
+        "ms":  336
     },
     {
         "id":  "cross-04",
         "category":  "cross-note",
         "mode":  "fts",
         "hits":  5,
-        "top5":  "notes/todo.md,notes/meeting-2026-11-20.md,notes/heading-lab.md,notes/meeting-2026-11-20.md,notes/meeting-2026-11-20.md",
-        "top1_score":  7.6205,
+        "top5":  "notes/todo.md,notes/meeting-2026-11-20.md,notes/heading-lab.md,notes/meeting-2026-11-20.md,notes/work/launch-checklist.md",
+        "top1_score":  9.1887,
         "top1_method":  "fts",
+        "top3":  "fts=9.1887 | fts=5.0098 | fts=3.7860",
         "expected_in_top5":  true,
         "citations_ok":  true,
         "heading_ok":  true,
-        "ms":  47
+        "ms":  26
     },
     {
         "id":  "cross-04",
@@ -839,23 +903,25 @@
         "top5":  "notes/todo.md,notes/dates.md,notes/meeting-2026-11-20.md,notes/heading-lab.md,notes/heading-lab.md",
         "top1_score":  -0.6715,
         "top1_method":  "vector",
+        "top3":  "vector=-0.6715 | vector=-0.8300 | vector=-0.8306",
         "expected_in_top5":  true,
         "citations_ok":  true,
         "heading_ok":  true,
-        "ms":  361
+        "ms":  385
     },
     {
         "id":  "cross-04",
         "category":  "cross-note",
         "mode":  "hybrid",
         "hits":  5,
-        "top5":  "notes/todo.md,notes/meeting-2026-11-20.md,notes/meeting-2026-11-20.md,notes/dates.md,notes/heading-lab.md",
+        "top5":  "notes/todo.md,notes/meeting-2026-11-20.md,notes/dates.md,notes/meeting-2026-11-20.md,notes/heading-lab.md",
         "top1_score":  0.0328,
         "top1_method":  "hybrid:fts",
+        "top3":  "hybrid:fts=0.0328 | hybrid:fts=0.0315 | hybrid:vector=0.0161",
         "expected_in_top5":  true,
         "citations_ok":  true,
         "heading_ok":  true,
-        "ms":  422
+        "ms":  395
     },
     {
         "id":  "unans-01",
@@ -865,36 +931,39 @@
         "top5":  "",
         "top1_score":  null,
         "top1_method":  null,
+        "top3":  "",
         "expected_in_top5":  false,
         "citations_ok":  true,
         "heading_ok":  true,
-        "ms":  36
+        "ms":  31
     },
     {
         "id":  "unans-01",
         "category":  "unanswerable",
         "mode":  "vector",
         "hits":  5,
-        "top5":  "notes/code.md,notes/meeting-2026-11-20.md,notes/todo.md,notes/heading-lab.md,notes/runbook.md",
+        "top5":  "notes/code.md,notes/work/launch-checklist.md,notes/finance/budget.md,notes/meeting-2026-11-20.md,notes/todo.md",
         "top1_score":  -0.9121,
         "top1_method":  "vector",
+        "top3":  "vector=-0.9121 | vector=-0.9312 | vector=-0.9410",
         "expected_in_top5":  false,
         "citations_ok":  true,
         "heading_ok":  true,
-        "ms":  374
+        "ms":  352
     },
     {
         "id":  "unans-01",
         "category":  "unanswerable",
         "mode":  "hybrid",
         "hits":  5,
-        "top5":  "notes/code.md,notes/meeting-2026-11-20.md,notes/todo.md,notes/heading-lab.md,notes/runbook.md",
+        "top5":  "notes/code.md,notes/work/launch-checklist.md,notes/finance/budget.md,notes/meeting-2026-11-20.md,notes/todo.md",
         "top1_score":  0.0164,
         "top1_method":  "hybrid:vector",
+        "top3":  "hybrid:vector=0.0164 | hybrid:vector=0.0161 | hybrid:vector=0.0159",
         "expected_in_top5":  false,
         "citations_ok":  true,
         "heading_ok":  true,
-        "ms":  435
+        "ms":  384
     },
     {
         "id":  "unans-02",
@@ -902,77 +971,83 @@
         "mode":  "fts",
         "hits":  1,
         "top5":  "notes/decisions.md",
-        "top1_score":  3.0344,
+        "top1_score":  3.4997,
         "top1_method":  "fts",
+        "top3":  "fts=3.4997",
         "expected_in_top5":  false,
         "citations_ok":  true,
         "heading_ok":  true,
-        "ms":  36
+        "ms":  28
     },
     {
         "id":  "unans-02",
         "category":  "unanswerable",
         "mode":  "vector",
         "hits":  5,
-        "top5":  "notes/meeting-2026-11-20.md,notes/heading-lab.md,notes/glossary.md,notes/api-auth.md,notes/decisions.md",
+        "top5":  "notes/meeting-2026-11-20.md,notes/heading-lab.md,notes/glossary.md,notes/work/launch-checklist.md,notes/api-auth.md",
         "top1_score":  -0.9862,
         "top1_method":  "vector",
+        "top3":  "vector=-0.9862 | vector=-1.0279 | vector=-1.0446",
         "expected_in_top5":  false,
         "citations_ok":  true,
         "heading_ok":  true,
-        "ms":  365
+        "ms":  361
     },
     {
         "id":  "unans-02",
         "category":  "unanswerable",
         "mode":  "hybrid",
         "hits":  5,
-        "top5":  "notes/meeting-2026-11-20.md,notes/decisions.md,notes/heading-lab.md,notes/glossary.md,notes/api-auth.md",
+        "top5":  "notes/decisions.md,notes/meeting-2026-11-20.md,notes/heading-lab.md,notes/glossary.md,notes/work/launch-checklist.md",
         "top1_score":  0.0164,
-        "top1_method":  "hybrid:vector",
+        "top1_method":  "hybrid:fts",
+        "top3":  "hybrid:fts=0.0164 | hybrid:vector=0.0164 | hybrid:vector=0.0161",
         "expected_in_top5":  false,
         "citations_ok":  true,
         "heading_ok":  true,
-        "ms":  356
+        "ms":  342
     },
     {
         "id":  "unans-03",
         "category":  "unanswerable",
         "mode":  "fts",
-        "hits":  1,
-        "top5":  "notes/api-auth.md",
-        "top1_score":  2.9029,
+        "hits":  5,
+        "top5":  "notes/books/favorites.md,notes/travel/trains.md,notes/work/standup.md,notes/finance/investing.md,notes/api-auth.md",
+        "top1_score":  3.0574,
         "top1_method":  "fts",
+        "top3":  "fts=3.0574 | fts=2.3465 | fts=1.9709",
         "expected_in_top5":  false,
         "citations_ok":  true,
         "heading_ok":  true,
-        "ms":  49
+        "ms":  33
     },
     {
         "id":  "unans-03",
         "category":  "unanswerable",
         "mode":  "vector",
         "hits":  5,
-        "top5":  "notes/deprecated-cache.md,notes/sync.md,notes/api-auth.md,notes/projects/garden.md,notes/sync.md",
-        "top1_score":  -0.9196,
+        "top5":  "notes/travel/trains.md,notes/travel/japan.md,notes/deprecated-cache.md,notes/fitness/running.md,notes/sync.md",
+        "top1_score":  -0.8603,
         "top1_method":  "vector",
+        "top3":  "vector=-0.8603 | vector=-0.8896 | vector=-0.9196",
         "expected_in_top5":  false,
         "citations_ok":  true,
         "heading_ok":  true,
-        "ms":  366
+        "ms":  351
     },
     {
         "id":  "unans-03",
         "category":  "unanswerable",
         "mode":  "hybrid",
         "hits":  5,
-        "top5":  "notes/api-auth.md,notes/deprecated-cache.md,notes/sync.md,notes/projects/garden.md,notes/sync.md",
-        "top1_score":  0.0323,
+        "top5":  "notes/travel/trains.md,notes/books/favorites.md,notes/travel/japan.md,notes/work/standup.md,notes/deprecated-cache.md",
+        "top1_score":  0.0325,
         "top1_method":  "hybrid:fts",
+        "top3":  "hybrid:fts=0.0325 | hybrid:fts=0.0164 | hybrid:vector=0.0161",
         "expected_in_top5":  false,
         "citations_ok":  true,
         "heading_ok":  true,
-        "ms":  392
+        "ms":  350
     },
     {
         "id":  "unans-04",
@@ -982,36 +1057,39 @@
         "top5":  "",
         "top1_score":  null,
         "top1_method":  null,
+        "top3":  "",
         "expected_in_top5":  false,
         "citations_ok":  true,
         "heading_ok":  true,
-        "ms":  36
+        "ms":  24
     },
     {
         "id":  "unans-04",
         "category":  "unanswerable",
         "mode":  "vector",
         "hits":  5,
-        "top5":  "notes/decisions.md,notes/meeting-2026-11-20.md,notes/heading-lab.md,notes/decisions.md,notes/glossary.md",
-        "top1_score":  -0.9800,
+        "top5":  "notes/finance/budget.md,notes/decisions.md,notes/meeting-2026-11-20.md,notes/heading-lab.md,notes/finance/investing.md",
+        "top1_score":  -0.9408,
         "top1_method":  "vector",
+        "top3":  "vector=-0.9408 | vector=-0.9800 | vector=-0.9943",
         "expected_in_top5":  false,
         "citations_ok":  true,
         "heading_ok":  true,
-        "ms":  474
+        "ms":  329
     },
     {
         "id":  "unans-04",
         "category":  "unanswerable",
         "mode":  "hybrid",
         "hits":  5,
-        "top5":  "notes/decisions.md,notes/meeting-2026-11-20.md,notes/heading-lab.md,notes/decisions.md,notes/glossary.md",
+        "top5":  "notes/finance/budget.md,notes/decisions.md,notes/meeting-2026-11-20.md,notes/heading-lab.md,notes/finance/investing.md",
         "top1_score":  0.0164,
         "top1_method":  "hybrid:vector",
+        "top3":  "hybrid:vector=0.0164 | hybrid:vector=0.0161 | hybrid:vector=0.0159",
         "expected_in_top5":  false,
         "citations_ok":  true,
         "heading_ok":  true,
-        "ms":  356
+        "ms":  332
     },
     {
         "id":  "conf-01",
@@ -1019,12 +1097,13 @@
         "mode":  "fts",
         "hits":  5,
         "top5":  "notes/sync.md,notes/deprecated-cache.md,notes/errors.md,notes/sync.md,notes/runbook.md",
-        "top1_score":  10.2561,
+        "top1_score":  12.1982,
         "top1_method":  "fts",
+        "top3":  "fts=12.1982 | fts=8.5535 | fts=5.0678",
         "expected_in_top5":  true,
         "citations_ok":  true,
         "heading_ok":  true,
-        "ms":  36
+        "ms":  47
     },
     {
         "id":  "conf-01",
@@ -1034,10 +1113,11 @@
         "top5":  "notes/sync.md,notes/deprecated-cache.md,notes/sync.md,notes/runbook.md,notes/runbook.md",
         "top1_score":  -0.7236,
         "top1_method":  "vector",
+        "top3":  "vector=-0.7236 | vector=-0.7520 | vector=-0.7580",
         "expected_in_top5":  true,
         "citations_ok":  true,
         "heading_ok":  true,
-        "ms":  391
+        "ms":  308
     },
     {
         "id":  "conf-01",
@@ -1047,23 +1127,25 @@
         "top5":  "notes/sync.md,notes/deprecated-cache.md,notes/runbook.md,notes/sync.md,notes/errors.md",
         "top1_score":  0.0328,
         "top1_method":  "hybrid:fts",
+        "top3":  "hybrid:fts=0.0328 | hybrid:fts=0.0323 | hybrid:fts=0.0310",
         "expected_in_top5":  true,
         "citations_ok":  true,
         "heading_ok":  true,
-        "ms":  391
+        "ms":  323
     },
     {
         "id":  "conf-02",
         "category":  "conflicting",
         "mode":  "fts",
         "hits":  5,
-        "top5":  "notes/api-auth.md,notes/deprecated-cache.md,notes/heading-lab.md,notes/projects/memor.md,notes/glossary.md",
-        "top1_score":  4.2757,
+        "top5":  "notes/api-auth.md,notes/deprecated-cache.md,notes/heading-lab.md,notes/projects/memor.md,notes/fitness/running.md",
+        "top1_score":  5.0237,
         "top1_method":  "fts",
+        "top3":  "fts=5.0237 | fts=3.6210 | fts=2.2376",
         "expected_in_top5":  true,
         "citations_ok":  true,
         "heading_ok":  true,
-        "ms":  52
+        "ms":  27
     },
     {
         "id":  "conf-02",
@@ -1073,10 +1155,11 @@
         "top5":  "notes/api-auth.md,notes/deprecated-cache.md,notes/api-auth.md,notes/projects/memor.md,notes/heading-lab.md",
         "top1_score":  -0.7031,
         "top1_method":  "vector",
+        "top3":  "vector=-0.7031 | vector=-0.7430 | vector=-0.8317",
         "expected_in_top5":  true,
         "citations_ok":  true,
         "heading_ok":  true,
-        "ms":  437
+        "ms":  337
     },
     {
         "id":  "conf-02",
@@ -1086,23 +1169,25 @@
         "top5":  "notes/api-auth.md,notes/deprecated-cache.md,notes/heading-lab.md,notes/projects/memor.md,notes/api-auth.md",
         "top1_score":  0.0328,
         "top1_method":  "hybrid:fts",
+        "top3":  "hybrid:fts=0.0328 | hybrid:fts=0.0323 | hybrid:fts=0.0313",
         "expected_in_top5":  true,
         "citations_ok":  true,
         "heading_ok":  true,
-        "ms":  374
+        "ms":  346
     },
     {
         "id":  "conf-03",
         "category":  "conflicting",
         "mode":  "fts",
-        "hits":  2,
-        "top5":  "notes/dates.md,notes/meeting-2026-11-20.md",
-        "top1_score":  7.1055,
+        "hits":  3,
+        "top5":  "notes/dates.md,notes/work/launch-checklist.md,notes/meeting-2026-11-20.md",
+        "top1_score":  7.3816,
         "top1_method":  "fts",
+        "top3":  "fts=7.3816 | fts=2.6918 | fts=2.6569",
         "expected_in_top5":  true,
         "citations_ok":  true,
         "heading_ok":  true,
-        "ms":  37
+        "ms":  39
     },
     {
         "id":  "conf-03",
@@ -1112,36 +1197,39 @@
         "top5":  "notes/dates.md,notes/meeting-2026-11-20.md,notes/heading-lab.md,notes/todo.md,notes/heading-lab.md",
         "top1_score":  -0.7737,
         "top1_method":  "vector",
+        "top3":  "vector=-0.7737 | vector=-0.8357 | vector=-0.8774",
         "expected_in_top5":  true,
         "citations_ok":  true,
         "heading_ok":  true,
-        "ms":  442
+        "ms":  319
     },
     {
         "id":  "conf-03",
         "category":  "conflicting",
         "mode":  "hybrid",
         "hits":  5,
-        "top5":  "notes/dates.md,notes/meeting-2026-11-20.md,notes/heading-lab.md,notes/todo.md,notes/heading-lab.md",
+        "top5":  "notes/dates.md,notes/meeting-2026-11-20.md,notes/work/launch-checklist.md,notes/heading-lab.md,notes/todo.md",
         "top1_score":  0.0328,
         "top1_method":  "hybrid:fts",
+        "top3":  "hybrid:fts=0.0328 | hybrid:fts=0.0320 | hybrid:fts=0.0161",
         "expected_in_top5":  true,
         "citations_ok":  true,
         "heading_ok":  true,
-        "ms":  382
+        "ms":  353
     },
     {
         "id":  "conf-04",
         "category":  "conflicting",
         "mode":  "fts",
-        "hits":  1,
-        "top5":  "notes/errors.md",
-        "top1_score":  12.6185,
+        "hits":  2,
+        "top5":  "notes/errors.md,notes/fitness/running.md",
+        "top1_score":  14.0373,
         "top1_method":  "fts",
+        "top3":  "fts=14.0373 | fts=2.4072",
         "expected_in_top5":  true,
         "citations_ok":  true,
         "heading_ok":  true,
-        "ms":  63
+        "ms":  27
     },
     {
         "id":  "conf-04",
@@ -1151,22 +1239,528 @@
         "top5":  "notes/errors.md,notes/deprecated-cache.md,notes/runbook.md,notes/meeting-2026-11-20.md,notes/sync.md",
         "top1_score":  -0.8015,
         "top1_method":  "vector",
+        "top3":  "vector=-0.8015 | vector=-0.8913 | vector=-0.8948",
         "expected_in_top5":  true,
         "citations_ok":  true,
         "heading_ok":  true,
-        "ms":  378
+        "ms":  325
     },
     {
         "id":  "conf-04",
         "category":  "conflicting",
         "mode":  "hybrid",
         "hits":  5,
-        "top5":  "notes/errors.md,notes/deprecated-cache.md,notes/runbook.md,notes/meeting-2026-11-20.md,notes/sync.md",
+        "top5":  "notes/errors.md,notes/fitness/running.md,notes/deprecated-cache.md,notes/runbook.md,notes/meeting-2026-11-20.md",
         "top1_score":  0.0328,
         "top1_method":  "hybrid:fts",
+        "top3":  "hybrid:fts=0.0328 | hybrid:fts=0.0161 | hybrid:vector=0.0161",
         "expected_in_top5":  true,
         "citations_ok":  true,
         "heading_ok":  true,
-        "ms":  417
+        "ms":  323
+    },
+    {
+        "id":  "sem-06",
+        "category":  "semantic",
+        "mode":  "fts",
+        "hits":  4,
+        "top5":  "notes/cooking/pasta.md,notes/cooking/pasta.md,notes/cooking/pasta.md,notes/cooking/sourdough.md",
+        "top1_score":  10.2890,
+        "top1_method":  "fts",
+        "top3":  "fts=10.2890 | fts=3.5943 | fts=3.2281",
+        "expected_in_top5":  true,
+        "citations_ok":  true,
+        "heading_ok":  true,
+        "ms":  30
+    },
+    {
+        "id":  "sem-06",
+        "category":  "semantic",
+        "mode":  "vector",
+        "hits":  5,
+        "top5":  "notes/cooking/pasta.md,notes/cooking/pasta.md,notes/cooking/sourdough.md,notes/cooking/pasta.md,notes/fitness/running.md",
+        "top1_score":  -0.6225,
+        "top1_method":  "vector",
+        "top3":  "vector=-0.6225 | vector=-0.7679 | vector=-0.8804",
+        "expected_in_top5":  true,
+        "citations_ok":  true,
+        "heading_ok":  true,
+        "ms":  313
+    },
+    {
+        "id":  "sem-06",
+        "category":  "semantic",
+        "mode":  "hybrid",
+        "hits":  5,
+        "top5":  "notes/cooking/pasta.md,notes/cooking/pasta.md,notes/cooking/sourdough.md,notes/cooking/pasta.md,notes/fitness/running.md",
+        "top1_score":  0.0328,
+        "top1_method":  "hybrid:fts",
+        "top3":  "hybrid:fts=0.0328 | hybrid:fts=0.0323 | hybrid:fts=0.0315",
+        "expected_in_top5":  true,
+        "citations_ok":  true,
+        "heading_ok":  true,
+        "ms":  371
+    },
+    {
+        "id":  "sem-07",
+        "category":  "semantic",
+        "mode":  "fts",
+        "hits":  5,
+        "top5":  "notes/projects/memor.md,notes/runbook.md,notes/oncall.md,notes/sync.md,notes/work/launch-checklist.md",
+        "top1_score":  2.5574,
+        "top1_method":  "fts",
+        "top3":  "fts=2.5574 | fts=2.4350 | fts=2.3253",
+        "expected_in_top5":  false,
+        "citations_ok":  true,
+        "heading_ok":  true,
+        "ms":  40
+    },
+    {
+        "id":  "sem-07",
+        "category":  "semantic",
+        "mode":  "vector",
+        "hits":  5,
+        "top5":  "notes/fitness/running.md,notes/finance/investing.md,notes/fitness/strength.md,notes/cooking/sourdough.md,notes/runbook.md",
+        "top1_score":  -0.7159,
+        "top1_method":  "vector",
+        "top3":  "vector=-0.7159 | vector=-0.9036 | vector=-0.9039",
+        "expected_in_top5":  true,
+        "citations_ok":  true,
+        "heading_ok":  true,
+        "ms":  319
+    },
+    {
+        "id":  "sem-07",
+        "category":  "semantic",
+        "mode":  "hybrid",
+        "hits":  5,
+        "top5":  "notes/projects/memor.md,notes/fitness/running.md,notes/runbook.md,notes/finance/investing.md,notes/oncall.md",
+        "top1_score":  0.0164,
+        "top1_method":  "hybrid:fts",
+        "top3":  "hybrid:fts=0.0164 | hybrid:vector=0.0164 | hybrid:fts=0.0161",
+        "expected_in_top5":  true,
+        "citations_ok":  true,
+        "heading_ok":  true,
+        "ms":  315
+    },
+    {
+        "id":  "sem-08",
+        "category":  "semantic",
+        "mode":  "fts",
+        "hits":  2,
+        "top5":  "notes/travel/japan.md,notes/travel/trains.md",
+        "top1_score":  4.2575,
+        "top1_method":  "fts",
+        "top3":  "fts=4.2575 | fts=4.2575",
+        "expected_in_top5":  true,
+        "citations_ok":  true,
+        "heading_ok":  true,
+        "ms":  32
+    },
+    {
+        "id":  "sem-08",
+        "category":  "semantic",
+        "mode":  "vector",
+        "hits":  5,
+        "top5":  "notes/travel/japan.md,notes/travel/trains.md,notes/books/favorites.md,notes/todo.md,notes/books/reading-log.md",
+        "top1_score":  -0.7917,
+        "top1_method":  "vector",
+        "top3":  "vector=-0.7917 | vector=-0.8508 | vector=-0.9831",
+        "expected_in_top5":  true,
+        "citations_ok":  true,
+        "heading_ok":  true,
+        "ms":  388
+    },
+    {
+        "id":  "sem-08",
+        "category":  "semantic",
+        "mode":  "hybrid",
+        "hits":  5,
+        "top5":  "notes/travel/japan.md,notes/travel/trains.md,notes/books/favorites.md,notes/todo.md,notes/books/reading-log.md",
+        "top1_score":  0.0328,
+        "top1_method":  "hybrid:fts",
+        "top3":  "hybrid:fts=0.0328 | hybrid:fts=0.0323 | hybrid:vector=0.0159",
+        "expected_in_top5":  true,
+        "citations_ok":  true,
+        "heading_ok":  true,
+        "ms":  315
+    },
+    {
+        "id":  "unans-05",
+        "category":  "unanswerable",
+        "mode":  "fts",
+        "hits":  0,
+        "top5":  "",
+        "top1_score":  null,
+        "top1_method":  null,
+        "top3":  "",
+        "expected_in_top5":  false,
+        "citations_ok":  true,
+        "heading_ok":  true,
+        "ms":  30
+    },
+    {
+        "id":  "unans-05",
+        "category":  "unanswerable",
+        "mode":  "vector",
+        "hits":  5,
+        "top5":  "notes/heading-lab.md,notes/deprecated-cache.md,notes/heading-lab.md,notes/travel/japan.md,notes/code.md",
+        "top1_score":  -1.0327,
+        "top1_method":  "vector",
+        "top3":  "vector=-1.0327 | vector=-1.0452 | vector=-1.0551",
+        "expected_in_top5":  false,
+        "citations_ok":  true,
+        "heading_ok":  true,
+        "ms":  336
+    },
+    {
+        "id":  "unans-05",
+        "category":  "unanswerable",
+        "mode":  "hybrid",
+        "hits":  5,
+        "top5":  "notes/heading-lab.md,notes/deprecated-cache.md,notes/heading-lab.md,notes/travel/japan.md,notes/code.md",
+        "top1_score":  0.0164,
+        "top1_method":  "hybrid:vector",
+        "top3":  "hybrid:vector=0.0164 | hybrid:vector=0.0161 | hybrid:vector=0.0159",
+        "expected_in_top5":  false,
+        "citations_ok":  true,
+        "heading_ok":  true,
+        "ms":  330
+    },
+    {
+        "id":  "unans-06",
+        "category":  "unanswerable",
+        "mode":  "fts",
+        "hits":  3,
+        "top5":  "notes/work/launch-checklist.md,notes/home/repairs.md,notes/fitness/running.md",
+        "top1_score":  3.1779,
+        "top1_method":  "fts",
+        "top3":  "fts=3.1779 | fts=2.8811 | fts=2.4072",
+        "expected_in_top5":  false,
+        "citations_ok":  true,
+        "heading_ok":  true,
+        "ms":  34
+    },
+    {
+        "id":  "unans-06",
+        "category":  "unanswerable",
+        "mode":  "vector",
+        "hits":  5,
+        "top5":  "notes/decisions.md,notes/meeting-2026-11-20.md,notes/meeting-2026-11-20.md,notes/fitness/running.md,notes/glossary.md",
+        "top1_score":  -0.9924,
+        "top1_method":  "vector",
+        "top3":  "vector=-0.9924 | vector=-0.9956 | vector=-1.0040",
+        "expected_in_top5":  false,
+        "citations_ok":  true,
+        "heading_ok":  true,
+        "ms":  323
+    },
+    {
+        "id":  "unans-06",
+        "category":  "unanswerable",
+        "mode":  "hybrid",
+        "hits":  5,
+        "top5":  "notes/fitness/running.md,notes/work/launch-checklist.md,notes/decisions.md,notes/meeting-2026-11-20.md,notes/home/repairs.md",
+        "top1_score":  0.0315,
+        "top1_method":  "hybrid:fts",
+        "top3":  "hybrid:fts=0.0315 | hybrid:fts=0.0164 | hybrid:vector=0.0164",
+        "expected_in_top5":  false,
+        "citations_ok":  true,
+        "heading_ok":  true,
+        "ms":  328
+    },
+    {
+        "id":  "unans-07",
+        "category":  "unanswerable",
+        "mode":  "fts",
+        "hits":  5,
+        "top5":  "notes/sync.md,notes/cooking/pasta.md,notes/books/favorites.md,notes/fitness/running.md,notes/deprecated-cache.md",
+        "top1_score":  2.0749,
+        "top1_method":  "fts",
+        "top3":  "fts=2.0749 | fts=2.0457 | fts=1.8389",
+        "expected_in_top5":  false,
+        "citations_ok":  true,
+        "heading_ok":  true,
+        "ms":  27
+    },
+    {
+        "id":  "unans-07",
+        "category":  "unanswerable",
+        "mode":  "vector",
+        "hits":  5,
+        "top5":  "notes/todo.md,notes/books/favorites.md,notes/deprecated-cache.md,notes/travel/japan.md,notes/travel/trains.md",
+        "top1_score":  -0.9642,
+        "top1_method":  "vector",
+        "top3":  "vector=-0.9642 | vector=-0.9646 | vector=-0.9706",
+        "expected_in_top5":  false,
+        "citations_ok":  true,
+        "heading_ok":  true,
+        "ms":  337
+    },
+    {
+        "id":  "unans-07",
+        "category":  "unanswerable",
+        "mode":  "hybrid",
+        "hits":  5,
+        "top5":  "notes/books/favorites.md,notes/deprecated-cache.md,notes/sync.md,notes/todo.md,notes/cooking/pasta.md",
+        "top1_score":  0.0320,
+        "top1_method":  "hybrid:fts",
+        "top3":  "hybrid:fts=0.0320 | hybrid:fts=0.0313 | hybrid:fts=0.0164",
+        "expected_in_top5":  false,
+        "citations_ok":  true,
+        "heading_ok":  true,
+        "ms":  332
+    },
+    {
+        "id":  "unans-08",
+        "category":  "unanswerable",
+        "mode":  "fts",
+        "hits":  0,
+        "top5":  "",
+        "top1_score":  null,
+        "top1_method":  null,
+        "top3":  "",
+        "expected_in_top5":  false,
+        "citations_ok":  true,
+        "heading_ok":  true,
+        "ms":  26
+    },
+    {
+        "id":  "unans-08",
+        "category":  "unanswerable",
+        "mode":  "vector",
+        "hits":  5,
+        "top5":  "notes/decisions.md,notes/books/favorites.md,notes/meeting-2026-11-20.md,notes/books/reading-log.md,notes/meeting-2026-11-20.md",
+        "top1_score":  -1.0238,
+        "top1_method":  "vector",
+        "top3":  "vector=-1.0238 | vector=-1.0355 | vector=-1.0376",
+        "expected_in_top5":  false,
+        "citations_ok":  true,
+        "heading_ok":  true,
+        "ms":  382
+    },
+    {
+        "id":  "unans-08",
+        "category":  "unanswerable",
+        "mode":  "hybrid",
+        "hits":  5,
+        "top5":  "notes/decisions.md,notes/books/favorites.md,notes/meeting-2026-11-20.md,notes/books/reading-log.md,notes/meeting-2026-11-20.md",
+        "top1_score":  0.0164,
+        "top1_method":  "hybrid:vector",
+        "top3":  "hybrid:vector=0.0164 | hybrid:vector=0.0161 | hybrid:vector=0.0159",
+        "expected_in_top5":  false,
+        "citations_ok":  true,
+        "heading_ok":  true,
+        "ms":  344
+    },
+    {
+        "id":  "conf-05",
+        "category":  "conflicting",
+        "mode":  "fts",
+        "hits":  5,
+        "top5":  "notes/travel/japan.md,notes/travel/trains.md,notes/heading-lab.md,notes/fitness/running.md,notes/projects/garden.md",
+        "top1_score":  13.8464,
+        "top1_method":  "fts",
+        "top3":  "fts=13.8464 | fts=12.7377 | fts=2.8689",
+        "expected_in_top5":  true,
+        "citations_ok":  true,
+        "heading_ok":  true,
+        "ms":  35
+    },
+    {
+        "id":  "conf-05",
+        "category":  "conflicting",
+        "mode":  "vector",
+        "hits":  5,
+        "top5":  "notes/travel/trains.md,notes/travel/japan.md,notes/todo.md,notes/runbook.md,notes/sync.md",
+        "top1_score":  -0.6113,
+        "top1_method":  "vector",
+        "top3":  "vector=-0.6113 | vector=-0.6374 | vector=-0.9749",
+        "expected_in_top5":  true,
+        "citations_ok":  true,
+        "heading_ok":  true,
+        "ms":  329
+    },
+    {
+        "id":  "conf-05",
+        "category":  "conflicting",
+        "mode":  "hybrid",
+        "hits":  5,
+        "top5":  "notes/travel/trains.md,notes/travel/japan.md,notes/todo.md,notes/heading-lab.md,notes/fitness/running.md",
+        "top1_score":  0.0325,
+        "top1_method":  "hybrid:fts",
+        "top3":  "hybrid:fts=0.0325 | hybrid:fts=0.0325 | hybrid:vector=0.0159",
+        "expected_in_top5":  true,
+        "citations_ok":  true,
+        "heading_ok":  true,
+        "ms":  436
+    },
+    {
+        "id":  "conf-06",
+        "category":  "conflicting",
+        "mode":  "fts",
+        "hits":  2,
+        "top5":  "notes/finance/budget.md,notes/finance/investing.md",
+        "top1_score":  5.7936,
+        "top1_method":  "fts",
+        "top3":  "fts=5.7936 | fts=3.9883",
+        "expected_in_top5":  true,
+        "citations_ok":  true,
+        "heading_ok":  true,
+        "ms":  29
+    },
+    {
+        "id":  "conf-06",
+        "category":  "conflicting",
+        "mode":  "vector",
+        "hits":  5,
+        "top5":  "notes/finance/budget.md,notes/finance/investing.md,notes/runbook.md,notes/code.md,notes/fitness/running.md",
+        "top1_score":  -0.7686,
+        "top1_method":  "vector",
+        "top3":  "vector=-0.7686 | vector=-0.8538 | vector=-0.9710",
+        "expected_in_top5":  true,
+        "citations_ok":  true,
+        "heading_ok":  true,
+        "ms":  356
+    },
+    {
+        "id":  "conf-06",
+        "category":  "conflicting",
+        "mode":  "hybrid",
+        "hits":  5,
+        "top5":  "notes/finance/budget.md,notes/finance/investing.md,notes/runbook.md,notes/code.md,notes/fitness/running.md",
+        "top1_score":  0.0328,
+        "top1_method":  "hybrid:fts",
+        "top3":  "hybrid:fts=0.0328 | hybrid:fts=0.0323 | hybrid:vector=0.0159",
+        "expected_in_top5":  true,
+        "citations_ok":  true,
+        "heading_ok":  true,
+        "ms":  367
+    },
+    {
+        "id":  "cross-05",
+        "category":  "cross-note",
+        "mode":  "fts",
+        "hits":  5,
+        "top5":  "notes/cooking/sourdough.md,notes/cooking/pasta.md,notes/cooking/pasta.md,notes/cooking/pasta.md,notes/finance/investing.md",
+        "top1_score":  17.9781,
+        "top1_method":  "fts",
+        "top3":  "fts=17.9781 | fts=3.6764 | fts=3.5943",
+        "expected_in_top5":  true,
+        "citations_ok":  true,
+        "heading_ok":  true,
+        "ms":  26
+    },
+    {
+        "id":  "cross-05",
+        "category":  "cross-note",
+        "mode":  "vector",
+        "hits":  5,
+        "top5":  "notes/cooking/sourdough.md,notes/cooking/pasta.md,notes/cooking/pasta.md,notes/cooking/pasta.md,notes/todo.md",
+        "top1_score":  -0.7707,
+        "top1_method":  "vector",
+        "top3":  "vector=-0.7707 | vector=-0.8016 | vector=-0.8157",
+        "expected_in_top5":  true,
+        "citations_ok":  true,
+        "heading_ok":  true,
+        "ms":  364
+    },
+    {
+        "id":  "cross-05",
+        "category":  "cross-note",
+        "mode":  "hybrid",
+        "hits":  5,
+        "top5":  "notes/cooking/sourdough.md,notes/cooking/pasta.md,notes/cooking/pasta.md,notes/cooking/pasta.md,notes/finance/investing.md",
+        "top1_score":  0.0328,
+        "top1_method":  "hybrid:fts",
+        "top3":  "hybrid:fts=0.0328 | hybrid:fts=0.0318 | hybrid:fts=0.0318",
+        "expected_in_top5":  true,
+        "citations_ok":  true,
+        "heading_ok":  true,
+        "ms":  333
+    },
+    {
+        "id":  "cross-06",
+        "category":  "cross-note",
+        "mode":  "fts",
+        "hits":  5,
+        "top5":  "notes/work/launch-checklist.md,notes/dates.md,notes/decisions.md,notes/decisions.md,notes/decisions.md",
+        "top1_score":  7.8983,
+        "top1_method":  "fts",
+        "top3":  "fts=7.8983 | fts=4.5405 | fts=4.3758",
+        "expected_in_top5":  true,
+        "citations_ok":  true,
+        "heading_ok":  true,
+        "ms":  24
+    },
+    {
+        "id":  "cross-06",
+        "category":  "cross-note",
+        "mode":  "vector",
+        "hits":  5,
+        "top5":  "notes/decisions.md,notes/meeting-2026-11-20.md,notes/meeting-2026-11-20.md,notes/work/launch-checklist.md,notes/dates.md",
+        "top1_score":  -0.7474,
+        "top1_method":  "vector",
+        "top3":  "vector=-0.7474 | vector=-0.8171 | vector=-0.8610",
+        "expected_in_top5":  true,
+        "citations_ok":  true,
+        "heading_ok":  true,
+        "ms":  326
+    },
+    {
+        "id":  "cross-06",
+        "category":  "cross-note",
+        "mode":  "hybrid",
+        "hits":  5,
+        "top5":  "notes/decisions.md,notes/work/launch-checklist.md,notes/dates.md,notes/meeting-2026-11-20.md,notes/meeting-2026-11-20.md",
+        "top1_score":  0.0323,
+        "top1_method":  "hybrid:fts",
+        "top3":  "hybrid:fts=0.0323 | hybrid:fts=0.0320 | hybrid:fts=0.0315",
+        "expected_in_top5":  true,
+        "citations_ok":  true,
+        "heading_ok":  true,
+        "ms":  329
+    },
+    {
+        "id":  "cross-07",
+        "category":  "cross-note",
+        "mode":  "fts",
+        "hits":  5,
+        "top5":  "notes/finance/budget.md,notes/finance/investing.md,notes/meeting-2026-11-20.md,notes/sync.md,notes/todo.md",
+        "top1_score":  11.7376,
+        "top1_method":  "fts",
+        "top3":  "fts=11.7376 | fts=8.5626 | fts=1.7464",
+        "expected_in_top5":  true,
+        "citations_ok":  true,
+        "heading_ok":  true,
+        "ms":  35
+    },
+    {
+        "id":  "cross-07",
+        "category":  "cross-note",
+        "mode":  "vector",
+        "hits":  5,
+        "top5":  "notes/finance/budget.md,notes/finance/investing.md,notes/runbook.md,notes/work/launch-checklist.md,notes/meeting-2026-11-20.md",
+        "top1_score":  -0.7265,
+        "top1_method":  "vector",
+        "top3":  "vector=-0.7265 | vector=-0.7687 | vector=-0.9865",
+        "expected_in_top5":  true,
+        "citations_ok":  true,
+        "heading_ok":  true,
+        "ms":  337
+    },
+    {
+        "id":  "cross-07",
+        "category":  "cross-note",
+        "mode":  "hybrid",
+        "hits":  5,
+        "top5":  "notes/finance/budget.md,notes/finance/investing.md,notes/meeting-2026-11-20.md,notes/runbook.md,notes/work/launch-checklist.md",
+        "top1_score":  0.0328,
+        "top1_method":  "hybrid:fts",
+        "top3":  "hybrid:fts=0.0328 | hybrid:fts=0.0323 | hybrid:fts=0.0313",
+        "expected_in_top5":  true,
+        "citations_ok":  true,
+        "heading_ok":  true,
+        "ms":  322
     }
 ]

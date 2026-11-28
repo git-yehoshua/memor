@@ -55,11 +55,13 @@ foreach ($q in $questions) {
             }
         }
         $top1 = if ($hits.Count -gt 0) { $hits[0] } else { $null }
+        $top3 = @($hits | Select-Object -First 3 | ForEach-Object { "$($_.method)=$([math]::Round($_.score, 4))" }) -join " | "
         $results += [pscustomobject]@{
             id = $q.id; category = $q.category; mode = $mode
             hits = $hits.Count; top5 = ($topPaths -join ",")
             top1_score = if ($top1) { [math]::Round($top1.score, 4) } else { $null }
             top1_method = if ($top1) { $top1.method } else { $null }
+            top3 = $top3
             expected_in_top5 = $expectedHit; citations_ok = $citeOk; heading_ok = $headOk
             ms = $sw.ElapsedMilliseconds
         }

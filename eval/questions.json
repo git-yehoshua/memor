@@ -28,5 +28,17 @@
   {"id": "conf-01", "category": "conflicting", "question": "how many times does the sync job retry before paging", "expected_paths": ["notes/sync.md", "notes/deprecated-cache.md"], "expected_headings": [], "answerable": true},
   {"id": "conf-02", "category": "conflicting", "question": "what is AUTH_TOKEN_TTL in seconds", "expected_paths": ["notes/api-auth.md", "notes/deprecated-cache.md"], "expected_headings": [], "answerable": true},
   {"id": "conf-03", "category": "conflicting", "question": "when is the v0.2.0 release", "expected_paths": ["notes/meeting-2026-11-20.md", "notes/dates.md"], "expected_headings": [], "answerable": true},
-  {"id": "conf-04", "category": "conflicting", "question": "what percent disk usage triggers the storage alert", "expected_paths": ["notes/errors.md"], "expected_headings": [], "answerable": true}
+  {"id": "conf-04", "category": "conflicting", "question": "what percent disk usage triggers the storage alert", "expected_paths": ["notes/errors.md"], "expected_headings": [], "answerable": true},
+  {"id": "sem-06", "category": "semantic", "question": "what should I cook on a busy weeknight", "expected_paths": ["notes/cooking/pasta.md"], "expected_headings": [], "answerable": true},
+  {"id": "sem-07", "category": "semantic", "question": "how do I start running regularly", "expected_paths": ["notes/fitness/running.md"], "expected_headings": [], "answerable": true},
+  {"id": "sem-08", "category": "semantic", "question": "where should I go in Japan", "expected_paths": ["notes/travel/japan.md"], "expected_headings": [], "answerable": true},
+  {"id": "unans-05", "category": "unanswerable", "question": "what is the capital of Assyria", "expected_paths": [], "expected_headings": [], "answerable": false},
+  {"id": "unans-06", "category": "unanswerable", "question": "laptop battery replacement cost", "expected_paths": [], "expected_headings": [], "answerable": false},
+  {"id": "unans-07", "category": "unanswerable", "question": "best time to visit Mars", "expected_paths": [], "expected_headings": [], "answerable": false},
+  {"id": "unans-08", "category": "unanswerable", "question": "who won the 2024 election", "expected_paths": [], "expected_headings": [], "answerable": false},
+  {"id": "conf-05", "category": "conflicting", "question": "which rail pass for two weeks in Japan", "expected_paths": ["notes/travel/japan.md", "notes/travel/trains.md"], "expected_headings": [], "answerable": true},
+  {"id": "conf-06", "category": "conflicting", "question": "how big should the emergency fund be", "expected_paths": ["notes/finance/budget.md", "notes/finance/investing.md"], "expected_headings": [], "answerable": true},
+  {"id": "cross-05", "category": "cross-note", "question": "pasta dinner while bread proofs and starter schedule", "expected_paths": ["notes/cooking/pasta.md", "notes/cooking/sourdough.md"], "expected_headings": [], "answerable": true},
+  {"id": "cross-06", "category": "cross-note", "question": "release process checklist and decision records", "expected_paths": ["notes/work/launch-checklist.md", "notes/decisions.md"], "expected_headings": [], "answerable": true},
+  {"id": "cross-07", "category": "cross-note", "question": "should I invest before saving an emergency fund", "expected_paths": ["notes/finance/budget.md", "notes/finance/investing.md"], "expected_headings": [], "answerable": true}
 ]

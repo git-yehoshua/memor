@@ -19,6 +19,11 @@ pub struct Hit {
     pub snippet: String,
     pub content_hash: String,
     pub revision_id: String,
+    /// Which retrieval methods independently returned this chunk.
+    /// `["fts", "vector"]` = corroborated; single entry = treat as a lead —
+    /// corroborate before asserting, per the §14 unanswerable protocol.
+    #[serde(default)]
+    pub sources: Vec<String>,
 }
 
 /// Hybrid search: FTS5 keyword results fused with vector similarity via RRF.
@@ -49,18 +54,19 @@ pub fn hybrid_search_with_vector(
     limit: usize,
 ) -> anyhow::Result<Vec<Hit>> {
     let fts = store.fts_search(query, limit)?;
-    let mut lists = vec![fts];
+    let mut lists: Vec<(&str, Vec<Hit>)> = vec![("fts", fts)];
     if let Some(v) = query_vec {
         if store.vec_count().unwrap_or(0) > 0 {
             let vhits = store.vector_search_hits(v, limit)?;
             if !vhits.is_empty() {
                 tracing::debug!(hits = vhits.len(), "vector results fused");
-                lists.push(vhits);
+                lists.push(("vector", vhits));
             }
         }
     }
     if lists.len() == 1 {
-        return Ok(lists.pop().unwrap_or_default());
+        let (_, only) = lists.pop().unwrap_or_default();
+        return Ok(only);
     }
     // Bounded: never return more than requested (§10 bounded results).
     Ok(rrf_fuse(lists, 60.0).into_iter().take(limit).collect())
@@ -77,16 +83,27 @@ pub fn hybrid_search(
     store.fts_search(query, limit)
 }
 /// Reciprocal Rank Fusion: score = sum(1 / (k + rank)) over result lists.
-pub fn rrf_fuse(lists: Vec<Vec<Hit>>, k: f64) -> Vec<Hit> {
+/// Contributing method names are unioned into each hit's `sources`.
+pub fn rrf_fuse(lists: Vec<(&str, Vec<Hit>)>, k: f64) -> Vec<Hit> {
     use std::collections::HashMap;
     let mut scores: HashMap<String, (f64, Hit)> = HashMap::new();
-    for list in lists {
+    for (name, list) in lists {
         for (rank, mut hit) in list.into_iter().enumerate() {
             let s = 1.0 / (k + rank as f64 + 1.0);
             hit.method = format!("hybrid:{}", hit.method);
+            if !hit.sources.iter().any(|s| s == name) {
+                hit.sources.push(name.to_string());
+            }
             scores
                 .entry(hit.chunk_id.clone())
-                .and_modify(|(acc, _)| *acc += s)
+                .and_modify(|(acc, existing)| {
+                    *acc += s;
+                    for src in &hit.sources {
+                        if !existing.sources.contains(src) {
+                            existing.sources.push(src.clone());
+                        }
+                    }
+                })
                 .or_insert((s, hit));
         }
     }
@@ -131,15 +148,38 @@ mod tests {
             snippet: String::new(),
             content_hash: String::new(),
             revision_id: String::new(),
+            sources: vec![],
         }
     }
 
     #[test]
     fn rrf_prefers_common_hits() {
         let fused = rrf_fuse(
-            vec![vec![hit("a"), hit("b")], vec![hit("b"), hit("a")]],
+            vec![
+                ("fts", vec![hit("a"), hit("b")]),
+                ("vector", vec![hit("b"), hit("a")]),
+            ],
             60.0,
         );
         assert_eq!(fused.len(), 2);
+    }
+
+    #[test]
+    fn rrf_tracks_contributing_sources() {
+        let fused = rrf_fuse(
+            vec![
+                ("fts", vec![hit("a"), hit("b")]),
+                ("vector", vec![hit("b")]),
+            ],
+            60.0,
+        );
+        let a = fused.iter().find(|h| h.chunk_id == "a").unwrap();
+        let b = fused.iter().find(|h| h.chunk_id == "b").unwrap();
+        assert_eq!(a.sources, vec!["fts".to_string()]);
+        let mut both = b.sources.clone();
+        both.sort();
+        assert_eq!(both, vec!["fts".to_string(), "vector".to_string()]);
+        // Corroborated hit outranks single-source hits.
+        assert!(fused[0].chunk_id == "b");
     }
 }

@@ -35,7 +35,9 @@ Agent generates the final answer (server never hides sources)
    with rescan-on-uncertainty, warm-embedder incremental embedding
    (`--embed`), stale-index diagnostics (`brain doctor`), rebuild.
 4. **Quality**: evaluate before adding — chunking, expansion, weighting,
-   rerank, model/hybrid tuning. First battery in `eval/` (§14): hybrid 26/26.
+   rerank, model/hybrid tuning. Two batteries in `eval/` (§14): hybrid 34/34
+   on 42 questions; score-floor and rerank ruled out by measurement (no
+   static threshold separates junk from evidence; ranking works).
 5. **Service/dist**: localhost Streamable HTTP service (done: `brain serve`,
    warm model via dedicated embedder thread, session reuse, loopback-only +
    Origin/token/body-limit guards, `eval/http-smoke.ps1`). Native release

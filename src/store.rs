@@ -476,6 +476,7 @@ impl Store {
                 snippet,
                 content_hash: String::new(),
                 revision_id: String::new(),
+                sources: vec!["fts".to_string()],
             });
         }
         Ok(hits)
@@ -994,21 +995,22 @@ impl Store {
                     |r| {
                         let heading_json: String = r.get(4)?;
                         let text: String = r.get(7)?;
-                        Ok(crate::retrieval::Hit {
-                            note_id: r.get(1)?,
-                            path: r.get(2)?,
-                            title: r.get(3)?,
-                            heading_path: serde_json::from_str(&heading_json)
-                                .unwrap_or_default(),
-                            start_line: r.get(5)?,
-                            end_line: r.get(6)?,
-                            chunk_id: r.get(0)?,
-                            method: "vector".to_string(),
-                            score: -distance,
-                            snippet: crate::retrieval::bound_snippet(&text, 800),
-                            content_hash: r.get(8)?,
-                            revision_id: r.get(9)?,
-                        })
+                    Ok(crate::retrieval::Hit {
+                        note_id: r.get(1)?,
+                        path: r.get(2)?,
+                        title: r.get(3)?,
+                        heading_path: serde_json::from_str(&heading_json)
+                            .unwrap_or_default(),
+                        start_line: r.get(5)?,
+                        end_line: r.get(6)?,
+                        chunk_id: r.get(0)?,
+                        method: "vector".to_string(),
+                        score: -distance,
+                        snippet: crate::retrieval::bound_snippet(&text, 800),
+                        content_hash: r.get(8)?,
+                        revision_id: r.get(9)?,
+                        sources: vec!["vector".to_string()],
+                    })
                     },
                 )
                 .ok();
