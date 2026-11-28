@@ -1,8 +1,8 @@
-# Vault protection (git + off-machine copy)
+# Vault protection (git history)
 
 Your vault is plain Markdown; the index (`.memor/memor.db`) is rebuildable.
-Protect the Markdown, ignore the derived data, keep a second copy somewhere
-else. Run the commands below with the vault as working directory
+Git gives the Markdown a history (bad edits and accidental deletes are
+recoverable). Run the commands below with the vault as working directory
 (e.g. `cd Documents\Notes`). Nothing here touches the index or any server.
 
 ## 1. One-time setup
@@ -52,36 +52,12 @@ Tips:
 - If `brain doctor` ever reports `trash-missing` or `fts-drift`,
   commit first, then `brain rebuild`.
 
-## 4. Off-machine copy (pick one)
-
-- **Option A — private remote (recommended):** create an empty *private*
-  repo on your git host, then:
-
-  ```powershell
-  git remote add origin <private-repo-url>
-  git push -u origin main
-  ```
-
-  Afterwards: `git push` after writing sessions. Your notes are plain
-  text — never push to a public repo.
-
-- **Option B — existing cloud sync:** keep the vault folder inside
-  OneDrive/Dropbox/etc. Git still gives you history; the sync folder
-  gives you the off-machine copy. No extra step beyond the commit routine.
-
-## 5. Restore check (do once, then yearly)
-
-```powershell
-git clone <your-remote-or-copy> C:\Temp\vault-restore-check
-cd C:\Temp\vault-restore-check
-# confirm your key notes open and read normally, then delete the check copy
-```
-
 You do **not** need to back up `.memor/` — `brain rebuild` regenerates it
 from the Markdown.
 
 ## What this does not do
 
-- No encryption at rest (rely on disk + host + remote-repo privacy).
+- No second machine or cloud copy — deliberately out of scope.
+- No encryption at rest (rely on disk + host privacy).
 - No multi-device merge workflow beyond what git gives you.
 - No automation (`watch` does not commit; commit explicitly).

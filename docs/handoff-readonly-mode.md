@@ -46,7 +46,7 @@ Date: 2026-11-28 · Version 0.1.0 (uncommitted working tree, no tag/bump).
   note/section, what came back, suspected cause:
   chunking / ranking / junk-as-answer / extraction / other).
 - `docs/vault-protection.md` — new: `git init`, `.gitignore` with
-  `.memor/`, commit routine, off-machine copy, restore check. Trash
+  `.memor/`, commit routine. Trash
   verified at `src/store.rs` `trash_rel()` =
   `.memor/trash/<note-id>.md` (inside vault, ignored, not versioned).
   Document only — no git command was run against the real vault.

@@ -20,9 +20,8 @@ thin evidence. Log it the same day; patterns matter more than single cases.
 Vault: 2 starters → 71 notes (batch 2: 6-file second-brain cluster,
 batch 3: 63 remaining Downloads files). Index: 1714 chunks, 1714 vectors,
 `doctor`/`validate` clean. `watch --embed` running (pid via WMI, log in
-`%TEMP%\memor-watch.log`). Vault git: `main` @ `d5413d3`, mirror
-`~/.local/share/memor/vault.git` pushed (same-disk interim — NOT
-off-machine; still need a private remote or synced folder).
+`%TEMP%\memor-watch.log`). Vault git: `main` @ `d5413d3`.
+No off-machine copy — dropped by decision, out of scope.
 
 ## 2026-11-28 — welcome search timeouts (tool failure, resolved)
 
