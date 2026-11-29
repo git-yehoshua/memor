@@ -26,7 +26,10 @@ memor --version
 # If that says "not recognized" (it did on this PC on 2026-11-29),
 # use the full path — same binary, same result:
 & "$env:USERPROFILE\.cargo\bin\memor.exe" --version
-# memor 0.1.0
+# memor 0.1.0 (<hash>): the git commit the binary was built from.
+# A -dirty suffix means the build tree had uncommitted changes;
+# (unknown) means no git data at build time. If the hash does not match
+# the repo HEAD, reinstall before trusting a version-gated check.
 ```
 
 ### If `memor` is not found: the PATH fix (one time, your call)

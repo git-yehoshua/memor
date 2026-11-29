@@ -18,7 +18,7 @@ use std::path::PathBuf;
 // kept in sync with Cargo.toml.)
 
 #[derive(Parser)]
-#[command(name = env!("CARGO_BIN_NAME"), version, about = "Local-first Markdown second brain")]
+#[command(name = env!("CARGO_BIN_NAME"), version = concat!(env!("CARGO_PKG_VERSION"), " (", env!("MEMOR_BUILD_HASH"), ")"), about = "Local-first Markdown second brain")]
 struct Cli {
     /// Vault root (or set MEMOR_VAULT).
     #[arg(long, env = "MEMOR_VAULT", global = true)]

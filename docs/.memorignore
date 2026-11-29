@@ -7,3 +7,7 @@ private/
 # first-user measurements (vault locations, counts) that pollute search
 # without helping retrieval. Revisit when STATUS becomes generic.
 STATUS.md
+# CATCHUP-PROMPT.md is a meta-instruction for agents, not searchable
+# knowledge: keep the prompt out of the index. CATCHUP.md itself stays
+# indexed (it is the current state).
+CATCHUP-PROMPT.md
