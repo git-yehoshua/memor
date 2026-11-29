@@ -50,10 +50,14 @@ function Check($name, $cond) {
 
 Check "initialize serverInfo=memor" ($resp["1"].result.serverInfo.name -eq "memor")
 $tools = @($resp["2"].result.tools | ForEach-Object { $_.name })
+# NOTE: if this count changes (new memor tool added), update the deny lists
+# in ~/.config/opencode/agents/build.md (mutators) and notes.md accordingly.
 Check "13 tools listed" ($tools.Count -eq 13)
 foreach ($t in @("search", "read_note", "status", "create_note", "delete_note", "restore_note", "get_backlinks")) {
     Check "tool $t present" ($tools -contains $t)
 }
+$searchTool = @($resp["2"].result.tools | Where-Object { $_.name -eq "search" })[0]
+Check "tools/list search mentions per_note" ($searchTool.description -match "per_note" -and $null -ne $searchTool.inputSchema.properties.per_note)
 $searchText = ($resp["3"].result.content | ForEach-Object { $_.text }) -join "`n"
 Check "search returns garden.md" ($searchText -match "projects/garden\.md")
 $statusText = ($resp["4"].result.content | ForEach-Object { $_.text }) -join "`n"

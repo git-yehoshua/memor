@@ -29,6 +29,15 @@ pub struct ParsedNote {
 /// Line numbers are 1-based and computed from byte offsets so citations
 /// (`file + heading path + line range`) are exact.
 pub fn parse_note(text: &str) -> ParsedNote {
+    // A leading UTF-8 BOM (emitted by Windows editors) would otherwise hide a
+    // `#` heading at byte 0 from the parser. Parse a stripped view, then add
+    // `bom_len` back to every emitted byte offset in exactly one place below
+    // (the final section assembly), so citations address the ORIGINAL file
+    // bytes. Line numbers need no adjustment (a BOM contains no newline), and
+    // content hashing is untouched — callers hash the raw file bytes.
+    let bom_len = if text.starts_with('\u{FEFF}') { 3 } else { 0 };
+    let text = text.strip_prefix('\u{FEFF}').unwrap_or(text);
+
     let mut options = Options::empty();
     options.insert(Options::ENABLE_TABLES);
     options.insert(Options::ENABLE_FOOTNOTES);
@@ -146,6 +155,8 @@ pub fn parse_note(text: &str) -> ParsedNote {
         .unwrap_or_default();
 
     // Re-slice bodies from source so citations cover content, not just titles.
+    // Single offset-emission point: rebase stripped-view offsets back onto the
+    // original file bytes here and nowhere else.
     let mut sections = Vec::with_capacity(finished.len());
     for (i, sec) in finished.iter().enumerate() {
         let end = if i + 1 < finished.len() {
@@ -160,8 +171,8 @@ pub fn parse_note(text: &str) -> ParsedNote {
             level: sec.level,
             start_line: sec.start_line,
             end_line: end_line.max(sec.start_line),
-            start_byte: sec.start_byte,
-            end_byte: end,
+            start_byte: sec.start_byte + bom_len,
+            end_byte: end + bom_len,
             text: body,
         });
     }
@@ -169,11 +180,51 @@ pub fn parse_note(text: &str) -> ParsedNote {
     ParsedNote { title, sections }
 }
 
+/// Scratch-normalize CRLF to LF for paragraph-boundary detection, with an
+/// index map back to the original bytes: `map[i]` is the original byte
+/// offset of normalized byte `i`, and `map[norm.len()] == body.len()`
+/// (end sentinel). Lone `\r` (not followed by `\n`) is left untouched —
+/// it is not a line break. Only ASCII `\r` bytes are ever removed, so the
+/// output is valid UTF-8 whenever the input is, and every split point the
+/// caller finds in `norm` sits on an ASCII byte (a valid slice boundary in
+/// both strings).
+fn normalize_line_breaks(body: &str) -> (String, Vec<usize>) {
+    if !body.contains('\r') {
+        // Fast path: LF-only input normalizes to itself with an identity
+        // map, so historical LF chunking is structurally unchanged.
+        let map: Vec<usize> = (0..=body.len()).collect();
+        return (body.to_string(), map);
+    }
+    let bytes = body.as_bytes();
+    let mut norm: Vec<u8> = Vec::with_capacity(bytes.len());
+    let mut map: Vec<usize> = Vec::with_capacity(bytes.len() + 1);
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'\r' && i + 1 < bytes.len() && bytes[i + 1] == b'\n' {
+            norm.push(b'\n');
+            map.push(i);
+            i += 2;
+        } else {
+            norm.push(bytes[i]);
+            map.push(i);
+            i += 1;
+        }
+    }
+    map.push(bytes.len());
+    // Safe: only ASCII 0x0D bytes before 0x0A were removed.
+    let norm = String::from_utf8(norm).expect("CRLF fold preserves UTF-8");
+    (norm, map)
+}
+
 /// Split sections into bounded chunks (default ~1200 chars, hard cap 2000).
 ///
 /// Never splits inside fenced code blocks: if a section exceeds the cap and
 /// contains fences, the whole section becomes one chunk (retrieval can use
 /// neighbor expansion instead of mid-block splits).
+///
+/// Paragraph separators treat `\r\n\r\n` (and mixed runs) like `\n\n`;
+/// chunk text is sliced from the original body so line endings are
+/// preserved verbatim. Chunk offsets stay section-level, as before.
 pub fn chunk_note(note_id: Uuid, revision_id: Uuid, text: &str, max_chars: usize) -> Vec<Chunk> {
     let parsed = parse_note(text);
     let mut chunks = Vec::new();
@@ -200,10 +251,30 @@ pub fn chunk_note(note_id: Uuid, revision_id: Uuid, text: &str, max_chars: usize
             continue;
         }
         // Split long prose sections on blank lines, keeping heading path.
-        let mut buf = String::new();
-        for para in body.split("\n\n") {
-            if buf.len() + para.len() + 2 > max_chars && !buf.is_empty() {
-                let token_count = buf.len() / 4;
+        //
+        // CRLF equivalence: boundaries are found on a scratch copy with
+        // `\r\n` folded to `\n`, using the exact same `split("\n\n")`
+        // semantics as before (LF input normalizes to itself, so LF
+        // chunking is unchanged). Chunk text is sliced from the ORIGINAL
+        // body via the index map, so stored text keeps the file's own
+        // line endings and snippets stay verbatim.
+        let (norm, map) = normalize_line_breaks(body);
+        let mut bounds = vec![0usize];
+        for (idx, _) in norm.match_indices("\n\n") {
+            bounds.push(idx);
+            bounds.push(idx + 2);
+        }
+        bounds.push(norm.len());
+        // Bucket on normalized lengths; text ranges address the original.
+        let mut cur: Vec<(usize, usize)> = Vec::new();
+        let mut cur_len = 0usize;
+        for w in bounds.chunks(2) {
+            let (ns, ne) = (w[0], w[1]);
+            let plen = ne - ns;
+            if cur_len + plen + 2 > max_chars && !cur.is_empty() {
+                let (os, oe) = (cur[0].0, cur[cur.len() - 1].1);
+                let text = body[os..oe].to_string();
+                let token_count = text.len() / 4;
                 chunks.push(Chunk {
                     id: Uuid::new_v4(),
                     note_id,
@@ -213,32 +284,38 @@ pub fn chunk_note(note_id: Uuid, revision_id: Uuid, text: &str, max_chars: usize
                     end_line: sec.end_line,
                     start_byte: sec.start_byte,
                     end_byte: sec.end_byte,
-                    text: buf.clone(),
+                    text,
                     token_count,
                     embedding_model: None,
                 });
-                buf.clear();
+                cur.clear();
+                cur_len = 0;
             }
-            if !buf.is_empty() {
-                buf.push_str("\n\n");
+            if !cur.is_empty() {
+                cur_len += 2;
             }
-            buf.push_str(para);
+            cur.push((map[ns], map[ne]));
+            cur_len += plen;
         }
-        if !buf.trim().is_empty() {
-            let token_count = buf.len() / 4;
-            chunks.push(Chunk {
-                id: Uuid::new_v4(),
-                note_id,
-                revision_id,
-                heading_path: sec.heading_path.clone(),
-                start_line: sec.start_line,
-                end_line: sec.end_line,
-                start_byte: sec.start_byte,
-                end_byte: sec.end_byte,
-                text: buf,
-                token_count,
-                embedding_model: None,
-            });
+        if !cur.is_empty() {
+            let (os, oe) = (cur[0].0, cur[cur.len() - 1].1);
+            if !body[os..oe].trim().is_empty() {
+                let text = body[os..oe].to_string();
+                let token_count = text.len() / 4;
+                chunks.push(Chunk {
+                    id: Uuid::new_v4(),
+                    note_id,
+                    revision_id,
+                    heading_path: sec.heading_path.clone(),
+                    start_line: sec.start_line,
+                    end_line: sec.end_line,
+                    start_byte: sec.start_byte,
+                    end_byte: sec.end_byte,
+                    text,
+                    token_count,
+                    embedding_model: None,
+                });
+            }
         }
     }
 
@@ -359,6 +436,8 @@ pub struct FrontMatter {
 }
 
 pub fn parse_front_matter(text: &str) -> FrontMatter {
+    // Tolerate a leading UTF-8 BOM so BOM + front matter still yields tags.
+    let text = text.strip_prefix('\u{FEFF}').unwrap_or(text);
     let mut out = FrontMatter::default();
     let mut lines = text.lines();
     if lines.next().map(|l| l.trim()) != Some("---") {
@@ -472,6 +551,127 @@ mod tests {
         assert_eq!(chunks.len(), 1);
     }
 
+    /// Hand-traced golden for the paragraph bucketing rule
+    /// (`split("\n\n")`, join with `+2` separator accounting): any change to
+    /// LF chunking breaks this test by design.
+    #[test]
+    fn lf_chunk_boundaries_are_golden() {
+        let text = "# T\n\naaa\n\nbbbb\n\ncc\n";
+        let chunks = chunk_note(Uuid::new_v4(), Uuid::new_v4(), text, 10);
+        let texts: Vec<&str> = chunks.iter().map(|c| c.text.as_str()).collect();
+        assert_eq!(texts, vec!["# T\n\naaa", "bbbb\n\ncc"]);
+    }
+
+    fn meadow_paras() -> Vec<String> {
+        let sent = [
+            "Irrigation runs at dawn for the tomato beds and the pepper rows beside them.",
+            "Mulch before the dry spell to hold moisture in the soil all summer.",
+            "The north gate latch sticks after rain and needs oil monthly.",
+            "Compost tea brews for twenty-four hours before application.",
+        ];
+        (0..8)
+            .map(|i| {
+                format!(
+                    "{} {} {}",
+                    sent[i % 4],
+                    sent[(i + 1) % 4],
+                    sent[(i + 2) % 4]
+                )
+            })
+            .collect()
+    }
+
+    /// No bare `\n` (one without a preceding `\r`) may appear inside a
+    /// chunk of a CRLF note: chunk text is sliced from the original body.
+    fn assert_no_bare_lf(text: &str) {
+        let bytes = text.as_bytes();
+        for (i, &b) in bytes.iter().enumerate() {
+            if b == b'\n' {
+                assert!(
+                    i > 0 && bytes[i - 1] == b'\r',
+                    "bare LF at byte {i} in {text:?}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn crlf_chunks_match_lf_boundaries() {
+        let mut paras = vec![String::from("# Meadow")];
+        paras.extend(meadow_paras());
+        let lf = paras.join("\n\n") + "\n";
+        let crlf = paras.join("\r\n\r\n") + "\r\n";
+        let lchunks = chunk_note(Uuid::new_v4(), Uuid::new_v4(), &lf, 1200);
+        let cchunks = chunk_note(Uuid::new_v4(), Uuid::new_v4(), &crlf, 1200);
+        assert!(lchunks.len() > 1, "fixture must force a split");
+        assert_eq!(
+            cchunks.len(),
+            lchunks.len(),
+            "CRLF must split exactly like LF"
+        );
+        for (c, l) in cchunks.iter().zip(lchunks.iter()) {
+            assert_eq!(c.text.replace("\r\n", "\n"), l.text);
+            assert_no_bare_lf(&c.text);
+            assert_eq!(c.heading_path, l.heading_path);
+            assert_eq!((c.start_line, c.end_line), (l.start_line, l.end_line));
+        }
+    }
+
+    #[test]
+    fn mixed_endings_split_at_every_blank_line() {
+        let mut paras = vec![String::from("# Meadow")];
+        paras.extend(meadow_paras());
+        let lf = paras.join("\n\n") + "\n";
+        let mut mixed = String::from("# Meadow");
+        for (i, p) in meadow_paras().iter().enumerate() {
+            mixed.push_str(if i % 2 == 0 { "\r\n\r\n" } else { "\n\n" });
+            mixed.push_str(p);
+        }
+        mixed.push('\n');
+        let lchunks = chunk_note(Uuid::new_v4(), Uuid::new_v4(), &lf, 1200);
+        let mchunks = chunk_note(Uuid::new_v4(), Uuid::new_v4(), &mixed, 1200);
+        assert_eq!(mchunks.len(), lchunks.len());
+        for (m, l) in mchunks.iter().zip(lchunks.iter()) {
+            assert_eq!(m.text.replace("\r\n", "\n").replace('\r', ""), l.text);
+        }
+    }
+
+    #[test]
+    fn crlf_offsets_slice_original_bytes() {
+        let raw = "# Meadow\r\n\r\nThe north gate latch sticks after rain.\r\n";
+        let chunks = chunk_note(Uuid::new_v4(), Uuid::new_v4(), raw, 1200);
+        assert_eq!(chunks.len(), 1);
+        let c = &chunks[0];
+        assert_eq!(c.start_byte, 0);
+        assert_eq!(c.end_byte, raw.len());
+        assert_eq!(&raw.as_bytes()[c.start_byte..c.end_byte], raw.as_bytes());
+        assert_eq!((c.start_line, c.end_line), (1, 3));
+    }
+
+    #[test]
+    fn crlf_with_bom_rebases_offsets() {
+        let raw = "\u{FEFF}# T\r\n\r\nBody here.\r\n";
+        let chunks = chunk_note(Uuid::new_v4(), Uuid::new_v4(), raw, 1200);
+        assert_eq!(chunks.len(), 1);
+        let c = &chunks[0];
+        // BOM rebase: first content byte is offset 3, as with LF.
+        assert_eq!(c.start_byte, 3);
+        assert_eq!(
+            &raw.as_bytes()[c.start_byte..c.end_byte],
+            &raw.as_bytes()[3..]
+        );
+        assert_no_bare_lf(&c.text);
+    }
+
+    #[test]
+    fn lone_cr_is_left_untouched() {
+        // Out of scope (classic-Mac endings are not line breaks), pinned:
+        // a lone \r must survive chunking byte-identically, with no panic.
+        let text = "# T\n\na\rb\n\n".to_string() + &"x\n\n".repeat(300);
+        let chunks = chunk_note(Uuid::new_v4(), Uuid::new_v4(), &text, 1200);
+        assert!(chunks.iter().any(|c| c.text.contains("a\rb")));
+    }
+
     #[test]
     fn extracts_internal_links() {
         let text = "# A\n\nSee [B](b.md) and [[sub/c.md]] and [ext](https://x.example/y) and [img](i.png).\n";
@@ -525,5 +725,44 @@ mod tests {
                 .aliases
                 .is_empty()
         );
+    }
+
+    #[test]
+    fn bom_heading_detected_with_rebased_offsets() {
+        let raw = "\u{FEFF}# Title\n\nBody here.\n";
+        let parsed = parse_note(raw);
+        assert_eq!(parsed.title, "Title");
+        let sec = &parsed.sections[0];
+        // Exactly one place rebases offsets: first section starts at byte 3.
+        assert_eq!(sec.start_byte, 3);
+        // The cited range slices the ORIGINAL bytes (BOM + body).
+        assert_eq!(
+            &raw.as_bytes()[sec.start_byte..sec.end_byte],
+            &raw.as_bytes()[3..]
+        );
+        assert_eq!(sec.start_line, 1);
+    }
+
+    #[test]
+    fn bom_front_matter_still_parsed() {
+        let raw = "\u{FEFF}---\ntags: [rust]\n---\n\n# T\n\nbody\n";
+        let fm = parse_front_matter(raw);
+        assert_eq!(fm.tags, vec!["rust".to_string()]);
+        assert_eq!(parse_note(raw).title, "T");
+    }
+
+    #[test]
+    fn bom_only_file_does_not_panic() {
+        let parsed = parse_note("\u{FEFF}");
+        let chunks = chunk_note(Uuid::new_v4(), Uuid::new_v4(), "\u{FEFF}", 1200);
+        assert!(chunks.is_empty(), "BOM-only body is empty, no chunks");
+        assert!(parsed.sections.len() <= 1);
+    }
+
+    #[test]
+    fn no_bom_offsets_unchanged() {
+        let parsed = parse_note("# T\n\nBody.\n");
+        assert_eq!(parsed.title, "T");
+        assert_eq!(parsed.sections[0].start_byte, 0);
     }
 }

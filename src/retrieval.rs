@@ -5,6 +5,15 @@
 
 use serde::{Deserialize, Serialize};
 
+/// Default cap: at most this many chunks per note in the returned top-k.
+/// Surplus chunks are folded into `Hit::more_in_note`, never dropped silently
+/// from the candidate pool accounting. 0 = unlimited (via CLI/MCP override).
+pub const MAX_HITS_PER_NOTE: usize = 2;
+
+/// Over-fetch factor: candidate legs are pulled at `limit * N` so that
+/// collapse + cap + take(limit) never shrinks the result count.
+pub const CANDIDATE_MULTIPLIER: usize = 5;
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Hit {
     pub note_id: String,
@@ -24,24 +33,45 @@ pub struct Hit {
     /// corroborate before asserting, per the §14 unanswerable protocol.
     #[serde(default)]
     pub sources: Vec<String>,
+    /// Vault-relative paths whose chunks are byte-identical to this hit's
+    /// chunk (exact `sha256(text)` match only; no similarity, no judgment
+    /// about which twin is "current"). Empty when nothing collapsed.
+    #[serde(default)]
+    pub also_in: Vec<String>,
+    /// Surplus chunks from this same note seen in the candidate pool but
+    /// withheld by the per-note cap. This is a lower bound ("at least N
+    /// more matched"): the note may hold further matches beyond the pool.
+    #[serde(default)]
+    pub more_in_note: usize,
+}
+
+/// Candidate pool size for a requested `limit`: legs are over-fetched so
+/// that identical-chunk collapse + per-note cap + `take(limit)` still fill
+/// the top-k instead of shrinking it.
+pub fn candidate_pool(limit: usize) -> usize {
+    limit.saturating_mul(CANDIDATE_MULTIPLIER).max(limit)
 }
 
 /// Hybrid search: FTS5 keyword results fused with vector similarity via RRF.
 ///
 /// Without the `embed` feature (or with no vectors indexed yet / no embedder
 /// supplied), this degrades gracefully to FTS5-only.
+///
+/// Results are shaped (identical-chunk collapse, then per-note cap) over an
+/// over-fetched candidate pool; `per_note_cap == 0` disables the cap.
 #[cfg(feature = "embed")]
 pub fn hybrid_search(
     store: &crate::store::Store,
     query: &str,
     embedder: Option<&mut dyn crate::embed::EmbeddingProvider>,
     limit: usize,
+    per_note_cap: usize,
 ) -> anyhow::Result<Vec<Hit>> {
     let qv = match embedder {
         Some(e) if store.vec_count().unwrap_or(0) > 0 => Some(e.embed_query(query)?),
         _ => None,
     };
-    hybrid_search_with_vector(store, query, qv.as_deref(), limit)
+    hybrid_search_with_vector(store, query, qv.as_deref(), limit, per_note_cap)
 }
 
 /// Hybrid fusion with a precomputed query vector (for embedders that live on
@@ -52,12 +82,14 @@ pub fn hybrid_search_with_vector(
     query: &str,
     query_vec: Option<&[f32]>,
     limit: usize,
+    per_note_cap: usize,
 ) -> anyhow::Result<Vec<Hit>> {
-    let fts = store.fts_search(query, limit)?;
+    let pool = candidate_pool(limit);
+    let fts = store.fts_search(query, pool)?;
     let mut lists: Vec<(&str, Vec<Hit>)> = vec![("fts", fts)];
     if let Some(v) = query_vec {
         if store.vec_count().unwrap_or(0) > 0 {
-            let vhits = store.vector_search_hits(v, limit)?;
+            let vhits = store.vector_search_hits(v, pool)?;
             if !vhits.is_empty() {
                 tracing::debug!(hits = vhits.len(), "vector results fused");
                 lists.push(("vector", vhits));
@@ -66,10 +98,16 @@ pub fn hybrid_search_with_vector(
     }
     if lists.len() == 1 {
         let (_, only) = lists.pop().unwrap_or_default();
-        return Ok(only);
+        // Bounded: never return more than requested (§10 bounded results).
+        return Ok(shape_results(store, only, limit, per_note_cap));
     }
     // Bounded: never return more than requested (§10 bounded results).
-    Ok(rrf_fuse(lists, 60.0).into_iter().take(limit).collect())
+    Ok(shape_results(
+        store,
+        rrf_fuse(lists, 60.0),
+        limit,
+        per_note_cap,
+    ))
 }
 
 /// Hybrid search without the `embed` feature: FTS5-only.
@@ -79,8 +117,114 @@ pub fn hybrid_search(
     query: &str,
     _embedder: Option<&mut dyn crate::embed::EmbeddingProvider>,
     limit: usize,
+    per_note_cap: usize,
 ) -> anyhow::Result<Vec<Hit>> {
-    store.fts_search(query, limit)
+    let pool = candidate_pool(limit);
+    Ok(shape_results(
+        store,
+        store.fts_search(query, pool)?,
+        limit,
+        per_note_cap,
+    ))
+}
+
+/// Shape a rank-ordered candidate pool into the returned top-k:
+/// identical-chunk collapse, then per-note cap, then `take(limit)`.
+/// Pure post-processing: no schema change, no judgment about twins.
+pub fn shape_results(
+    store: &crate::store::Store,
+    hits: Vec<Hit>,
+    limit: usize,
+    per_note_cap: usize,
+) -> Vec<Hit> {
+    let collapsed = collapse_identical_chunks(store, hits);
+    let capped = apply_per_note_cap(collapsed, per_note_cap);
+    capped.into_iter().take(limit).collect()
+}
+
+/// Fold byte-identical chunks into one hit.
+///
+/// Grouping key is the exact `sha256` of the stored chunk text (fetched by
+/// `chunk_id`; hits whose text is missing group alone). The highest-ranked
+/// chunk survives — input order is rank order, and ties are broken by path
+/// sort for determinism — and folded paths accumulate in `also_in` in rank
+/// order. Scores, snippets, and methods of the survivor are untouched.
+pub fn collapse_identical_chunks(store: &crate::store::Store, hits: Vec<Hit>) -> Vec<Hit> {
+    use std::collections::HashMap;
+    // Deterministic input order: rank first, path as tiebreak.
+    let mut ordered = hits;
+    ordered.sort_by(|a, b| {
+        b.score
+            .partial_cmp(&a.score)
+            .unwrap_or(std::cmp::Ordering::Equal)
+            .then_with(|| a.path.cmp(&b.path))
+    });
+    let mut key_of: HashMap<String, String> = HashMap::new();
+    let mut out: Vec<Hit> = Vec::new();
+    let mut index: HashMap<String, usize> = HashMap::new();
+    for mut hit in ordered {
+        let text = store.chunk_text(&hit.chunk_id).unwrap_or(None);
+        let key = match text {
+            Some(t) => crate::model::sha256_hex(t.as_bytes()),
+            None => format!("missing:{}", hit.chunk_id),
+        };
+        key_of.insert(hit.chunk_id.clone(), key.clone());
+        if let Some(&pos) = index.get(&key) {
+            let survivor = &mut out[pos];
+            if !survivor.also_in.contains(&hit.path) && survivor.path != hit.path {
+                survivor.also_in.push(hit.path.clone());
+            }
+            // Union sources so corroboration is not lost when a twin folds.
+            for s in hit.sources {
+                if !survivor.sources.contains(&s) {
+                    survivor.sources.push(s);
+                }
+            }
+        } else {
+            hit.also_in = Vec::new();
+            index.insert(key, out.len());
+            out.push(hit);
+        }
+    }
+    out
+}
+
+/// Cap chunks per note at `per_note_cap` survivors (0 = unlimited).
+/// Surplus chunks are counted into the survivor's `more_in_note`
+/// ("at least N more matched" — counted within the candidate pool only).
+/// Input order (rank order) is preserved.
+pub fn apply_per_note_cap(hits: Vec<Hit>, per_note_cap: usize) -> Vec<Hit> {
+    if per_note_cap == 0 {
+        return hits;
+    }
+    use std::collections::{HashMap, HashSet};
+    let mut kept: HashMap<String, usize> = HashMap::new();
+    let mut surplus: HashMap<String, usize> = HashMap::new();
+    let mut first_chunk: HashMap<String, String> = HashMap::new();
+    let mut out: Vec<Hit> = Vec::with_capacity(hits.len());
+    for hit in hits {
+        let n = kept.get(&hit.note_id).copied().unwrap_or(0);
+        if n < per_note_cap {
+            kept.insert(hit.note_id.clone(), n + 1);
+            first_chunk
+                .entry(hit.note_id.clone())
+                .or_insert_with(|| hit.chunk_id.clone());
+            out.push(hit);
+        } else {
+            *surplus.entry(hit.note_id.clone()).or_insert(0) += 1;
+        }
+    }
+    // Only the first survivor per note carries the surplus count, so totals
+    // are never double-counted across that note's survivors.
+    let firsts: HashSet<String> = first_chunk.into_values().collect();
+    for hit in out.iter_mut() {
+        if firsts.contains(&hit.chunk_id) {
+            if let Some(&s) = surplus.get(&hit.note_id) {
+                hit.more_in_note = s;
+            }
+        }
+    }
+    out
 }
 /// Reciprocal Rank Fusion: score = sum(1 / (k + rank)) over result lists.
 /// Contributing method names are unioned into each hit's `sources`.
@@ -114,7 +258,13 @@ pub fn rrf_fuse(lists: Vec<(&str, Vec<Hit>)>, k: f64) -> Vec<Hit> {
             (s, h)
         })
         .collect();
-    fused.sort_by(|a, b| b.0.partial_cmp(&a.0).unwrap_or(std::cmp::Ordering::Equal));
+    // Score ties break by path so fusion order is deterministic
+    // (HashMap iteration order is not).
+    fused.sort_by(|a, b| {
+        b.0.partial_cmp(&a.0)
+            .unwrap_or(std::cmp::Ordering::Equal)
+            .then_with(|| a.1.path.cmp(&b.1.path))
+    });
     fused.into_iter().map(|(_, h)| h).collect()
 }
 
@@ -149,6 +299,8 @@ mod tests {
             content_hash: String::new(),
             revision_id: String::new(),
             sources: vec![],
+            also_in: Vec::new(),
+            more_in_note: 0,
         }
     }
 
@@ -181,5 +333,74 @@ mod tests {
         assert_eq!(both, vec!["fts".to_string(), "vector".to_string()]);
         // Corroborated hit outranks single-source hits.
         assert!(fused[0].chunk_id == "b");
+    }
+
+    fn shaping_store(name: &str) -> (tempfile::TempDir, crate::store::Store) {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let vault = crate::vault::Vault::open(dir.path().join(name)).expect("open vault");
+        let store = crate::store::Store::open(&vault).expect("open store");
+        (dir, store)
+    }
+
+    #[test]
+    fn collapse_folds_byte_identical_chunks() {
+        let (_tmp, mut store) = shaping_store("vault-collapse");
+        let body = "# Same\n\nidentical body words here\n";
+        store.create_note("d/alpha.md", body).unwrap();
+        store.create_note("d/alpha-copy.md", body).unwrap();
+        let hits = store.fts_search("identical", 10).unwrap();
+        assert_eq!(hits.len(), 2);
+        let shaped = shape_results(&store, hits, 10, MAX_HITS_PER_NOTE);
+        assert_eq!(shaped.len(), 1, "{shaped:?}");
+        // Survivor + folded path cover both twins; no staleness judgment.
+        let mut paths = vec![shaped[0].path.clone()];
+        paths.extend(shaped[0].also_in.clone());
+        paths.sort();
+        assert_eq!(paths, vec!["d/alpha-copy.md", "d/alpha.md"]);
+        assert!(shaped[0].also_in.len() == 1);
+    }
+
+    #[test]
+    fn per_note_cap_folds_surplus_into_more_in_note() {
+        let (_tmp, mut store) = shaping_store("vault-cap");
+        let body = "# T\n\n## A\n\nquarry stone\n\n## B\n\nquarry stone\n\n## C\n\nquarry stone\n";
+        store.create_note("big.md", body).unwrap();
+        store
+            .create_note("small.md", "# S\n\nquarry stone\n")
+            .unwrap();
+        let hits = store.fts_search("quarry", 10).unwrap();
+        assert!(hits.len() > MAX_HITS_PER_NOTE + 1, "{hits:?}");
+        let shaped = shape_results(&store, hits, 10, MAX_HITS_PER_NOTE);
+        let big: Vec<_> = shaped.iter().filter(|h| h.path == "big.md").collect();
+        assert_eq!(big.len(), MAX_HITS_PER_NOTE, "{shaped:?}");
+        assert!(big[0].more_in_note >= 1, "{big:?}");
+        assert_eq!(big[1].more_in_note, 0);
+        // Other notes are unaffected by big.md's surplus.
+        assert!(shaped.iter().any(|h| h.path == "small.md"));
+        // 0 disables the cap.
+        let uncapped = shape_results(&store, store.fts_search("quarry", 10).unwrap(), 10, 0);
+        assert!(uncapped.iter().filter(|h| h.path == "big.md").count() > MAX_HITS_PER_NOTE);
+    }
+
+    #[test]
+    fn shaping_does_not_shrink_distinct_note_results() {
+        let (_tmp, mut store) = shaping_store("vault-count");
+        for i in 0..10 {
+            store
+                .create_note(
+                    &format!("n{i:02}.md"),
+                    &format!("# N{i:02}\n\ndecagon-marker unique{i}\n"),
+                )
+                .unwrap();
+        }
+        let hits = store
+            .fts_search("decagon-marker", candidate_pool(10))
+            .unwrap();
+        let shaped = shape_results(&store, hits, 10, MAX_HITS_PER_NOTE);
+        assert_eq!(shaped.len(), 10, "{shaped:?}");
+        let mut paths: Vec<_> = shaped.iter().map(|h| h.path.clone()).collect();
+        paths.sort();
+        paths.dedup();
+        assert_eq!(paths.len(), 10);
     }
 }

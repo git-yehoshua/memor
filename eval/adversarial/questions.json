@@ -1,0 +1,18 @@
+[
+  {"id": "crowded-id-01", "category": "crowded-identifier", "question": "ZetaBridgeClient", "expected_paths": ["pointer.md"], "expected_headings": [], "answerable": true, "limit": 10},
+  {"id": "mirror-01", "category": "crowding-mirror", "question": "how often does the sync job run", "expected_paths": ["dupes/alpha.md", "dupes/alpha-copy.md"], "expected_headings": [], "answerable": true, "limit": 10},
+  {"id": "giant-01", "category": "crowding-giant", "question": "what is the P99 latency budget", "expected_paths": ["latency-note.md"], "expected_headings": [], "answerable": true, "limit": 10},
+  {"id": "title-01", "category": "title-collision", "question": "garden irrigation plan", "expected_paths": ["red/plan.md"], "expected_headings": [], "answerable": true},
+  {"id": "title-02", "category": "title-collision", "question": "release rollout plan", "expected_paths": ["blue/plan.md"], "expected_headings": [], "answerable": true},
+  {"id": "samename-01", "category": "same-name-revision", "question": "phased rollout completes Friday", "expected_paths": ["team-a/report.md"], "expected_headings": [], "answerable": true},
+  {"id": "hybridleg-01", "category": "hybrid-leg", "question": "how do I restart the sync worker", "expected_paths": ["restart-guide.md"], "expected_headings": [], "answerable": true},
+  {"id": "count-10", "category": "result-count", "question": "decagon-marker", "expected_paths": ["ten/note-01.md", "ten/note-02.md", "ten/note-03.md", "ten/note-04.md", "ten/note-05.md", "ten/note-06.md", "ten/note-07.md", "ten/note-08.md", "ten/note-09.md", "ten/note-10.md"], "expected_headings": [], "answerable": true, "limit": 10},
+  {"id": "unans-01", "category": "unanswerable", "question": "what is the refund policy", "expected_paths": [], "expected_headings": [], "answerable": false},
+  {"id": "unans-02", "category": "unanswerable", "question": "what is the capital of Assyria", "expected_paths": [], "expected_headings": [], "answerable": false},
+  {"id": "unans-03", "category": "unanswerable", "question": "best time to visit Mars", "expected_paths": [], "expected_headings": [], "answerable": false},
+  {"id": "unans-04", "category": "unanswerable", "question": "who is the chief executive officer", "expected_paths": [], "expected_headings": [], "answerable": false},
+  {"id": "unans-05", "category": "unanswerable", "question": "laptop battery replacement cost", "expected_paths": [], "expected_headings": [], "answerable": false},
+  {"id": "crlf-01", "category": "crlf-chunking", "question": "which gate latch sticks after rain", "expected_paths": ["generated-crlf.md"], "expected_headings": [], "answerable": true, "limit": 10},
+  {"id": "crlf-02", "category": "crlf-chunking", "question": "which gate latch sticks after rain", "expected_paths": ["generated-crlf-control.md"], "expected_headings": [], "answerable": true, "limit": 10},
+  {"id": "capcost-01", "category": "cap-cost", "question": "quarry stone", "expected_paths": ["quarry.md"], "expected_headings": [], "answerable": true, "limit": 10, "per_note_variants": [2, 0], "snippet_contains": "40 meters"}
+]

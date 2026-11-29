@@ -31,9 +31,23 @@ struct Cli {
 #[derive(Subcommand)]
 enum Cmd {
     /// Create/open a vault and build the index.
-    Init,
+    Init {
+        /// Extra exclude patterns (same semantics as .memorignore; in-memory only).
+        #[arg(long)]
+        exclude: Vec<String>,
+        /// List skipped paths and their reasons.
+        #[arg(long, default_value_t = false)]
+        verbose: bool,
+    },
     /// Rescan changed Markdown files.
-    Scan,
+    Scan {
+        /// Extra exclude patterns (same semantics as .memorignore; in-memory only).
+        #[arg(long)]
+        exclude: Vec<String>,
+        /// List skipped paths and their reasons.
+        #[arg(long, default_value_t = false)]
+        verbose: bool,
+    },
     /// Show note/chunk/revision counts.
     Status,
     /// Hybrid search (FTS5 + vectors when embedded) with citations.
@@ -44,11 +58,19 @@ enum Cmd {
         /// Retrieval mode: fts, vector, or hybrid (default). Vector needs --features embed + embedded vault.
         #[arg(long, default_value = "hybrid")]
         mode: String,
+        /// Max chunks per note in the returned top-k (default 2; 0 = unlimited).
+        /// more_in_note means at least that many more matching chunks exist
+        /// in that note, so re-query with --per-note 0 to see them. also_in
+        /// lists other files with identical text.
+        #[arg(long, default_value_t = memor::retrieval::MAX_HITS_PER_NOTE)]
+        per_note: usize,
     },
     /// Embed unembedded chunks with local BGE-small (needs --features embed).
+    /// Loops in batches until nothing is pending, printing progress.
     Embed {
-        #[arg(long, default_value_t = 1000)]
-        limit: usize,
+        /// Maximum chunks to embed this run (default: no bound, embed all pending).
+        #[arg(long)]
+        limit: Option<usize>,
     },
     /// Watch the vault and auto-rescan on changes (Ctrl-C to stop).
     Watch {
@@ -60,6 +82,9 @@ enum Cmd {
         embed: bool,
         #[arg(long, default_value_t = 1000)]
         embed_limit: usize,
+        /// Extra exclude patterns (same semantics as .memorignore; in-memory only).
+        #[arg(long)]
+        exclude: Vec<String>,
     },
     /// Deep consistency check: files vs catalog vs FTS vs vectors vs trash.
     Doctor,
@@ -104,7 +129,11 @@ enum Cmd {
         op: Option<String>,
     },
     /// Drop and rebuild all derived indexes from Markdown files.
-    Rebuild,
+    Rebuild {
+        /// Extra exclude patterns (same semantics as .memorignore; in-memory only).
+        #[arg(long)]
+        exclude: Vec<String>,
+    },
     /// Errors-only consistency check (same engine as `doctor`).
     Validate,
     /// Create a note (fails if the path exists).
@@ -168,20 +197,28 @@ async fn main() -> Result<()> {
     let root = vault_root(cli.vault)?;
 
     match cli.cmd {
-        Cmd::Init => {
+        Cmd::Init { exclude, verbose } => {
             let v = Vault::open(&root)?;
             let mut s = Store::open(&v)?;
-            let (notes, chunks) = s.scan()?;
+            let report = s.scan_with_excludes(&exclude, verbose)?;
             println!(
-                "vault ready at {} ({notes} notes, {chunks} chunks)",
-                root.display()
+                "vault ready at {} ({} notes, {} chunks)",
+                root.display(),
+                report.changed,
+                report.total_chunks
             );
+            print_skipped(&report, verbose);
+            print_git_hint(&root);
         }
-        Cmd::Scan => {
+        Cmd::Scan { exclude, verbose } => {
             let v = Vault::open(&root)?;
             let mut s = Store::open(&v)?;
-            let (notes, chunks) = s.scan()?;
-            println!("scan complete: {notes} changed notes, {chunks} total chunks");
+            let report = s.scan_with_excludes(&exclude, verbose)?;
+            println!(
+                "scan complete: {} changed notes, {} total chunks",
+                report.changed, report.total_chunks
+            );
+            print_skipped(&report, verbose);
         }
         Cmd::Status => {
             let v = Vault::open(&root)?;
@@ -189,10 +226,15 @@ async fn main() -> Result<()> {
             let st = s.status()?;
             println!("{}", serde_json::to_string_pretty(&st)?);
         }
-        Cmd::Search { query, limit, mode } => {
+        Cmd::Search {
+            query,
+            limit,
+            mode,
+            per_note,
+        } => {
             let v = Vault::open(&root)?;
             let s = Store::open(&v)?;
-            let hits = run_search(&s, &query, limit.min(50), &mode)?;
+            let hits = run_search(&s, &query, limit.min(50), &mode, per_note)?;
             println!("{}", serde_json::to_string_pretty(&hits)?);
         }
         Cmd::Embed { limit } => {
@@ -201,11 +243,36 @@ async fn main() -> Result<()> {
                 let v = Vault::open(&root)?;
                 let mut s = Store::open(&v)?;
                 let mut e = memor::embed::fastembed_provider::BgeSmallEmbedder::load()?;
-                let n = s.embed_pending(&mut e, limit)?;
+                // Loop in 1000-chunk batches until nothing is pending (or the
+                // optional budget is consumed). Progress goes to stderr so the
+                // final JSON on stdout stays machine-readable.
+                let total = s.vec_pending_count()?;
+                let mut done = 0usize;
+                let started = std::time::Instant::now();
+                loop {
+                    let remaining = limit.map(|b| b.saturating_sub(done)).unwrap_or(usize::MAX);
+                    if remaining == 0 {
+                        break;
+                    }
+                    let n = s.embed_pending(&mut e, 1000.min(remaining))?;
+                    if n == 0 {
+                        // No progress while chunks are still pending: stop
+                        // instead of spinning forever on a stuck provider.
+                        if s.vec_pending_count()? > 0 {
+                            eprintln!("embed stalled: {done}/{total} embedded, stopping");
+                        }
+                        break;
+                    }
+                    done += n;
+                    eprintln!(
+                        "embed progress: {done}/{total} (eta {})",
+                        fmt_eta(started, done, total)
+                    );
+                }
                 println!(
                     "{}",
                     serde_json::to_string_pretty(&serde_json::json!({
-                        "embedded": n,
+                        "embedded": done,
                         "vectors": s.vec_count()?,
                         "model": e.model_id(),
                     }))?
@@ -263,11 +330,15 @@ async fn main() -> Result<()> {
                 println!("{}", serde_json::to_string_pretty(&notes)?);
             }
         }
-        Cmd::Rebuild => {
+        Cmd::Rebuild { exclude } => {
             let v = Vault::open(&root)?;
             let mut s = Store::open(&v)?;
-            let (notes, chunks) = s.rebuild()?;
-            println!("rebuild complete: {notes} notes, {chunks} chunks");
+            let report = s.rebuild_with_excludes(&exclude, false)?;
+            println!(
+                "rebuild complete: {} notes, {} chunks",
+                report.changed, report.total_chunks
+            );
+            print_skipped(&report, false);
         }
         Cmd::Validate => {
             // Errors-only view of `doctor` (severity == "error" fails).
@@ -364,6 +435,7 @@ async fn main() -> Result<()> {
             debounce_ms,
             embed,
             embed_limit,
+            exclude,
         } => {
             #[cfg(not(feature = "embed"))]
             if embed {
@@ -375,6 +447,7 @@ async fn main() -> Result<()> {
                     debounce: std::time::Duration::from_millis(debounce_ms),
                     embed,
                     embed_limit,
+                    exclude,
                 },
             )?;
         }
@@ -414,13 +487,110 @@ fn read_stdin() -> Result<String> {
     Ok(buf)
 }
 
+/// Skipped-file report shared by init/scan/rebuild: counts by reason, a few
+/// lines. Full paths only with `--verbose`. Silent when nothing was skipped
+/// and nothing was purged.
+fn print_skipped(report: &memor::store::ScanReport, verbose: bool) {
+    let s = &report.skipped;
+    if s.total() == 0 && report.excluded_purged == 0 {
+        return;
+    }
+    let mut exts: Vec<String> = s
+        .top_extensions(5)
+        .into_iter()
+        .map(|(ext, n)| format!("{ext} {n}"))
+        .collect();
+    let folded: usize = s.non_markdown.values().sum::<usize>()
+        - s.top_extensions(5)
+            .into_iter()
+            .map(|(_, n)| n)
+            .sum::<usize>();
+    if folded > 0 {
+        exts.push(format!("other {folded}"));
+    }
+    let dirs = if s.excluded_dir_names.is_empty() {
+        String::new()
+    } else {
+        format!(" [{}]", s.excluded_dir_names.join(", "))
+    };
+    println!(
+        "skipped: {} (excluded dirs {}{}, excluded files {}, non-markdown {} [{}], symlink {})",
+        s.total(),
+        s.excluded_dirs,
+        dirs,
+        s.excluded_files,
+        s.non_markdown.values().sum::<usize>(),
+        exts.join(", "),
+        s.symlinks,
+    );
+    if report.excluded_purged > 0 {
+        println!(
+            "purged {} newly-excluded note(s) from the index (files untouched)",
+            report.excluded_purged
+        );
+    }
+    if verbose {
+        for p in &report.skipped_paths {
+            println!("  skipped: {p}");
+        }
+    }
+}
+
+/// Format a rough ETA for the embed loop from elapsed time and progress.
+/// Returns "?" until the first batch completes (no rate to extrapolate).
+#[cfg(feature = "embed")]
+fn fmt_eta(started: std::time::Instant, done: usize, total: usize) -> String {
+    if done == 0 || total == 0 || done >= total {
+        return "0s".to_string();
+    }
+    let elapsed = started.elapsed().as_secs_f64();
+    if elapsed <= 0.0 {
+        return "?".to_string();
+    }
+    let mut secs = (elapsed * (total - done) as f64 / done as f64).round() as u64;
+    if secs < 60 {
+        return format!("{secs}s");
+    }
+    let mins = secs / 60;
+    secs %= 60;
+    if mins < 60 {
+        return format!("{mins}m{secs:02}s");
+    }
+    format!("{}h{:02}m", mins / 60, mins % 60)
+}
+
+/// One-line `.memor/` gitignore hint on init. Print only: memor never writes
+/// the project's `.gitignore` or any other project file.
+fn print_git_hint(root: &std::path::Path) {
+    if !root.join(".git").is_dir() {
+        return;
+    }
+    let ignored = std::fs::read_to_string(root.join(".gitignore"))
+        .map(|g| {
+            g.lines().any(|l| {
+                let t = l.trim().trim_start_matches('/');
+                t == ".memor" || t == ".memor/" || t.starts_with(".memor/")
+            })
+        })
+        .unwrap_or(false);
+    if ignored {
+        return;
+    }
+    println!(
+        "hint: vault is inside a git repo and .memor/ is not ignored — add \".memor/\" to .gitignore (memor never writes it for you); or scope to a subfolder with --vault ./docs"
+    );
+}
+
 /// Search in the requested mode: fts, vector, or hybrid.
 /// Vector mode requires the embed build plus an embedded vault.
+/// All modes shape results (identical-chunk collapse, per-note cap) over an
+/// over-fetched candidate pool; `per_note == 0` disables the cap.
 fn run_search(
     s: &Store,
     query: &str,
     limit: usize,
     mode: &str,
+    per_note: usize,
 ) -> Result<Vec<memor::retrieval::Hit>> {
     #[cfg(feature = "embed")]
     {
@@ -433,26 +603,38 @@ fn run_search(
             }
             let mut e = memor::embed::fastembed_provider::BgeSmallEmbedder::load()?;
             let qv = memor::embed::EmbeddingProvider::embed_query(&mut e, query)?;
-            return s.vector_search_hits(&qv, limit);
+            let pool = memor::retrieval::candidate_pool(limit);
+            return Ok(memor::retrieval::shape_results(
+                s,
+                s.vector_search_hits(&qv, pool)?,
+                limit,
+                per_note,
+            ));
         }
         if mode == "fts" {
-            return memor::retrieval::hybrid_search(s, query, None, limit);
+            return memor::retrieval::hybrid_search(s, query, None, limit, per_note);
         }
         if s.vec_count().unwrap_or(0) > 0 {
             match memor::embed::fastembed_provider::BgeSmallEmbedder::load() {
                 Ok(mut e) => {
-                    return memor::retrieval::hybrid_search(s, query, Some(&mut e), limit);
+                    return memor::retrieval::hybrid_search(
+                        s,
+                        query,
+                        Some(&mut e),
+                        limit,
+                        per_note,
+                    );
                 }
                 Err(err) => eprintln!("embedder unavailable, FTS-only: {err:#}"),
             }
         }
-        memor::retrieval::hybrid_search(s, query, None, limit)
+        memor::retrieval::hybrid_search(s, query, None, limit, per_note)
     }
     #[cfg(not(feature = "embed"))]
     {
         if mode == "vector" {
             anyhow::bail!("vector mode needs --features embed; use fts or hybrid");
         }
-        memor::retrieval::hybrid_search(s, query, None, limit)
+        memor::retrieval::hybrid_search(s, query, None, limit, per_note)
     }
 }

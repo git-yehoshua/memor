@@ -1,0 +1,6 @@
+# Generated battery filler: deterministic from a fixed seed in run.ps1.
+# Never commit the large filler; only the small committed vault notes and
+# the frozen baseline.json are tracked.
+vault/generated-*.md
+vault/filler-*.md
+.memor/

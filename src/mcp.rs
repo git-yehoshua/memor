@@ -153,6 +153,11 @@ pub struct SearchParams {
     pub query: String,
     /// Max hits to return (default 10, max 50).
     pub limit: Option<usize>,
+    /// Max chunks per note in the returned hits (default 2, 0 = unlimited).
+    /// more_in_note means at least that many more matching chunks exist
+    /// in that note, so re-query with per_note 0 to see them. also_in
+    /// lists other files with identical text.
+    pub per_note: Option<usize>,
 }
 
 #[derive(Debug, serde::Deserialize, schemars::JsonSchema)]
@@ -324,7 +329,7 @@ impl MemorService {
     }
 
     #[tool(
-        description = "Hybrid keyword + semantic search over the vault with exact citations. Read-only.",
+        description = "Hybrid keyword + semantic search with exact citations. Read-only. Results are capped per note (default 2); more_in_note means at least that many more matching chunks exist in that note, so re-query with per_note 0 to see them. also_in lists other files with identical text.",
         annotations(read_only_hint = true)
     )]
     async fn search(
@@ -333,7 +338,8 @@ impl MemorService {
     ) -> Result<CallToolResult, McpError> {
         let store = self.store()?;
         let limit = p.limit.unwrap_or(10).min(50);
-        let hits = hybrid_search(self, store, &p.query, limit)
+        let per_note = p.per_note.unwrap_or(crate::retrieval::MAX_HITS_PER_NOTE);
+        let hits = hybrid_search(self, store, &p.query, limit, per_note)
             .await
             .map_err(|e| McpError::internal_error(format!("search: {e}"), None))?;
         let bounded: Vec<_> = hits
@@ -535,6 +541,7 @@ async fn hybrid_search(
     store: Store,
     query: &str,
     limit: usize,
+    per_note: usize,
 ) -> anyhow::Result<Vec<crate::retrieval::Hit>> {
     #[cfg(feature = "embed")]
     {
@@ -548,6 +555,7 @@ async fn hybrid_search(
                             query,
                             Some(&qv),
                             limit,
+                            per_note,
                         );
                     }
                     Err(err) => {
@@ -557,13 +565,19 @@ async fn hybrid_search(
             }
             match crate::embed::fastembed_provider::BgeSmallEmbedder::load() {
                 Ok(mut e) => {
-                    return crate::retrieval::hybrid_search(&store, query, Some(&mut e), limit);
+                    return crate::retrieval::hybrid_search(
+                        &store,
+                        query,
+                        Some(&mut e),
+                        limit,
+                        per_note,
+                    );
                 }
                 Err(err) => tracing::warn!("embedder unavailable, FTS-only: {err:#}"),
             }
         }
     }
-    crate::retrieval::hybrid_search(&store, query, None, limit)
+    crate::retrieval::hybrid_search(&store, query, None, limit, per_note)
 }
 
 #[cfg(test)]

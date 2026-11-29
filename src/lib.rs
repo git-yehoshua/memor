@@ -8,6 +8,7 @@
 //! Embeddings (`fastembed` + `sqlite-vec`) live behind the `embed` feature.
 
 pub mod embed;
+pub mod exclude;
 pub mod markdown;
 pub mod mcp;
 pub mod model;

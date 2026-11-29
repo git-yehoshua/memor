@@ -4,6 +4,7 @@
 //! index can be rebuilt with `memor rebuild`. Uses `rusqlite` bundled
 //! SQLite so Windows needs no system SQLite.
 
+use crate::exclude::{ExcludeSet, SkippedCounts, walk_vault};
 use crate::markdown::{chunk_note, extract_links};
 use crate::model::{Chunk, Note, RevisionOrigin, Tombstone, sha256_hex};
 use crate::vault::Vault;
@@ -144,20 +145,29 @@ impl Store {
     }
 
     /// Full rescan: walk *.md files, upsert notes, re-chunk changed files.
-    /// Returns (notes, chunks).
+    /// Applies built-in default excludes + `.memorignore` (+ CLI `extra`).
+    /// Returns (changed_notes, total_chunks). See `scan_with_excludes` for the
+    /// extended report (skip counts, purge count).
     pub fn scan(&mut self) -> Result<(usize, usize)> {
-        let files = collect_markdown_files(&self.vault_root);
+        let report = self.scan_with_excludes(&[], false)?;
+        Ok((report.changed, report.total_chunks))
+    }
+
+    /// Full rescan with explicit extra exclude patterns and skip accounting.
+    ///
+    /// Fail-closed ordering: the directory walk completes (or aborts with
+    /// `Err`) BEFORE any index mutation or purge, so an incomplete walk can
+    /// never delete indexed notes.
+    pub fn scan_with_excludes(&mut self, extra: &[String], verbose: bool) -> Result<ScanReport> {
+        let excludes = ExcludeSet::load(&self.vault_root, extra);
+        let walk = walk_vault(&self.vault_root, &excludes, verbose)?;
         let mut note_count = 0;
-        for abs in files {
+        for abs in &walk.files {
             let rel = abs
                 .strip_prefix(&self.vault_root)
-                .unwrap_or(&abs)
+                .unwrap_or(abs)
                 .to_string_lossy()
                 .replace('\\', "/");
-            // Skip internal db dir.
-            if rel.starts_with(".memor/") {
-                continue;
-            }
             // Regular files only, through the capability handle: symlinks,
             // junctions, and unreadable files are skipped, never followed.
             // (A locked file warns here and surfaces as untracked in doctor.)
@@ -244,8 +254,61 @@ impl Store {
                 note_count += 1;
             }
         }
+        // Purge index rows for notes now covered by exclude rules. The walk
+        // above completed (or scan already bailed), so this never runs on an
+        // incomplete enumeration.
+        let excluded_purged = self.purge_excluded(&excludes)?;
         let chunk_count = self.count_chunks()?;
-        Ok((note_count, chunk_count))
+        Ok(ScanReport {
+            changed: note_count,
+            total_chunks: chunk_count,
+            skipped: walk.skipped,
+            excluded_purged,
+            skipped_paths: walk.skipped_paths,
+        })
+    }
+
+    /// Remove index rows for live notes now covered by exclude rules.
+    ///
+    /// Tombstone-free purge in ONE transaction across every derived table
+    /// (notes, chunks, FTS, links in both directions, tags, aliases,
+    /// tombstones, revisions, vectors). Files on disk are never touched and
+    /// no tombstone is written, so purged notes stay out of `list --deleted`
+    /// and `restore`. One `excluded_purge` audit row per note. No schema
+    /// change: every delete keys off `note_id`/`path`.
+    fn purge_excluded(&mut self, excludes: &ExcludeSet) -> Result<usize> {
+        let live: Vec<(String, String)> = self
+            .conn
+            .prepare("SELECT id, path FROM notes WHERE deleted = 0")?
+            .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?
+            .collect::<std::result::Result<Vec<_>, _>>()?;
+        let doomed: Vec<(String, String)> = live
+            .into_iter()
+            .filter(|(_, path)| excludes.matches_rel(path))
+            .collect();
+        if doomed.is_empty() {
+            return Ok(0);
+        }
+        {
+            let tx = self.conn.transaction()?;
+            for (id, rel) in &doomed {
+                Self::remove_note_vectors_tx(&tx, id)?;
+                tx.execute("DELETE FROM chunks WHERE note_id = ?1", params![id])?;
+                tx.execute("DELETE FROM chunks_fts WHERE note_id = ?1", params![id])?;
+                tx.execute("DELETE FROM links WHERE src_note = ?1", params![id])?;
+                tx.execute("DELETE FROM links WHERE dest_path = ?1", params![rel])?;
+                tx.execute("DELETE FROM tags WHERE note_id = ?1", params![id])?;
+                tx.execute("DELETE FROM aliases WHERE note_id = ?1", params![id])?;
+                tx.execute("DELETE FROM tombstones WHERE note_id = ?1", params![id])?;
+                tx.execute("DELETE FROM revisions WHERE note_id = ?1", params![id])?;
+                tx.execute("DELETE FROM notes WHERE id = ?1", params![id])?;
+            }
+            tx.commit()?;
+        }
+        for (id, rel) in &doomed {
+            self.audit("excluded_purge", id, rel)?;
+        }
+        Ok(doomed.len())
     }
 
     fn insert_note(
@@ -377,10 +440,15 @@ impl Store {
     }
 
     pub fn rebuild(&mut self) -> Result<(usize, usize)> {
+        let report = self.rebuild_with_excludes(&[], false)?;
+        Ok((report.changed, report.total_chunks))
+    }
+
+    pub fn rebuild_with_excludes(&mut self, extra: &[String], verbose: bool) -> Result<ScanReport> {
         self.conn.execute_batch(
             "DELETE FROM chunks_fts; DELETE FROM chunks; DELETE FROM revisions; DELETE FROM notes; DELETE FROM tombstones; DELETE FROM links; DELETE FROM tags; DELETE FROM aliases;",
         )?;
-        let out = self.scan()?;
+        let out = self.scan_with_excludes(extra, verbose)?;
         self.audit("rebuild", "", "full index rebuild from Markdown")?;
         Ok(out)
     }
@@ -510,9 +578,24 @@ impl Store {
                 content_hash: String::new(),
                 revision_id: String::new(),
                 sources: vec!["fts".to_string()],
+                also_in: Vec::new(),
+                more_in_note: 0,
             });
         }
         Ok(hits)
+    }
+
+    /// Fetch one chunk's text by chunk ID (for identical-chunk collapse).
+    /// Returns `None` when the chunk is gone (deleted/purged mid-search).
+    pub fn chunk_text(&self, chunk_id: &str) -> Result<Option<String>> {
+        Ok(self
+            .conn
+            .query_row(
+                "SELECT text FROM chunks WHERE id = ?1",
+                params![chunk_id],
+                |r| r.get(0),
+            )
+            .ok())
     }
 
     pub fn status(&self) -> Result<Status> {
@@ -543,6 +626,12 @@ impl Store {
                 |r| r.get(0),
             )
             .unwrap_or_else(|_| SCHEMA_VERSION.to_string());
+        // Skip accounting is recomputed on demand with the shared walker —
+        // no new table, no migration.
+        let excludes = ExcludeSet::load(&self.vault_root, &[]);
+        let skipped = walk_vault(&self.vault_root, &excludes, false)
+            .map(|w| w.skipped)
+            .unwrap_or_default();
         Ok(Status {
             notes: notes as usize,
             chunks: chunks as usize,
@@ -551,6 +640,7 @@ impl Store {
             links: links as usize,
             db_size_bytes: self.db_bytes(),
             schema_version,
+            skipped,
         })
     }
 
@@ -987,6 +1077,50 @@ impl Store {
         Ok(done)
     }
 
+    /// Embed all chunks missing vectors, looping in `batch`-sized passes until
+    /// none are pending (or `budget`, when `Some`, is consumed).
+    ///
+    /// Stops early if a pass embeds zero chunks while chunks are still
+    /// pending (no infinite loop on a stuck provider). Returns total embedded.
+    #[cfg(feature = "embed")]
+    pub fn embed_all(
+        &mut self,
+        provider: &mut dyn crate::embed::EmbeddingProvider,
+        batch: usize,
+        budget: Option<usize>,
+    ) -> Result<usize> {
+        let mut done = 0;
+        loop {
+            let remaining = budget.map(|b| b.saturating_sub(done)).unwrap_or(usize::MAX);
+            if remaining == 0 {
+                break;
+            }
+            let n = self.embed_pending(provider, batch.min(remaining))?;
+            if n == 0 {
+                break;
+            }
+            done += n;
+        }
+        Ok(done)
+    }
+
+    /// Number of chunks still missing vectors (0 when fully embedded).
+    #[cfg(feature = "embed")]
+    pub fn vec_pending_count(&self) -> Result<usize> {
+        if !self.vec_tables_exist()? {
+            let n: i64 = self
+                .conn
+                .query_row("SELECT COUNT(*) FROM chunks", [], |r| r.get(0))?;
+            return Ok(n as usize);
+        }
+        let n: i64 = self.conn.query_row(
+            "SELECT COUNT(*) FROM chunks c LEFT JOIN vec_map m ON m.chunk_id = c.id WHERE m.rowid IS NULL",
+            [],
+            |r| r.get(0),
+        )?;
+        Ok(n as usize)
+    }
+
     /// Vector similarity search returning citation-ready hits (method "vector").
     #[cfg(feature = "embed")]
     pub fn vector_search_hits(
@@ -1034,6 +1168,8 @@ impl Store {
                         content_hash: r.get(8)?,
                         revision_id: r.get(9)?,
                         sources: vec!["vector".to_string()],
+                        also_in: Vec::new(),
+                        more_in_note: 0,
                     })
                     },
                 )
@@ -1368,6 +1504,23 @@ pub struct Status {
     pub links: usize,
     pub db_size_bytes: u64,
     pub schema_version: String,
+    /// Files skipped by the shared walker on the last status computation,
+    /// by reason (recomputed on demand; no new table).
+    #[serde(default)]
+    pub skipped: SkippedCounts,
+}
+
+/// Extended result of `scan_with_excludes`: index deltas plus skip and purge
+/// accounting for the skipped-file report.
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct ScanReport {
+    pub changed: usize,
+    pub total_chunks: usize,
+    pub skipped: SkippedCounts,
+    pub excluded_purged: usize,
+    /// Vault-relative skipped paths; only populated with `verbose = true`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub skipped_paths: Vec<String>,
 }
 
 /// Stale-index and consistency diagnostics (M3): compares the catalog
@@ -1392,6 +1545,9 @@ pub struct DoctorReport {
 impl Store {
     pub fn doctor(&self) -> Result<DoctorReport> {
         let mut issues = Vec::new();
+        // Excluded paths are invisible to the index, so they are invisible to
+        // doctor too: the same matcher scan uses, loaded from the same file.
+        let excludes = ExcludeSet::load(&self.vault_root, &[]);
 
         // 1. Indexed but missing on disk (and not tombstoned).
         // Symlink/junction in place of a note is a distinct error: links
@@ -1402,6 +1558,9 @@ impl Store {
             .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?
             .collect::<std::result::Result<Vec<_>, _>>()?;
         for (id, path) in &live {
+            if excludes.matches_rel(path) {
+                continue;
+            }
             match self.dir.symlink_metadata(path) {
                 Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
                     issues.push(DoctorIssue {
@@ -1430,21 +1589,21 @@ impl Store {
             }
         }
 
-        // 2. On-disk Markdown with no catalog row at all.
+        // 2. On-disk Markdown with no catalog row at all. Same shared walker
+        // as scan, so excluded paths are pruned here too and never reported
+        // as untracked.
         let mut indexed: std::collections::HashSet<String> = self
             .conn
             .prepare("SELECT path FROM notes")?
             .query_map([], |r| r.get::<_, String>(0))?
             .collect::<std::result::Result<std::collections::HashSet<_>, _>>()?;
-        for abs in collect_markdown_files(&self.vault_root) {
+        let walk = walk_vault(&self.vault_root, &excludes, false)?;
+        for abs in walk.files {
             let rel = abs
                 .strip_prefix(&self.vault_root)
                 .unwrap_or(&abs)
                 .to_string_lossy()
                 .replace('\\', "/");
-            if rel.starts_with(".memor/") {
-                continue;
-            }
             if !indexed.remove(&rel) {
                 issues.push(DoctorIssue {
                     kind: "untracked-file".into(),
@@ -1573,23 +1732,6 @@ fn register_vec_extension() {
 
 #[cfg(not(feature = "embed"))]
 fn register_vec_extension() {}
-
-fn collect_markdown_files(root: &Path) -> Vec<std::path::PathBuf> {
-    walkdir::WalkDir::new(root)
-        .follow_links(false)
-        .into_iter()
-        .filter_map(|e| e.ok())
-        // Never descend into or index symlinks/junctions: regular files only.
-        .filter(|e| !e.file_type().is_symlink())
-        .map(|e| e.into_path())
-        .filter(|p| {
-            p.extension()
-                .and_then(|e| e.to_str())
-                .map(|e| e.eq_ignore_ascii_case("md"))
-                .unwrap_or(false)
-        })
-        .collect()
-}
 
 /// Split a GROUP_CONCAT tab-joined list back into sorted values.
 fn split_list(joined: Option<String>) -> Vec<String> {
@@ -1783,6 +1925,213 @@ mod tests {
         assert_eq!(restored.id, note.id);
         let (_, text) = store.read_note_by_path("d.md").unwrap().unwrap();
         assert!(text.contains("bye"));
+    }
+
+    #[test]
+    fn crlf_note_round_trips_through_chunk_reassembly() {
+        // `reconstruct_from_chunks` (store.rs) is the only path that writes
+        // reassembled chunk text to disk (trash-missing restore fallback).
+        // A single-chunk CRLF note must come back byte-identical.
+        // (`read_section` only displays joined chunk text; it never writes.)
+        let (_tmp, mut store) = test_store("vault-crlf-rt");
+        let original = "# T\r\n\r\nBody here.";
+        let note = store.create_note("crlf.md", original).unwrap();
+        assert_eq!(
+            std::fs::read(store.vault_root.join("crlf.md")).unwrap(),
+            original.as_bytes()
+        );
+        let rev = note.revision_id.to_string();
+        store.delete_note("crlf.md", &rev, true, None).unwrap();
+        // Trash file holds the identical bytes (normal path); drop it to
+        // force the chunk-reassembly fallback.
+        let trash = store.trash_rel(&note.id);
+        assert_eq!(
+            std::fs::read(store.vault_root.join(&trash)).unwrap(),
+            original.as_bytes()
+        );
+        std::fs::remove_file(store.vault_root.join(&trash)).unwrap();
+        let restored = store.restore_note("crlf.md").unwrap();
+        assert_eq!(restored.id, note.id);
+        assert_eq!(
+            std::fs::read(store.vault_root.join("crlf.md")).unwrap(),
+            original.as_bytes()
+        );
+    }
+
+    #[test]
+    fn default_excludes_skip_node_modules_but_keep_dotfolders() {
+        let (_tmp, mut store) = test_store("vault-excl");
+        std::fs::create_dir_all(store.vault_root.join("node_modules/pkg")).unwrap();
+        std::fs::create_dir_all(store.vault_root.join(".github")).unwrap();
+        std::fs::write(store.vault_root.join("node_modules/pkg/r.md"), "# R\n").unwrap();
+        std::fs::write(store.vault_root.join(".github/c.md"), "# C\n").unwrap();
+        std::fs::write(store.vault_root.join("keep.md"), "# Keep\n").unwrap();
+        let report = store.scan_with_excludes(&[], false).unwrap();
+        let paths: Vec<String> = store
+            .list_notes(100)
+            .unwrap()
+            .into_iter()
+            .map(|n| n.path)
+            .collect();
+        assert!(!paths.iter().any(|p| p.starts_with("node_modules/")));
+        // Hidden folders other than the defaults stay indexed.
+        assert!(paths.contains(&".github/c.md".to_string()));
+        assert!(paths.contains(&"keep.md".to_string()));
+        // Pruned dirs: node_modules + the store's own .memor (always excluded).
+        assert_eq!(report.skipped.excluded_dirs, 2);
+    }
+
+    #[test]
+    fn memorignore_purges_and_unexclude_reindexes() {
+        let (_tmp, mut store) = test_store("vault-purge");
+        std::fs::create_dir_all(store.vault_root.join(".github")).unwrap();
+        std::fs::write(
+            store.vault_root.join(".github/c.md"),
+            "# C\n\nsee [keep](keep.md)\n",
+        )
+        .unwrap();
+        std::fs::write(store.vault_root.join("keep.md"), "# Keep\n").unwrap();
+        store.scan().unwrap();
+        assert!(
+            store
+                .list_notes(100)
+                .unwrap()
+                .iter()
+                .any(|n| n.path == ".github/c.md")
+        );
+
+        // Exclude via .memorignore: purged from every derived table, file kept.
+        std::fs::write(store.vault_root.join(".memorignore"), ".github\n").unwrap();
+        let report = store.scan_with_excludes(&[], false).unwrap();
+        assert_eq!(report.excluded_purged, 1);
+        assert!(store.vault_root.join(".github/c.md").exists());
+        assert!(
+            store
+                .list_notes(100)
+                .unwrap()
+                .iter()
+                .all(|n| n.path != ".github/c.md")
+        );
+        // No tombstone: purged notes stay out of deleted listings and restore.
+        assert!(store.list_deleted(100).unwrap().is_empty());
+        assert!(store.restore_note(".github/c.md").is_err());
+        let log = store.audit_log(10, Some("excluded_purge")).unwrap();
+        assert!(log.iter().any(|e| e.detail == ".github/c.md"));
+        // Search and backlinks no longer see it.
+        assert!(store.backlinks("keep.md").unwrap().is_empty());
+
+        // Un-exclude: re-indexed as a normal new note on the next scan.
+        std::fs::remove_file(store.vault_root.join(".memorignore")).unwrap();
+        store.scan().unwrap();
+        assert!(
+            store
+                .list_notes(100)
+                .unwrap()
+                .iter()
+                .any(|n| n.path == ".github/c.md")
+        );
+        let log = store.audit_log(20, Some("external_create")).unwrap();
+        assert!(log.iter().any(|e| e.detail == ".github/c.md"));
+    }
+
+    #[test]
+    fn bom_note_end_to_end_citations_hit_original_bytes() {
+        let (_tmp, mut store) = test_store("vault-bom");
+        let raw = "\u{FEFF}# Bom Title\n\nNeedle fact: banana-penguin-42.\n";
+        std::fs::write(store.vault_root.join("bom.md"), raw).unwrap();
+        let (changed, _) = store.scan().unwrap();
+        assert_eq!(changed, 1);
+        let note = store
+            .list_notes(10)
+            .unwrap()
+            .into_iter()
+            .find(|n| n.path == "bom.md")
+            .expect("bom note indexed");
+        assert_eq!(note.title, "Bom Title");
+        // FTS finds it under the first heading; cited lines come from the
+        // original file bytes.
+        let hits = store.fts_search("banana-penguin", 5).unwrap();
+        assert!(!hits.is_empty());
+        assert_eq!(hits[0].path, "bom.md");
+        let raw_bytes = std::fs::read(store.vault_root.join("bom.md")).unwrap();
+        let raw_text = String::from_utf8_lossy(&raw_bytes);
+        let lines: Vec<&str> = raw_text.lines().collect();
+        let cited =
+            lines[(hits[0].start_line as usize - 1)..(hits[0].end_line as usize)].join("\n");
+        assert!(cited.contains("banana-penguin-42"), "{cited}");
+        // Section byte offsets address the original bytes (BOM = 3 bytes).
+        let start: usize = store
+            .conn
+            .query_row(
+                "SELECT start_byte FROM chunks WHERE note_id = ?1 ORDER BY start_byte LIMIT 1",
+                rusqlite::params![note.id.to_string()],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(start, 3);
+        let end: i64 = store
+            .conn
+            .query_row(
+                "SELECT end_byte FROM chunks WHERE note_id = ?1 ORDER BY start_byte LIMIT 1",
+                rusqlite::params![note.id.to_string()],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert!(
+            String::from_utf8_lossy(&raw_bytes[start..end as usize]).contains("banana-penguin-42")
+        );
+        // read-section serves the stripped body.
+        let section = store.read_section("bom.md", "Bom Title").unwrap().unwrap();
+        assert!(section.contains("banana-penguin-42"));
+    }
+
+    #[test]
+    fn create_update_preserve_bom_bytes() {
+        // Write paths are BOM-transparent: content is stored verbatim, so an
+        // agent round-tripping a note it read never adds or strips a BOM.
+        // Parsing strips the BOM only in memory (see markdown::parse_note).
+        let (_tmp, mut store) = test_store("vault-bomrw");
+        let note = store
+            .create_note("k.md", "\u{FEFF}# Kept\n\nbody\n")
+            .unwrap();
+        assert_eq!(note.title, "Kept");
+        assert_eq!(
+            &std::fs::read(store.vault_root.join("k.md")).unwrap()[..3],
+            &[0xEF, 0xBB, 0xBF]
+        );
+        let updated = store
+            .update_note(
+                "k.md",
+                "\u{FEFF}# Kept\n\nbody2\n",
+                &note.revision_id.to_string(),
+                None,
+            )
+            .unwrap();
+        assert_eq!(updated.title, "Kept");
+        assert_eq!(
+            &std::fs::read(store.vault_root.join("k.md")).unwrap()[..3],
+            &[0xEF, 0xBB, 0xBF]
+        );
+    }
+
+    #[test]
+    fn scan_never_modifies_project_files() {
+        let (_tmp, mut store) = test_store("vault-hash");
+        let path = store.vault_root.join("f.md");
+        std::fs::write(&path, "# F\n\nbody\n").unwrap();
+        store.scan().unwrap();
+        let before = std::fs::read(&path).unwrap();
+        let mtime_before = std::fs::metadata(&path).unwrap().modified().unwrap();
+        // Second scan: identical hashes must leave the file byte-identical.
+        store.scan().unwrap();
+        store
+            .scan_with_excludes(&["node_modules".to_string()], true)
+            .unwrap();
+        assert_eq!(std::fs::read(&path).unwrap(), before);
+        assert_eq!(
+            std::fs::metadata(&path).unwrap().modified().unwrap(),
+            mtime_before
+        );
     }
 
     #[test]
@@ -2014,7 +2363,7 @@ mod tests {
         }
 
         // Hybrid fuses FTS + vectors; exact term still finds its note.
-        let fused = hybrid_search(&store, "roses", Some(&mut stub), 5).unwrap();
+        let fused = hybrid_search(&store, "roses", Some(&mut stub), 5, 2).unwrap();
         assert!(fused.iter().any(|h| h.path == "c.md"));
 
         // Updating a note drops its stale vectors; re-embed restores count.
@@ -2032,5 +2381,37 @@ mod tests {
         let m = store.embed_pending(&mut stub, 100).unwrap();
         assert!(m >= 1);
         assert_eq!(store.vec_count().unwrap(), n);
+    }
+
+    #[cfg(feature = "embed")]
+    #[test]
+    fn embed_all_loops_until_nothing_pending() {
+        use crate::embed::StubEmbedder;
+        let (_tmp, mut store) = test_store("vault-embed-all");
+        // One note with 1100 sections -> 1100 chunks, more than one batch.
+        let mut body = String::from("# Big\n\n");
+        for i in 0..1100 {
+            body.push_str(&format!("## S{i:04}\n\nfiller text {i}\n\n"));
+        }
+        store.create_note("big.md", &body).unwrap();
+        let pending_big = store.vec_pending_count().unwrap();
+        assert!(pending_big >= 1100);
+        // One call embeds everything across multiple internal batches.
+        let mut stub = StubEmbedder;
+        let done = store.embed_all(&mut stub, 500, None).unwrap();
+        assert_eq!(done, pending_big);
+        assert_eq!(store.vec_pending_count().unwrap(), 0);
+        assert_eq!(store.vec_count().unwrap(), done);
+        // Bounded run: a fresh note embeds at most the budget.
+        let mut body2 = String::from("# Big2\n\n");
+        for i in 0..100 {
+            body2.push_str(&format!("## T{i:04}\n\nfiller text {i}\n\n"));
+        }
+        store.create_note("big2.md", &body2).unwrap();
+        let pending_before = store.vec_pending_count().unwrap();
+        assert!(pending_before > 30);
+        let done2 = store.embed_all(&mut stub, 500, Some(30)).unwrap();
+        assert_eq!(done2, 30);
+        assert_eq!(store.vec_pending_count().unwrap(), pending_before - 30);
     }
 }

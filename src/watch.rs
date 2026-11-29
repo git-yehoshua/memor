@@ -11,6 +11,7 @@
 
 #[cfg(feature = "embed")]
 use crate::embed::EmbeddingProvider;
+use crate::exclude::ExcludeSet;
 use crate::vault::Vault;
 use anyhow::Result;
 use notify_debouncer_full::{DebounceEventResult, new_debouncer, notify::RecursiveMode};
@@ -22,13 +23,17 @@ pub struct WatchConfig {
     /// Keep a warm embedder and incrementally embed changed chunks (embed build only).
     pub embed: bool,
     pub embed_limit: usize,
+    /// In-memory extra exclude patterns (same semantics as `--exclude`).
+    pub exclude: Vec<String>,
 }
 
 /// True if a filesystem event can affect the index.
 ///
-/// Only Markdown files outside the internal `.memor/` directory matter.
-/// Directory events count as relevant: a new directory may contain notes.
-pub fn is_index_relevant(root: &Path, path: &Path) -> bool {
+/// Only non-excluded Markdown files outside the internal `.memor/` directory
+/// matter. A change to `.memorignore` itself matters (rules may have
+/// changed). Directory events count as relevant: a new directory may contain
+/// notes. Uses the same [`ExcludeSet`] matcher as scan/doctor.
+pub fn is_index_relevant(root: &Path, path: &Path, excludes: &ExcludeSet) -> bool {
     // Fast absolute-prefix check for the internal dir (events are absolute).
     if path.starts_with(root.join(".memor")) {
         return false;
@@ -36,6 +41,13 @@ pub fn is_index_relevant(root: &Path, path: &Path) -> bool {
     let rel = path.strip_prefix(root).unwrap_or(path);
     let rel_str = rel.to_string_lossy().replace('\\', "/");
     if rel_str == ".memor" || rel_str.starts_with(".memor/") {
+        return false;
+    }
+    // A rules change rescans with the new rules.
+    if rel_str == ".memorignore" || rel_str.ends_with("/.memorignore") {
+        return true;
+    }
+    if excludes.matches_rel(&rel_str) {
         return false;
     }
     if path.is_dir() {
@@ -94,12 +106,15 @@ pub fn watch_loop(root: PathBuf, cfg: WatchConfig) -> Result<()> {
     for res in rx {
         match res {
             Ok(events) => {
-                let relevant = events.iter().any(|e| {
-                    e.event
-                        .paths
-                        .iter()
-                        .any(|p| is_index_relevant(vault.root(), p))
-                });
+                let relevant = {
+                    let excludes = ExcludeSet::load(vault.root(), &cfg.exclude);
+                    events.iter().any(|e| {
+                        e.event
+                            .paths
+                            .iter()
+                            .any(|p| is_index_relevant(vault.root(), p, &excludes))
+                    })
+                };
                 if !relevant {
                     continue;
                 }
@@ -155,7 +170,10 @@ fn reconcile(
     cfg: &WatchConfig,
 ) -> Result<()> {
     let mut store = crate::store::Store::open(vault)?;
-    let (changed, chunks) = store.scan()?;
+    // Reload rules every pass so `.memorignore` edits take effect; the
+    // rescan itself goes through the shared walker. Single-pass embed only:
+    // watch never loops to completion (see `embed` command for that).
+    let report = store.scan_with_excludes(&cfg.exclude, false)?;
     #[cfg(feature = "embed")]
     let embedded = match embedder {
         Some(e) => store.embed_pending(e, cfg.embed_limit)?,
@@ -164,7 +182,10 @@ fn reconcile(
     #[cfg(not(feature = "embed"))]
     let embedded = 0;
     let _ = embedded;
-    println!("reconciled: {changed} changed, {chunks} chunks, {embedded} embedded");
+    println!(
+        "reconciled: {} changed, {} chunks, {} purged, {} embedded",
+        report.changed, report.total_chunks, report.excluded_purged, embedded
+    );
     Ok(())
 }
 
@@ -176,21 +197,44 @@ mod tests {
         std::env::temp_dir().join("memor-watch-test")
     }
 
+    fn defaults() -> ExcludeSet {
+        ExcludeSet::default_only()
+    }
+
     #[test]
     fn ignores_internal_dir() {
         let r = root();
-        assert!(!is_index_relevant(&r, &r.join(".memor/memor.db")));
-        assert!(!is_index_relevant(&r, &r.join(".memor/trash/x.md")));
-        assert!(!is_index_relevant(&r, &r.join(".memor")));
+        let ex = defaults();
+        assert!(!is_index_relevant(&r, &r.join(".memor/memor.db"), &ex));
+        assert!(!is_index_relevant(&r, &r.join(".memor/trash/x.md"), &ex));
+        assert!(!is_index_relevant(&r, &r.join(".memor"), &ex));
     }
 
     #[test]
     fn filters_by_extension() {
         let r = root();
-        assert!(is_index_relevant(&r, &r.join("notes/a.md")));
-        assert!(is_index_relevant(&r, &r.join("A.MD")));
-        assert!(!is_index_relevant(&r, &r.join("notes/a.txt")));
-        assert!(!is_index_relevant(&r, &r.join("photo.png")));
-        assert!(!is_index_relevant(&r, &r.join("notes/noext")));
+        let ex = defaults();
+        assert!(is_index_relevant(&r, &r.join("notes/a.md"), &ex));
+        assert!(is_index_relevant(&r, &r.join("A.MD"), &ex));
+        assert!(!is_index_relevant(&r, &r.join("notes/a.txt"), &ex));
+        assert!(!is_index_relevant(&r, &r.join("photo.png"), &ex));
+        assert!(!is_index_relevant(&r, &r.join("notes/noext"), &ex));
+    }
+
+    #[test]
+    fn honors_excludes_and_memorignore_changes() {
+        let r = root();
+        let ex = ExcludeSet::load(std::path::Path::new("."), &["vendor".to_string()]);
+        // Built-in default: node_modules never triggers.
+        assert!(!is_index_relevant(&r, &r.join("node_modules/p/r.md"), &ex));
+        // CLI-equivalent extra pattern.
+        assert!(!is_index_relevant(&r, &r.join("vendor/lib/x.md"), &ex));
+        // Non-default hidden folders stay indexed...
+        assert!(is_index_relevant(&r, &r.join(".github/c.md"), &ex));
+        // ...unless excluded via the same matcher.
+        let ex2 = ExcludeSet::load(std::path::Path::new("."), &[".github".to_string()]);
+        assert!(!is_index_relevant(&r, &r.join(".github/c.md"), &ex2));
+        // A rules change always triggers a rescan.
+        assert!(is_index_relevant(&r, &r.join(".memorignore"), &defaults()));
     }
 }
