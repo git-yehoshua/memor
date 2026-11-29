@@ -1,7 +1,7 @@
 # Eval report — verification passes (§14)
 
 **Corpus (pass 2):** `eval/vault` (29 notes, 49 chunks, 13 links)
-**Binary:** `brain` embed build · **Model:** BAAI/bge-small-en-v1.5 (cached)
+**Binary:** `memor` embed build · **Model:** BAAI/bge-small-en-v1.5 (cached)
 **Method:** `eval/run.ps1` — 42 questions × 3 modes (`fts`/`vector`/`hybrid`),
 top-5, citation + heading checks. Raw data: `eval/results.json`.
 
@@ -90,7 +90,7 @@ change.** The shipped mechanism instead:
    (identifiers, codes) are never filtered.
 2. **Hybrid result bound** (`hybrid_search` truncates to `limit`): RRF fusion
    previously returned up to 2×limit rows — a §10 bounded-results violation.
-3. **`--mode fts|vector|hybrid`** on `brain search` for honest §14 comparison.
+3. **`--mode fts|vector|hybrid`** on `memor search` for honest §14 comparison.
 4. **`sources` provenance on hits** (this pass): union of contributing
    methods during RRF fusion. Informs the agent-side sufficiency protocol.
 
@@ -99,6 +99,6 @@ change.** The shipped mechanism instead:
 1. **No score floor — by measurement, not by omission.** See calibration
    above. Revisit with 10× corpus.
 2. **Per-invocation model load** (~350 ms cold) — resolved by the M5
-   persistent service (`brain serve`, ~90 ms warm).
+   persistent service (`memor serve`, ~90 ms warm).
 3. **Coverage:** single-machine (Windows) testing; Linux/macOS rely on CI.
    No reranking/Tantivy/LanceDB — triggers not met.

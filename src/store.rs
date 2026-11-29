@@ -1,7 +1,7 @@
 //! SQLite catalog + FTS5 keyword index.
 //!
 //! The database is derived data: Markdown files are canonical and the full
-//! index can be rebuilt with `brain rebuild`. Uses `rusqlite` bundled
+//! index can be rebuilt with `memor rebuild`. Uses `rusqlite` bundled
 //! SQLite so Windows needs no system SQLite.
 
 use crate::markdown::{chunk_note, extract_links};
@@ -1525,7 +1525,7 @@ impl Store {
                     issues.push(DoctorIssue {
                         kind: "vectors-pending".into(),
                         path: String::new(),
-                        detail: format!("no vector store for {chunks} chunks; run `brain embed`"),
+                        detail: format!("no vector store for {chunks} chunks; run `memor embed`"),
                         severity: "warn".into(),
                     });
                 }
@@ -1542,7 +1542,7 @@ impl Store {
                     issues.push(DoctorIssue {
                         kind: "vectors-pending".into(),
                         path: String::new(),
-                        detail: format!("{uncovered} chunks without vectors; run `brain embed`"),
+                        detail: format!("{uncovered} chunks without vectors; run `memor embed`"),
                         severity: "warn".into(),
                     });
                 }

@@ -1,4 +1,4 @@
-//! `brain` CLI: init/scan/status/search/read/rebuild/validate + safe CRUD + mcp.
+//! `memor` CLI: init/scan/status/search/read/rebuild/validate + safe CRUD + mcp.
 //!
 //! The CLI is built before MCP becomes the main test interface so indexing,
 //! retrieval, revisions, and recovery can be tested without an LLM.
@@ -10,10 +10,17 @@ use memor::embed::EmbeddingProvider;
 use memor::{Store, Vault};
 use std::path::PathBuf;
 
+// Binary name is defined once: the `[[bin]] name` in Cargo.toml, surfaced
+// here via `env!("CARGO_BIN_NAME")` (used in the `command(name = ...)`
+// attribute and in error strings below) so a future rename stays a one-line
+// change in Cargo.toml. (The `store.rs` doctor strings are lib code where
+// `CARGO_BIN_NAME` is unavailable, so they use the literal `memor embed`
+// kept in sync with Cargo.toml.)
+
 #[derive(Parser)]
-#[command(name = "brain", version, about = "Local-first Markdown second brain")]
+#[command(name = env!("CARGO_BIN_NAME"), version, about = "Local-first Markdown second brain")]
 struct Cli {
-    /// Vault root (or set MEMOR_VAULT / BRAIN_VAULT).
+    /// Vault root (or set MEMOR_VAULT).
     #[arg(long, env = "MEMOR_VAULT", global = true)]
     vault: Option<PathBuf>,
 
@@ -146,9 +153,6 @@ enum Cmd {
 fn vault_root(cli_vault: Option<PathBuf>) -> Result<PathBuf> {
     if let Some(v) = cli_vault {
         return Ok(v);
-    }
-    if let Ok(v) = std::env::var("BRAIN_VAULT") {
-        return Ok(PathBuf::from(v));
     }
     Ok(std::env::current_dir()?.join("vault"))
 }
@@ -422,7 +426,10 @@ fn run_search(
     {
         if mode == "vector" {
             if s.vec_count().unwrap_or(0) == 0 {
-                anyhow::bail!("no vectors indexed; run `brain embed` first");
+                anyhow::bail!(
+                    "no vectors indexed; run `{} embed` first",
+                    env!("CARGO_BIN_NAME")
+                );
             }
             let mut e = memor::embed::fastembed_provider::BgeSmallEmbedder::load()?;
             let qv = memor::embed::EmbeddingProvider::embed_query(&mut e, query)?;

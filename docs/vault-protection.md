@@ -47,12 +47,12 @@ git commit -m "vault: <one line, e.g. trip notes + inbox triage>"
 Tips:
 
 - Commit messages are for future-you: what kind of notes, not internals.
-- `brain audit` shows the operation history (creates/updates/moves/
+- `memor audit` shows the operation history (creates/updates/moves/
   deletes/conflicts); git shows the content diffs. They complement each other.
-- If `brain doctor` ever reports `trash-missing` or `fts-drift`,
-  commit first, then `brain rebuild`.
+- If `memor doctor` ever reports `trash-missing` or `fts-drift`,
+  commit first, then `memor rebuild`.
 
-You do **not** need to back up `.memor/` — `brain rebuild` regenerates it
+You do **not** need to back up `.memor/` — `memor rebuild` regenerates it
 from the Markdown.
 
 ## What this does not do

@@ -1,7 +1,7 @@
 # MCP stdio smoke test with a real JSON-RPC client (no SDK).
 #
 # Usage: pwsh ./eval/mcp-smoke.ps1   (from the repo root)
-# Starts `brain --vault <abs eval vault> mcp`, speaks initialize + tools/list +
+# Starts `memor --vault <abs eval vault> mcp`, speaks initialize + tools/list +
 # tools/call (search, read_note, status), and validates the responses.
 
 $ErrorActionPreference = "Stop"
@@ -12,7 +12,8 @@ $ErrorActionPreference = "Stop"
 $root = Split-Path -Parent $PSScriptRoot
 if (-not $root) { $root = (Get-Location).Path }
 $exeExt = if ($env:OS -eq "Windows_NT") { ".exe" } else { "" }
-$brainBin = Join-Path (Join-Path (Join-Path $root "target") "debug") "brain$exeExt"
+# Single binary definition for this script: every invocation below uses $MemorBin.
+$MemorBin = Join-Path (Join-Path (Join-Path $root "target") "debug") "memor$exeExt"
 $vault = Join-Path $PSScriptRoot "vault"
 $tmp = Join-Path ([System.IO.Path]::GetTempPath()) "memor-mcp-smoke"
 New-Item -ItemType Directory -Force -Path $tmp | Out-Null
@@ -28,7 +29,7 @@ Remove-Item $outFile -ErrorAction SilentlyContinue
     '{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"status","arguments":{}}}'
 ) | Set-Content $inFile
 
-$p = Start-Process -FilePath $brainBin `
+$p = Start-Process -FilePath $MemorBin `
     -ArgumentList "--vault `"$vault`" mcp" `
     -RedirectStandardInput $inFile -RedirectStandardOutput $outFile `
     -NoNewWindow -PassThru
@@ -70,7 +71,7 @@ Remove-Item $outRo -ErrorAction SilentlyContinue
     '{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"create_note","arguments":{"path":"notes/should-not-exist.md","content":"x"}}}'
 ) | Set-Content $inRo
 
-$pRo = Start-Process -FilePath (Join-Path $root "target\debug\brain.exe") `
+$pRo = Start-Process -FilePath $MemorBin `
     -ArgumentList "--vault `"$vault`" mcp --read-only" `
     -RedirectStandardInput $inRo -RedirectStandardOutput $outRo `
     -NoNewWindow -PassThru

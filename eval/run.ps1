@@ -3,7 +3,7 @@
 # Usage: pwsh ./eval/run.ps1 [-Vault eval/vault] [-Limit 5]   (from the repo root)
 # Output: eval/results.json + category/mode summary table on stdout.
 #
-# Each `brain search` invocation cold-loads the embedding model, so `ms`
+# Each `memor search` invocation cold-loads the embedding model, so `ms`
 # includes model load (~1s). Warm persistent-service latency (M5) will be lower.
 
 param([string]$Vault = "eval/vault", [int]$Limit = 5)
@@ -14,14 +14,15 @@ $ErrorActionPreference = "Stop"
 $root = Split-Path -Parent $PSScriptRoot
 if (-not $root) { $root = (Get-Location).Path }
 $exeExt = if ($env:OS -eq "Windows_NT") { ".exe" } else { "" }
-$brain = Join-Path (Join-Path (Join-Path $root "target") "debug") "brain$exeExt"
+# Single binary definition for this script: every invocation below uses $MemorBin.
+$MemorBin = Join-Path (Join-Path (Join-Path $root "target") "debug") "memor$exeExt"
 $questions = Get-Content (Join-Path $root "eval\questions.json") -Raw | ConvertFrom-Json
 
 $results = @()
 foreach ($q in $questions) {
     foreach ($mode in @("fts", "vector", "hybrid")) {
         $sw = [System.Diagnostics.Stopwatch]::StartNew()
-        $out = & $brain --vault $Vault search $q.question --limit $Limit --mode $mode 2>$null
+        $out = & $MemorBin --vault $Vault search $q.question --limit $Limit --mode $mode 2>$null
         $sw.Stop()
         if ($LASTEXITCODE -ne 0) {
             $results += [pscustomobject]@{ id = $q.id; category = $q.category; mode = $mode; error = $out; ms = $sw.ElapsedMilliseconds }

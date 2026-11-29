@@ -3,7 +3,7 @@
 Memor is a second brain for one person: your Markdown notes, searchable by you and by your AI agent.
 It exists so your agent finds what you already wrote instead of guessing or asking you again.
 
-The project is called `memor`. The command you type is `brain`. Everything below uses `brain`.
+The project is called `memor`. The command you type is `memor`. Everything below uses `memor`.
 
 ## What it is (and is not)
 
@@ -13,19 +13,44 @@ It is not a chatbot and it does not write for you — it finds your notes and sh
 
 ## Quick start
 
-Five steps. Every command uses `cargo run`, so the same lines work
-on Windows, Linux, and macOS. Run them from the repo root.
+Needs stable Rust via [rustup](https://rustup.rs) plus the C++ build tools on
+Windows (a C compiler elsewhere). Run the commands below from the repo root.
+
+Five steps, ending in a successful search. Below, `memor` means
+`cargo run -p memor --bin memor --`:
 
 ```sh
-cargo build -p memor --bin brain
-cargo run -p memor --bin brain -- --vault ./vault init
-cargo run -p memor --bin brain -- --vault ./vault create notes/hello.md --content "Roses get pruned in late winter."
-cargo run -p memor --bin brain -- --vault ./vault scan
-cargo run -p memor --bin brain -- --vault ./vault search "pruning roses"
+cargo build -p memor --bin memor
+memor --vault ./vault init
+memor --vault ./vault create notes/hello.md --content "Roses get pruned in late winter."
+memor --vault ./vault scan
+memor --vault ./vault search "pruning roses"
 ```
 
-Step 5 is connecting an agent: point OpenCode at `brain mcp` (stdio) as shown in
-`docs/opencode.md`, then ask it to search your vault.
+The default build is keyword-only. For search by meaning, build with
+`--features embed` and run `embed` once (first run downloads a ~40 MB
+model, then works offline):
+
+```sh
+cargo build -p memor --bin memor --features embed
+memor --vault ./vault embed
+```
+
+Tip: after `cargo install --path . --locked` (add `--features embed` for
+meaning search) you can type `memor` directly — see `docs/USAGE.md` for
+the PATH fix.
+
+## Connect an agent (manual, about 10 minutes)
+
+Three things, all edits to files outside this repo — see
+`docs/opencode.md` for the steps:
+
+- an MCP entry pointing OpenCode at `memor mcp` (stdio);
+- a Notes agent with the full tools;
+- the coding agent in read-only mode (`memor-ro`, two agent files).
+
+Set `FASTEMBED_CACHE_DIR` on the MCP entries — without it, first
+searches re-download the model per session and time out.
 
 ## What you can do
 
@@ -39,12 +64,12 @@ Step 5 is connecting an agent: point OpenCode at `brain mcp` (stdio) as shown in
 
 Your Markdown files are the truth. Memor builds a catalog and search index from them,
 and `rebuild` can recreate that index from scratch at any time.
-Agents never touch your files directly — they call small guarded tools over stdio or local HTTP,
-and you can use those same tools from the terminal.
+Agents work through guarded tools; your editors (VS Code, Obsidian, Notepad) can
+still edit the same files, and outside edits are detected and reconciled.
 
 ## Safety
 
-Nothing is silently overwritten: updates need the current revision, deletes need confirmation
+Guarded against silent overwrites: updates need the current revision, deletes need confirmation
 and park notes in trash where `restore` can bring them back, outside edits are detected and
 reconciled rather than clobbered, and agents that should only look get a read-only mode
 where the changing tools are hidden and rejected.
@@ -58,6 +83,7 @@ where the changing tools are hidden and rejected.
 
 ## Where to go next
 
+- `docs/USAGE.md` — daily use: install, keeping the index fresh, troubleshooting.
 - `docs/STATUS.md` — what works today, with measured numbers.
 - `docs/DEVELOPMENT.md` — building, feature flags, tests, and internals.
 - `docs/opencode.md` — wiring an OpenCode agent to your vault.

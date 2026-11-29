@@ -53,12 +53,12 @@ No off-machine copy — dropped by decision, out of scope.
 - **chunking**: right note found but wrong section, or answer spans a
   heading/code-block boundary that got split.
 - **ranking**: right note exists but buried below unrelated hits; FTS vs
-  vector disagreement (check with `brain search` vs `--mode fts`).
+  vector disagreement (check with `memor search` vs `--mode fts`).
 - **junk-as-answer**: unanswerable question returned ranked neighbors that
   look like an answer; the Notes agent should have said "not found".
 - **extraction**: note text itself parsed badly (tables, code blocks,
   front matter, links) — cite the raw lines.
-- **other**: anything else (stale index? forgot `brain scan`? typo?
+- **other**: anything else (stale index? forgot `memor scan`? typo?
   vault path confusion?).
 
 ## Weekly rollup (optional, 5 min)

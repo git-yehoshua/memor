@@ -36,8 +36,8 @@ cargo install cargo-dist --locked --version 0.28.0; dist plan
 The eval gate additionally needs an embedded fixture vault first:
 
 ```powershell
-cargo run --locked --features embed -p memor --bin brain -- --vault eval/vault scan
-cargo run --locked --features embed -p memor --bin brain -- --vault eval/vault embed
+cargo run --locked --features embed -p memor --bin memor -- --vault eval/vault scan
+cargo run --locked --features embed -p memor --bin memor -- --vault eval/vault embed
 ```
 
 `dist plan` (cargo-dist 0.28 installs a `dist` binary) must succeed without creating tags or artifacts.
@@ -71,7 +71,7 @@ OS/Cargo.lock, then smokes and the eval gate run offline.
 ## Determinism and privacy
 
 Smoke scripts resolve the repo from their own location (any working directory),
-pick `brain` vs `brain.exe` automatically, and bind ephemeral free ports
+pick `memor` vs `memor.exe` automatically, and bind ephemeral free ports
 (`$env:MEMOR_SMOKE_PORT` overrides with a fixed base for debugging).
 CI uses only the committed fixture vault — no real notes, no secrets,
 no network beyond the model download and dependency fetch.

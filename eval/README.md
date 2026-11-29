@@ -44,5 +44,5 @@ measured for behavior, not gated (see `REPORT.md` calibration).
 ]
 ```
 
-Run: `brain search "<question>"` per item, record top-5 + citations.
+Run: `memor search "<question>"` per item, record top-5 + citations.
 Gate M4 (rerank/chunk tuning) on measured failures here — not on vibes.

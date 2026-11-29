@@ -21,7 +21,7 @@ sync story of its own, tested by hand on Windows only.
 ### 1. Keep notes in a plain folder (your vault: `Documents\Notes`)
 
 - Notes are ordinary `.md` files. They are the source of truth; everything
-  else (index, embeddings) is rebuildable with `brain rebuild`.
+  else (index, embeddings) is rebuildable with `memor rebuild`.
 - Optional YAML front matter (`tags:` / `aliases:`) is indexed and shown.
   `[link](other.md)` and `[[other.md]]` links build a backlink graph.
 - OpenCode, VS Code, Obsidian, or Notepad can edit the same files; external
@@ -31,11 +31,11 @@ sync story of its own, tested by hand on Windows only.
 
 | Command | What it does |
 |---|---|
-| `brain init / scan / rebuild` | Build, update, or fully rebuild the index |
-| `brain watch [--embed]` | Stay running; auto re-index on every save |
-| `brain status` | Notes, chunks, revisions, DB size, schema version |
-| `brain doctor` / `brain validate` | Deep consistency check (files vs index vs vectors vs trash) |
-| `brain embed` | Generate local meaning-vectors (one-time model download, then offline) |
+| `memor init / scan / rebuild` | Build, update, or fully rebuild the index |
+| `memor watch [--embed]` | Stay running; auto re-index on every save |
+| `memor status` | Notes, chunks, revisions, DB size, schema version |
+| `memor doctor` / `memor validate` | Deep consistency check (files vs index vs vectors vs trash) |
+| `memor embed` | Generate local meaning-vectors (one-time model download, then offline) |
 
 Measured on the 29-note test vault: init 0.2 s, embed 1.3 s, DB 1.8 MB.
 Live vault (`Documents\Notes`): 71 notes, 1714 chunks, 1714 vectors,
@@ -44,7 +44,7 @@ background (auto re-index + incremental embed on every save).
 
 ### 3. Find things (the core value)
 
-- `brain search "query"` — hybrid keyword + semantic search, fused ranking.
+- `memor search "query"` — hybrid keyword + semantic search, fused ranking.
   `--mode fts|vector|hybrid` available for comparison.
 - Every hit carries a full citation: file, heading path, line range,
   snippet, content hash, revision, and which methods found it.
@@ -53,15 +53,15 @@ background (auto re-index + incremental embed on every save).
 - Semantic search understands paraphrase (`overnight job keeps failing`
   finds the nightly-sync note); keyword search nails identifiers, error
   strings, and config keys.
-- `brain serve` runs a persistent local HTTP service so repeat searches
+- `memor serve` runs a persistent local HTTP service so repeat searches
   take ~90 ms instead of ~350 ms (model stays loaded).
 
 ### 4. Read and navigate
 
-- `brain read <path>`, `brain read-section <path> <heading>`, `brain list`,
-  `brain list --deleted`, `brain backlinks <path>`.
+- `memor read <path>`, `memor read-section <path> <heading>`, `memor list`,
+  `memor list --deleted`, `memor backlinks <path>`.
 - 13 MCP tools expose the same surface to AI agents over stdio
-  (`brain mcp`) or HTTP (`brain serve` → `http://127.0.0.1:8931/mcp`).
+  (`memor mcp`) or HTTP (`memor serve` → `http://127.0.0.1:8931/mcp`).
   Both transports accept `--read-only`: the 5 mutating tools disappear
   from `tools/list` and direct calls fail with a structured `-32602`
   error — enforced server-side, not just by agent config.
@@ -74,7 +74,7 @@ background (auto re-index + incremental embed on every save).
 - `delete` needs explicit `--confirm` and parks content in trash;
   `restore` brings it back with the same identity.
 - `move` preserves the note's stable ID.
-- `brain audit` shows the full operation history (including conflicts
+- `memor audit` shows the full operation history (including conflicts
   and external edits).
 
 ### 6. Use it inside OpenCode (already wired on this PC)
@@ -119,7 +119,7 @@ background (auto re-index + incremental embed on every save).
    C++ build tools and compiling. (Packaging is designed, on hold per
    your embargo on releases.)
 2. **Terminal + agent only.** No windowed app, no mobile, no web UI.
-   Interaction is `brain ...` commands or talking to OpenCode.
+   Interaction is `memor ...` commands or talking to OpenCode.
 3. **Single user, one vault at a time.** No logins, sharing, or sync.
    The vault has local git history (your decision: no second copy, no
    cloud) — whole-disk loss is the one unprotected scenario.
@@ -153,7 +153,7 @@ background (auto re-index + incremental embed on every save).
 ## Branding and interface: when?
 
 **Branding can start now.** It touches no code paths: the name (`memor`,
-CLI `brain`), a logo/icon, color language, tone of voice, and a
+CLI `memor`), a logo/icon, color language, tone of voice, and a
 rewritten README for humans (current README is written for developers).
 Nothing technical blocks it, and doing it early is good — it forces the
 "what is this for" sentence to be sharp before an interface bakes in
@@ -165,7 +165,7 @@ yet. The architecture already supports every plausible frontend (CLI +
 MCP + local HTTP API all exist and are tested), so no code will be wasted
 whichever you pick. Candidate directions when the time comes:
 
-1. **Local web UI on top of `brain serve`** (recommended when ready) —
+1. **Local web UI on top of `memor serve`** (recommended when ready) —
    richest interactions, cross-platform for free, reuses the tested HTTP
    API. Best if daily use centers on searching/reading/curating.
 2. **Terminal UI in Rust** (e.g. ratatui) — fastest to build, matches the

@@ -9,7 +9,7 @@ readme = "README.md"
 rust-version = "1.85"
 
 [[bin]]
-name = "brain"
+name = "memor"
 path = "src/main.rs"
 
 [lib]

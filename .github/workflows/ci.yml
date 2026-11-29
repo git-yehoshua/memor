@@ -121,8 +121,8 @@ jobs:
       - shell: pwsh
         run: |
           cargo build --locked --features embed
-          cargo run --locked --features embed -p memor --bin brain -- --vault eval/vault scan
-          cargo run --locked --features embed -p memor --bin brain -- --vault eval/vault embed
+          cargo run --locked --features embed -p memor --bin memor -- --vault eval/vault scan
+          cargo run --locked --features embed -p memor --bin memor -- --vault eval/vault embed
           ./eval/run.ps1 -Vault eval/vault
       - shell: pwsh
         run: |

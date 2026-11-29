@@ -7,8 +7,8 @@
 - Only regular files are indexed, read, or mutated. Symlinks/junctions/
   reparse points are refused at resolve time, skipped by scan, and reported
   by `doctor` (`symlink`); a replaced note is tombstoned, never followed.
-- `brain serve` + `brain watch` compose on one vault (WAL concurrency).
-- Read-only mode (`brain mcp --read-only`, `brain serve --read-only`):
+- `memor serve` + `memor watch` compose on one vault (WAL concurrency).
+- Read-only mode (`memor mcp --read-only`, `memor serve --read-only`):
   enforced server-side in `MemorService` (`read_only` flag). The 5
   mutators (`create/update/move/delete/restore_note`, see
   `MUTATING_TOOLS` in `src/mcp.rs`) are removed from `tools/list`
@@ -40,7 +40,7 @@ Agent generates the final answer (server never hides sources)
 - `embed` — `EmbeddingProvider` trait; stub by default, fastembed behind `embed`.
 - `retrieval` — RRF fusion, bounded snippets.
 - `mcp` — `rmcp` 3.x stdio server; domain stays independent of SDK.
-- `main` — `brain` CLI: init/scan/status/search/read/rebuild/validate/mcp.
+- `main` — `memor` CLI: init/scan/status/search/read/rebuild/validate/mcp.
 
 ## Milestones
 
@@ -50,14 +50,14 @@ Agent generates the final answer (server never hides sources)
 2. **Safe CRUD** (done): UUID identity, revisions, CAS updates, tombstones,
    trash-parked deletes, restore, external create/update/delete reconciliation,
    audit log, backlinks, path validation, conflict responses.
-3. **Maintenance** (done): `notify` + debouncer watcher (`brain watch`)
+3. **Maintenance** (done): `notify` + debouncer watcher (`memor watch`)
    with rescan-on-uncertainty, warm-embedder incremental embedding
-   (`--embed`), stale-index diagnostics (`brain doctor`), rebuild.
+   (`--embed`), stale-index diagnostics (`memor doctor`), rebuild.
 4. **Quality**: evaluate before adding — chunking, expansion, weighting,
    rerank, model/hybrid tuning. Two batteries in `eval/` (§14): hybrid 34/34
    on 42 questions; score-floor and rerank ruled out by measurement (no
    static threshold separates junk from evidence; ranking works).
-5. **Service/dist**: localhost Streamable HTTP service (done: `brain serve`,
+5. **Service/dist**: localhost Streamable HTTP service (done: `memor serve`,
    warm model via dedicated embedder thread, session reuse, loopback-only +
    Origin/token/body-limit guards, `eval/http-smoke.ps1`). Native release
    artifacts (`cargo-dist`, installers) deferred until the CLI stabilizes.
@@ -66,4 +66,4 @@ Agent generates the final answer (server never hides sources)
 ## Derived-data rule
 
 `vault/.memor/memor.db` (SQLite + FTS + vectors) is rebuildable:
-`brain rebuild` rescans Markdown and reconstructs everything.
+`memor rebuild` rescans Markdown and reconstructs everything.

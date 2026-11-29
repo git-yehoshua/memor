@@ -1,11 +1,11 @@
 # Development
 
-Relocated developer detail for `memor` (CLI: `brain`). Human overview lives in `README.md`.
+Relocated developer detail for `memor` (CLI: `memor`). Human overview lives in `README.md`.
 
 ## Build matrix
 
-- Default build: `cargo build -p memor --bin brain` — keyword search (FTS5), offline, no model download.
-- Embed build: `cargo build --features embed --bin brain` — adds local semantic vectors
+- Default build: `cargo build -p memor --bin memor` — keyword search (FTS5), offline, no model download.
+- Embed build: `cargo build --features embed --bin memor` — adds local semantic vectors
   (`BGE-small-en-v1.5` via `fastembed`, stored with `sqlite-vec`). First `embed` downloads
   the ~40 MB model once, then works offline. Point `FASTEMBED_CACHE_DIR` at a workspace
   path (CI caches it per OS) so parallel processes share one download.
@@ -21,7 +21,7 @@ Relocated developer detail for `memor` (CLI: `brain`). Human overview lives in `
 | `embed` | `fastembed` + `sqlite-vec` + `zerocopy`: real vectors, hybrid RRF fusion |
 
 `search --mode fts|vector|hybrid` compares modes. `vector` needs the embed build plus
-an embedded vault (`brain embed`); without vectors, `hybrid` degrades to FTS-only.
+an embedded vault (`memor embed`); without vectors, `hybrid` degrades to FTS-only.
 
 ## Test commands
 
@@ -32,15 +32,36 @@ cargo test --locked
 cargo test --locked --features embed
 ```
 
+## Verification checklist
+
+```powershell
+cargo fmt --check
+cargo clippy --locked --all-targets -- -D warnings
+cargo test --locked
+cargo build --locked --features embed
+.\target\debug\memor.exe --help
+.\target\debug\memor.exe mcp --help
+.\target\debug\memor.exe serve --help
+.\target\debug\memor.exe --vault eval/vault scan
+.\target\debug\memor.exe --vault eval/vault embed
+powershell -NoProfile -ExecutionPolicy Bypass -File ./eval/mcp-smoke.ps1
+powershell -NoProfile -ExecutionPolicy Bypass -File ./eval/http-smoke.ps1
+powershell -NoProfile -ExecutionPolicy Bypass -File ./eval/run.ps1 -Vault eval/vault
+cargo install --path . --features embed --locked
+& "$env:USERPROFILE\.cargo\bin\memor.exe" --version
+opencode mcp list
+opencode debug agent build
+```
+
 ## Smoke scripts and eval gate
 
 All scripts run from the repo root with `pwsh` (Windows PowerShell 5.1 or pwsh 7),
-resolve the repo from their own location, pick `brain` vs `brain.exe` automatically,
+resolve the repo from their own location, pick `memor` vs `memor.exe` automatically,
 and use ephemeral free ports unless `$env:MEMOR_SMOKE_PORT` sets a base port.
 
 - `eval/mcp-smoke.ps1` — real JSON-RPC client over stdio: initialize, `tools/list`,
   `search` + `status` calls, then the same in `--read-only` (8 tools, mutators rejected).
-- `eval/http-smoke.ps1` — `brain serve` over local HTTP: boot, initialize handshake,
+- `eval/http-smoke.ps1` — `memor serve` over local HTTP: boot, initialize handshake,
   warm `search`, evil-Origin rejection, non-loopback bind refusal, read-only instance,
   token-auth instance.
 - `eval/run.ps1 [-Vault eval/vault] [-Limit 5]` — 42-question regression battery
@@ -53,10 +74,10 @@ no network beyond the model download and dependency fetch.
 ## Persistent service (warm model)
 
 Per-call CLI/MCP-stdio loads the embedding model every time (~350 ms).
-`brain serve` keeps one shared process with the model and index warm (~90 ms searches):
+`memor serve` keeps one shared process with the model and index warm (~90 ms searches):
 
 ```sh
-cargo run -p memor --bin brain -- --vault ./vault serve
+cargo run -p memor --bin memor -- --vault ./vault serve
 # serving MCP at http://127.0.0.1:8931/mcp
 ```
 
@@ -66,30 +87,30 @@ Origin-header validation, optional bearer token, 1 MiB request cap, bounded outp
 ## CLI reference
 
 ```text
-brain init
-brain scan
-brain status
-brain search "query" [--limit 10] [--mode fts|vector|hybrid]
-brain read <path>
-brain read-section <path> <heading>
-brain list [--deleted]
-brain backlinks <path>
-brain audit [--op create]
-brain create <path> --content "..."   # or pipe stdin
-brain update <path> --expected <rev|sha256> --content "..."
-brain move <from> <to>
-brain delete <path> --expected <rev|sha256> --confirm
-brain restore <path>
-brain embed [--limit 1000]             # embed build only
-brain watch [--embed]                 # auto-rescan on save (Ctrl-C to stop)
-brain serve [--port 8931]             # persistent localhost MCP service
-brain doctor                          # deep consistency check
-brain rebuild
-brain validate
-brain mcp [--read-only]
+memor init
+memor scan
+memor status
+memor search "query" [--limit 10] [--mode fts|vector|hybrid]
+memor read <path>
+memor read-section <path> <heading>
+memor list [--deleted]
+memor backlinks <path>
+memor audit [--op create]
+memor create <path> --content "..."   # or pipe stdin
+memor update <path> --expected <rev|sha256> --content "..."
+memor move <from> <to>
+memor delete <path> --expected <rev|sha256> --confirm
+memor restore <path>
+memor embed [--limit 1000]             # embed build only
+memor watch [--embed]                 # auto-rescan on save (Ctrl-C to stop)
+memor serve [--port 8931]             # persistent localhost MCP service
+memor doctor                          # deep consistency check
+memor rebuild
+memor validate
+memor mcp [--read-only]
 ```
 
-`brain serve` and `brain mcp` accept `--read-only`: the 5 mutating tools are hidden
+`memor serve` and `memor mcp` accept `--read-only`: the 5 mutating tools are hidden
 from `tools/list` and direct calls fail with a structured error.
 
 ## MCP tools (stdio and HTTP)
@@ -115,9 +136,9 @@ src/
   embed.rs      EmbeddingProvider (stub default; fastembed behind `embed`)
   retrieval.rs  RRF fusion + bounded snippets
   mcp.rs        rmcp 3.x stdio server
-  service.rs    Streamable HTTP service (brain serve)
-  watch.rs      notify + debouncer watcher (brain watch)
-  main.rs       `brain` CLI
+  service.rs    Streamable HTTP service (memor serve)
+  watch.rs      notify + debouncer watcher (memor watch)
+  main.rs       `memor` CLI
 eval/           42-question regression set + fixture vault + smoke scripts
 docs/           status, architecture, wiring, CI
 ```
@@ -129,5 +150,5 @@ docs/           status, architecture, wiring, CI
 - Symlinks, junctions, and reparse points are never indexed or followed.
 - Front-matter `tags:`/`aliases:` (Obsidian-compatible) indexed and surfaced.
 - Revision checks on mutation; tombstones + restore; external-edit detection.
-- Audit log readable via `brain audit`; deleted notes listed via `brain list --deleted`.
+- Audit log readable via `memor audit`; deleted notes listed via `memor list --deleted`.
 - Bounded reads/results; no arbitrary SQL/shell; Markdown treated as untrusted.

@@ -10,7 +10,7 @@ see the OpenCode docs if you upgrade.
 
 ## 1. Register the MCP servers (global, stdio)
 
-`brain mcp` speaks MCP over stdio; OpenCode spawns it per session.
+`memor mcp` speaks MCP over stdio; OpenCode spawns it per session.
 Two entries share one binary: `memor` (full) for the Notes agent and
 `memor-ro` (`mcp --read-only`) for the Coding agent. In
 `~/.config/opencode/opencode.jsonc` (V1 `mcp.<name>` shape):
@@ -21,7 +21,7 @@ Two entries share one binary: `memor` (full) for the Notes agent and
     "memor": {
       "type": "local",
       "command": [
-        "C:\\path\\to\\brain.exe",
+        "C:\\path\\to\\memor.exe",
         "--vault",
         "C:\\Users\\Admin\\Documents\\Notes",
         "mcp"
@@ -31,7 +31,7 @@ Two entries share one binary: `memor` (full) for the Notes agent and
     "memor-ro": {
       "type": "local",
       "command": [
-        "C:\\path\\to\\brain.exe",
+        "C:\\path\\to\\memor.exe",
         "--vault",
         "C:\\Users\\Admin\\Documents\\Notes",
         "mcp",
@@ -48,7 +48,7 @@ Verify: `opencode mcp list` → `✓ memor` + `✓ memor-ro` connected
 Binary is built with `--features embed` for hybrid search; the stdio
 server loads the model per call (~350 ms warm; first call after a
 rebuild warms the model and can exceed OpenCode's MCP timeout — retry).
-Point OpenCode at `brain serve` over Streamable HTTP instead if you want
+Point OpenCode at `memor serve` over Streamable HTTP instead if you want
 the warm model path — not yet wired here since the local OpenCode is V1.
 
 ## 1b. Read-only mode (server-side enforcement)
@@ -60,7 +60,7 @@ one**. The server itself enforces read-only:
 { "mcp": { "memor": {
   "type": "local",
   "command": [
-    "C:\\path\\to\\brain.exe", "--vault",
+    "C:\\path\\to\\memor.exe", "--vault",
     "C:\\Users\\Admin\\Documents\\Notes",
     "mcp", "--read-only"
   ],
@@ -68,7 +68,7 @@ one**. The server itself enforces read-only:
 } } }
 ```
 
-`brain serve --read-only` is the HTTP equivalent. In read-only mode the
+`memor serve --read-only` is the HTTP equivalent. In read-only mode the
 server lists only the 8 non-mutating tools (`status`, `list_notes`,
 `read_note`, `read_section`, `search`, `scan_vault`, `get_backlinks`,
 `initialize_vault`); the 5 mutators (`create/update/move/delete/
@@ -157,9 +157,9 @@ session instead).
 
 ## 4. Dogfood loop
 
-1. Drop real `.md` notes anywhere under the vault, `brain scan` (+ `brain embed`).
+1. Drop real `.md` notes anywhere under the vault, `memor scan` (+ `memor embed`).
 2. Ask the Notes agent (via a parent session) to summarize / find things.
-3. Mutations only through MCP tools — verify with `brain audit`.
+3. Mutations only through MCP tools — verify with `memor audit`.
 4. This real corpus becomes the M4 evaluation set (§14) once it grows.
 
 ## Gotchas found while wiring
@@ -170,5 +170,5 @@ session instead).
   the frontmatter `tools` map is the working mechanism.
 - `opencode run --agent notes` falls back to `build` (notes is
   subagent-only) — invoke the Notes agent from a parent session instead.
-- Each `opencode run --dir` spawns a fresh `brain mcp`; per-call model
+- Each `opencode run --dir` spawns a fresh `memor mcp`; per-call model
   load applies (~350 ms on hybrid queries).

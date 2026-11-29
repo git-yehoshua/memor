@@ -1,0 +1,174 @@
+# Memor daily use
+
+One person, one PC, one vault. Everything here is copy-pasteable from
+PowerShell. The command is `memor` (the old `brain` name is gone).
+
+## Install and upgrade
+
+Prereqs: stable Rust via rustup (see `rust-toolchain.toml`), this repo
+checked out locally.
+
+```powershell
+# From the repo root:
+cargo install --path . --features embed --locked
+```
+
+That puts the optimized binary at `%USERPROFILE%\.cargo\bin\memor.exe`
+(e.g. `C:\Users\Admin\.cargo\bin\memor.exe`). The `--features embed`
+flag is what gives you meaning (vector) search; without it you get
+keyword-only search.
+
+Check it:
+
+```powershell
+# If ~/.cargo/bin is on PATH:
+memor --version
+# If that says "not recognized" (it did on this PC on 2026-11-29),
+# use the full path — same binary, same result:
+& "$env:USERPROFILE\.cargo\bin\memor.exe" --version
+# memor 0.1.0
+```
+
+### If `memor` is not found: the PATH fix (one time, your call)
+
+`cargo install` drops the binary in `~/.cargo/bin`, but that folder is
+only useful if it is on your User `PATH`. This shell did not have it.
+To fix (new terminals only — I did not change your PATH):
+
+1. Settings → "Edit environment variables for your account" →
+   select `Path` under user variables → Edit → New →
+   `C:\Users\Admin\.cargo\bin` → OK out.
+2. Or in PowerShell (run once, then open a new terminal):
+   `[Environment]::SetEnvironmentVariable("Path", [Environment]::GetEnvironmentVariable("Path","User") + ";$env:USERPROFILE\.cargo\bin", "User")`
+3. Open a **new** terminal and run `where.exe memor` — it should print
+   the `memor.exe` path. `memor --version` then works everywhere.
+
+### Upgrade (exact steps, in this order — Windows locks running binaries)
+
+On Windows you cannot overwrite a running `.exe`. The old setup ran
+`memor` straight out of `target\debug`, so every rebuild fought the
+running `watch` and MCP servers. The installed binary fixes that, but
+you still must stop it before upgrading:
+
+```powershell
+# 1. Stop everything running memor (watch, MCP servers):
+Get-Process -Name "memor" -ErrorAction SilentlyContinue | Stop-Process
+# 2. Update the source:
+git pull
+# 3. Reinstall (same command as install):
+cargo install --path . --features embed --locked
+# 4. Confirm + restart watch (see below):
+& "$env:USERPROFILE\.cargo\bin\memor.exe" --version
+```
+
+OpenCode MCP servers restart themselves on the next session (each
+session spawns a fresh server), so there is nothing to restart there.
+`watch --embed`, if you run it, must be started again by hand (or it
+comes back on next login — see below).
+
+## Daily loop
+
+- **Notes live** in your vault: `C:\Users\Admin\Documents\Notes`
+  (plain `.md` files; git-tracked on `main`, `.memor/` ignored).
+  Edit them with anything — VS Code, Obsidian, Notepad.
+- **The index stays fresh** via one long-running process:
+  ```powershell
+  memor --vault "C:\Users\Admin\Documents\Notes" watch --embed
+  ```
+  It re-scans on every save and incrementally embeds changes.
+  Leave it running; Ctrl-C stops it. (Set it to start at login —
+  next section — and you never think about it again.)
+- **Manual commands** (same `--vault` flag every time):
+  ```powershell
+  memor --vault "C:\Users\Admin\Documents\Notes" scan
+  memor --vault "C:\Users\Admin\Documents\Notes" search "pruning roses"
+  memor --vault "C:\Users\Admin\Documents\Notes" status
+  memor --vault "C:\Users\Admin\Documents\Notes" doctor
+  ```
+- **Agents:** ask the **Notes agent** (subagent) to find, summarize,
+  and curate — it gets the full `memor_*` tools. The **coding agent**
+  (build) only ever sees the read-only `memor-ro_*` tools and refuses
+  writes. You do not choose per question; you choose per agent, and
+  the wiring (below) enforces it.
+- **When to run `memor doctor`:** after a crash/power loss, if search
+  results look stale despite `watch` running, or when `validate` fails
+  in CI. `doctor` reports; `memor rebuild` regenerates everything
+  derived (catalog, FTS, vectors) from the Markdown:
+  ```powershell
+  memor --vault "C:\Users\Admin\Documents\Notes" doctor
+  memor --vault "C:\Users\Admin\Documents\Notes" rebuild
+  ```
+- **Wiring (already done on this PC):** `~/.config/opencode/opencode.jsonc`
+  holds two entries sharing one binary — `memor` (full) for the Notes
+  agent, `memor-ro` (`mcp --read-only`) for the coding agent —
+  both at `C:\Users\Admin\.cargo\bin\memor.exe` with
+  `FASTEMBED_CACHE_DIR=C:\Users\Admin\.cache\fastembed`.
+  Verify with `opencode mcp list` (both `connected`).
+
+## Start `watch --embed` at login (pick one; task not created for you)
+
+Both options run the same thing:
+program `C:\Users\Admin\.cargo\bin\memor.exe`,
+arguments `--vault "C:\Users\Admin\Documents\Notes" watch --embed`.
+
+### Option A — Task Scheduler (recommended: restarts on failure)
+
+1. Start → `Task Scheduler` → Create Task (right pane, **not**
+   Basic Task — you need the full dialog).
+2. General tab: Name `memor watch`, "Run only when user is logged on",
+   "Run with highest privileges" **off**.
+3. Triggers tab → New → Begin the task: **At log on**, your user,
+   Enabled on.
+4. Actions tab → New → Action: Start a program.
+   Program: `C:\Users\Admin\.cargo\bin\memor.exe`.
+   Arguments: `--vault "C:\Users\Admin\Documents\Notes" watch --embed`.
+   Start in: `C:\Users\Admin\Documents\Notes` (optional).
+5. Settings tab: check "If the task fails, restart every" → 1 minute,
+   "Stop the task if it runs longer than" → **off** (watch never exits).
+6. OK, enter your password if asked, then right-click → Run once to
+   test; check `Get-Process memor`.
+
+### Option B — Startup shortcut (simpler, no auto-restart)
+
+1. Win+R → `shell:startup` → Enter (opens your Startup folder).
+2. Right-click → New → Shortcut. Location:
+   `C:\Users\Admin\.cargo\bin\memor.exe --vault "C:\Users\Admin\Documents\Notes" watch --embed`.
+   Name it `memor watch`.
+3. Right-click the new shortcut → Properties → Run: **Minimized**
+   (keeps a console window out of your face, still closable).
+4. Double-click it once to test; log off/on to confirm it returns.
+
+## Troubleshooting
+
+- **Stale index (search misses a note you just saved):**
+  `watch` was probably not running. Run `memor scan` once, then
+  `memor doctor`. If `doctor` reports errors, commit the vault and
+  `memor rebuild`. If misses persist, log them in `eval/dogfood-log.md`.
+- **Model cache re-downloading (~40 MB every first search, `-32001`
+  timeouts in agents):** the embedding model must live in one stable
+  place. Both MCP entries already set
+  `FASTEMBED_CACHE_DIR=C:\Users\Admin\.cache\fastembed`, and your user
+  environment has it too (`setx` was run during dogfooding). If
+  timeouts return: first check
+  `[Environment]::GetEnvironmentVariable("FASTEMBED_CACHE_DIR","User")`,
+  then look for stray `.fastembed_cache` folders (a killed retry once
+  left one under `Personal Projects/`). Delete strays; keep the one in
+  `%USERPROFILE%\.cache\fastembed`.
+- **Locked binary on rebuild (`cannot remove ... memor.exe` /
+  `os error 5`):** a running `watch` or MCP server holds the file.
+  Stop them first (`Get-Process memor | Stop-Process`), then rebuild /
+  reinstall. This is exactly why daily use runs the **installed**
+  binary, not `target\debug\`: rebuilding the repo no longer touches
+  the running copy.
+- **MCP `-32001` (request timed out) on first search after a rebuild:**
+  expected once — the server is loading the ~40 MB model cold (a few
+  seconds). Retry. If it repeats every call, the cache env var above
+  is the culprit, not the timeout value.
+- **`memor` not recognized in a new terminal:** `~/.cargo/bin` is not
+  on `PATH` there — see "the PATH fix" above. The MCP entries use the
+  absolute path, so agents are unaffected.
+
+## Verification checklist
+
+The exact commands used to verify a change live in
+`docs/DEVELOPMENT.md` ("Verification checklist").
