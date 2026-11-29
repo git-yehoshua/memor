@@ -1,29 +1,163 @@
 name: ci
-on:
+
+# Fast vs slow: fmt/clippy/test/audit/dist-plan run on every push.
+# The embed build, smoke suites, and eval gate run on pull requests,
+# pushes to main, nightly schedule, and manual dispatch only.
+# Matrix: Windows is required to merge; Linux and macOS are advisory
+# (continue-on-error) until promoted - see docs/ci.md.
+
+permissions:
+  contents: read
+
+"on":
   push:
   pull_request:
+  schedule:
+    - cron: "0 3 * * *"
+  workflow_dispatch:
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_NET_RETRY: 10
+  FASTEMBED_CACHE_DIR: ${{ github.workspace }}/.fastembed_cache
 
 jobs:
-  check:
+  fmt:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4.2.2
+      - run: rustup show
+      - run: cargo fmt --check
+
+  clippy:
     strategy:
+      fail-fast: false
       matrix:
         os: [windows-latest, ubuntu-latest, macos-latest]
     runs-on: ${{ matrix.os }}
+    # Windows is required; Linux/macOS are advisory (see docs/ci.md).
+    continue-on-error: ${{ matrix.os != 'windows-latest' }}
     steps:
-      - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
-        with:
-          components: clippy, rustfmt
-      - run: cargo fmt --check
-      - run: cargo check --locked
-      - run: cargo clippy --locked -- -D warnings
+      - uses: actions/checkout@v4.2.2
+      - run: rustup show
+      - run: cargo clippy --locked --all-targets -- -D warnings
+
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, ubuntu-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    continue-on-error: ${{ matrix.os != 'windows-latest' }}
+    steps:
+      - uses: actions/checkout@v4.2.2
+      - run: rustup show
       - run: cargo test --locked
 
-  embed:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, ubuntu-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    continue-on-error: ${{ matrix.os != 'windows-latest' }}
+    steps:
+      - uses: actions/checkout@v4.2.2
+      - run: rustup show
+      - run: cargo build --locked
+
+  build-embed:
+    if: github.event_name == 'pull_request' || github.ref == 'refs/heads/main' || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, ubuntu-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    continue-on-error: ${{ matrix.os != 'windows-latest' }}
+    steps:
+      - uses: actions/checkout@v4.2.2
+      - run: rustup show
+      - uses: actions/cache@v4.2.2
+        with:
+          path: .fastembed_cache
+          key: fastembed-${{ runner.os }}-${{ hashFiles('Cargo.lock') }}
+          restore-keys: fastembed-${{ runner.os }}-
+      - run: cargo build --locked --features embed
+
+  smoke:
+    if: github.event_name == 'pull_request' || github.ref == 'refs/heads/main' || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, ubuntu-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    continue-on-error: ${{ matrix.os != 'windows-latest' }}
+    steps:
+      - uses: actions/checkout@v4.2.2
+      - run: rustup show
+      - shell: pwsh
+        run: |
+          cargo build --locked
+          ./eval/mcp-smoke.ps1
+          ./eval/http-smoke.ps1
+
+  eval-gate:
+    if: github.event_name == 'pull_request' || github.ref == 'refs/heads/main' || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    strategy:
+      fail-fast: false
+      # macOS skipped for now (no local runner, first Linux signal first).
+      matrix:
+        os: [windows-latest, ubuntu-latest]
+    runs-on: ${{ matrix.os }}
+    continue-on-error: ${{ matrix.os != 'windows-latest' }}
+    steps:
+      - uses: actions/checkout@v4.2.2
+      - run: rustup show
+      - uses: actions/cache@v4.2.2
+        with:
+          path: .fastembed_cache
+          key: fastembed-${{ runner.os }}-${{ hashFiles('Cargo.lock') }}
+          restore-keys: fastembed-${{ runner.os }}-
+      - shell: pwsh
+        run: |
+          cargo build --locked --features embed
+          cargo run --locked --features embed -p memor --bin brain -- --vault eval/vault scan
+          cargo run --locked --features embed -p memor --bin brain -- --vault eval/vault embed
+          ./eval/run.ps1 -Vault eval/vault
+      - shell: pwsh
+        run: |
+          $qs = Get-Content eval/questions.json -Raw | ConvertFrom-Json
+          $res = Get-Content eval/results.json -Raw | ConvertFrom-Json
+          $ans = @($qs | Where-Object { $_.answerable })
+          $pass = 0
+          foreach ($q in $ans) {
+            $row = @($res | Where-Object { $_.id -eq $q.id -and $_.mode -eq 'hybrid' })[0]
+            if ($row -and $row.expected_in_top5) { $pass++ }
+          }
+          Write-Host "hybrid eval gate: $pass/$($ans.Count) answerable in top 5"
+          if ($pass -ne $ans.Count) { exit 1 }
+
+  audit:
+    runs-on: ubuntu-latest
+    # Advisory on purpose: 2 known transitive findings (libsqlite3-sys via
+    # rusqlite, time via fastembed) need upstream dependency upgrades that are
+    # out of scope here. Recorded in docs/ci.md; does not block merges.
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@v4.2.2
+      - run: rustup show
+      - uses: actions/cache@v4.2.2
+        with:
+          path: ~/.cargo/advisory-db
+          key: rustsec-db-${{ hashFiles('Cargo.lock') }}
+      - run: cargo install cargo-audit --locked --version 0.22.0
+      - run: cargo audit
+
+  dist-plan:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
-        with:
-          components: clippy, rustfmt
-      - run: cargo test --locked --features embed
+      - uses: actions/checkout@v4.2.2
+      - run: rustup show
+      - run: cargo install cargo-dist --locked --version 0.28.0
+      # 0.28 installs the `dist` binary (there is no `cargo dist` subcommand).
+      - run: dist plan

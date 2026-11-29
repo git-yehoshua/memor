@@ -1,128 +1,65 @@
-# memor
+# Memor
 
-Local-first Markdown second brain for AI agents.
+Memor is a second brain for one person: your Markdown notes, searchable by you and by your AI agent.
+It exists so your agent finds what you already wrote instead of guessing or asking you again.
 
-Markdown files are the **canonical source of truth**. SQLite catalogs, FTS5
-indexes, embeddings, and vector indexes are derived and rebuildable.
+The project is called `memor`. The command you type is `brain`. Everything below uses `brain`.
 
-- Vault scanning + heading-aware chunking (`pulldown-cmark`)
-- SQLite catalog + FTS5/BM25 keyword search (`rusqlite` bundled)
-- Local embeddings (`fastembed` + `BGE-small-en-v1.5`) behind `embed` feature
-- Vector search (`sqlite-vec`) + Reciprocal Rank Fusion hybrid retrieval
-- MCP server over stdio (`rmcp` 3.x), CLI `brain` for setup/diagnostics
-- No cloud, no note-content telemetry by default
+## What it is (and is not)
 
-See `second-brain-final-design-decisions.md` (project plan, in Downloads) and
-`docs/ARCHITECTURE.md` for the staged milestones.
+Memor is a folder of plain Markdown files you own, plus a search index built over them.
+Your notes stay readable in any editor; the index is derived and can always be rebuilt.
+It is not a chatbot and it does not write for you — it finds your notes and shows each hit with a citation.
 
-## Quickstart (Windows / Linux / macOS)
+## Quick start
 
-```powershell
-# 1. Build
+Five steps. Every command uses `cargo run`, so the same lines work
+on Windows, Linux, and macOS. Run them from the repo root.
+
+```sh
 cargo build -p memor --bin brain
-
-# 2. Init a vault and index it
-.\target\debug\brain.exe --vault .\vault init
-.\target\debug\brain.exe --vault .\vault status
-
-# 3. Search / read without an LLM
-.\target\debug\brain.exe --vault .\vault search "exact error message" --limit 10
-.\target\debug\brain.exe --vault .\vault read notes/hello.md
-
-# 4. Run the MCP server (stdio — launched by OpenCode / Codex)
-.\target\debug\brain.exe --vault .\vault mcp
+cargo run -p memor --bin brain -- --vault ./vault init
+cargo run -p memor --bin brain -- --vault ./vault create notes/hello.md --content "Roses get pruned in late winter."
+cargo run -p memor --bin brain -- --vault ./vault scan
+cargo run -p memor --bin brain -- --vault ./vault search "pruning roses"
 ```
 
-With embeddings (hybrid FTS5 + vector search):
+Step 5 is connecting an agent: point OpenCode at `brain mcp` (stdio) as shown in
+`docs/opencode.md`, then ask it to search your vault.
 
-```powershell
-cargo build --features embed --bin brain
-.\target\debug\brain.exe --vault .\vault embed     # downloads BGE-small once, caches locally
-.\target\debug\brain.exe --vault .\vault search "how does nightly sync retry" --limit 10
-```
+## What you can do
 
-`search` (CLI + MCP) automatically fuses FTS5 and vector results with RRF
-when vectors exist, and degrades to FTS5-only otherwise.
+- Find notes by exact words, and by meaning once local embeddings are enabled.
+- Read notes and sections, list notes, and follow links between notes.
+- Write through guarded tools: creates refuse overwrites, edits need the current version.
+- Give an agent the same tools, or read-only tools that cannot change anything.
+- Check health with `status`, `doctor`, and `validate`; review every change with `audit`.
 
-## Persistent service (Streamable HTTP, warm model)
+## How it fits together
 
-Per-call CLI/MCP-stdio loads the embedding model every time (~350 ms).
-For repeated agent sessions, run one shared process that keeps the model
-and index warm (~90 ms searches):
+Your Markdown files are the truth. Memor builds a catalog and search index from them,
+and `rebuild` can recreate that index from scratch at any time.
+Agents never touch your files directly — they call small guarded tools over stdio or local HTTP,
+and you can use those same tools from the terminal.
 
-```powershell
-.\target\debug\brain.exe --vault .\vault serve
-# serving MCP at http://127.0.0.1:8931/mcp
-```
+## Safety
 
-Security posture: loopback-only bind by default (non-loopback needs
-`--allow-remote` **plus** `--token`), Origin-header validation
-(DNS-rebinding protection), optional bearer token, 1 MiB request cap,
-bounded tool outputs. `stdio` (`brain mcp`) remains available.
+Nothing is silently overwritten: updates need the current revision, deletes need confirmation
+and park notes in trash where `restore` can bring them back, outside edits are detected and
+reconciled rather than clobbered, and agents that should only look get a read-only mode
+where the changing tools are hidden and rejected.
 
-## CLI
+## Honest limitations
 
-```text
-brain init
-brain scan
-brain status
-brain search "query"
-brain read <path>
-brain read-section <path> <heading>
-brain list [--deleted]
-brain backlinks <path>
-brain audit [--op create]
-brain create <path> --content "..."   # or pipe stdin
-brain update <path> --expected <rev|sha256> --content "..."
-brain move <from> <to>
-brain delete <path> --expected <rev|sha256> --confirm
-brain restore <path>
-brain embed                               # embed unembedded chunks (embed build)
-brain watch [--embed]                     # auto-rescan on file changes (Ctrl-C to stop)
-brain serve [--port 8931]                 # persistent localhost MCP service
-brain doctor                              # deep consistency check (files/catalog/FTS/vectors/trash)
-brain rebuild
-brain validate
-brain mcp
-```
+- Tested by hand on Windows; Linux and macOS compile in CI but have not had real use yet.
+- English notes and Markdown files only — no PDFs, Office docs, or web pages.
+- No installer: you build it with stable Rust and run it in a terminal or through an agent.
+- One person, one vault at a time: no sharing, sync, or accounts.
 
-## MCP tools (stdio)
+## Where to go next
 
-```text
-initialize_vault, scan_vault, status, list_notes, read_note, read_section,
-search, get_backlinks, create_note, update_note, move_note, delete_note,
-restore_note
-```
-
-Results are bounded and carry citations: note ID, relative path, title,
-heading path, line range, chunk ID, method, score, snippet, hash, revision.
-
-See `docs/opencode.md` for wiring memor into OpenCode (Notes/Coding
-agent split per §10).
-
-## Layout
-
-```text
-src/
-  lib.rs        crate root
-  vault.rs      path confinement (vault-relative only)
-  model.rs      Note / Revision / Tombstone / Chunk + sha256
-  markdown.rs   heading-aware parse + chunk
-  store.rs      rusqlite catalog + FTS5, scan/rebuild/status
-  embed.rs      EmbeddingProvider (stub; fastembed behind `embed`)
-  retrieval.rs  RRF fusion + bounded snippets
-  mcp.rs        rmcp 3.x stdio server
-  main.rs       `brain` CLI
-eval/           30-question regression set (skeleton)
-docs/           architecture + milestones
-```
-
-## Security
-
-- Vault-root confinement; rejects absolute paths, `..`, drive/UNC, reserved names
-- All note file IO goes through a `cap-std` directory capability
-- Symlinks, junctions, and reparse points are never indexed or followed
-- Front-matter `tags:`/`aliases:` (Obsidian-compatible) indexed and surfaced
-- Revision checks on mutation; tombstones + restore; external-edit detection
-- Audit log readable via `brain audit`; deleted notes listed via `brain list --deleted`
-- Bounded reads/results; no arbitrary SQL/shell; Markdown treated as untrusted
+- `docs/STATUS.md` — what works today, with measured numbers.
+- `docs/DEVELOPMENT.md` — building, feature flags, tests, and internals.
+- `docs/opencode.md` — wiring an OpenCode agent to your vault.
+- `docs/ci.md` — what CI runs and how to read a failure.
+- `docs/ARCHITECTURE.md` — how the pieces fit.

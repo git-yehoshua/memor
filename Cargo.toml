@@ -50,3 +50,12 @@ predicates = "3"
 
 [profile.dev]
 debug = 1
+
+# Release scaffolding (DORMANT — embargo: no tags, no artifacts).
+# `cargo dist plan` in CI only. Installers stay empty until the embargo lifts.
+[workspace.metadata.dist]
+cargo-dist-version = "0.28.0"
+installers = []
+targets = ["x86_64-pc-windows-msvc", "x86_64-unknown-linux-gnu", "aarch64-apple-darwin"]
+ci = ["github"]
+allow-dirty = ["ci"]

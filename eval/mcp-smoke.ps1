@@ -1,12 +1,19 @@
 # MCP stdio smoke test with a real JSON-RPC client (no SDK).
 #
-# Usage: .\eval\mcp-smoke.ps1
+# Usage: pwsh ./eval/mcp-smoke.ps1   (from the repo root)
 # Starts `brain --vault <abs eval vault> mcp`, speaks initialize + tools/list +
 # tools/call (search, read_note, status), and validates the responses.
 
 $ErrorActionPreference = "Stop"
-$root = (Get-Location).Path
-$vault = Join-Path $root "eval\vault"
+# Repo root resolves from this script's location so the script works
+# regardless of the caller's working directory (local or CI).
+# NOTE: $IsWindows does not exist on Windows PowerShell 5.1, so detect
+# Windows via $env:OS (== "Windows_NT" on Windows, unset on Linux/macOS).
+$root = Split-Path -Parent $PSScriptRoot
+if (-not $root) { $root = (Get-Location).Path }
+$exeExt = if ($env:OS -eq "Windows_NT") { ".exe" } else { "" }
+$brainBin = Join-Path (Join-Path (Join-Path $root "target") "debug") "brain$exeExt"
+$vault = Join-Path $PSScriptRoot "vault"
 $tmp = Join-Path ([System.IO.Path]::GetTempPath()) "memor-mcp-smoke"
 New-Item -ItemType Directory -Force -Path $tmp | Out-Null
 $inFile = Join-Path $tmp "in.jsonl"
@@ -21,7 +28,7 @@ Remove-Item $outFile -ErrorAction SilentlyContinue
     '{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"status","arguments":{}}}'
 ) | Set-Content $inFile
 
-$p = Start-Process -FilePath (Join-Path $root "target\debug\brain.exe") `
+$p = Start-Process -FilePath $brainBin `
     -ArgumentList "--vault `"$vault`" mcp" `
     -RedirectStandardInput $inFile -RedirectStandardOutput $outFile `
     -NoNewWindow -PassThru

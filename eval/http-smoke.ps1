@@ -1,30 +1,54 @@
 # HTTP service smoke test (M5): real MCP-over-SSE against `brain serve`.
 #
-# Usage: .\eval\http-smoke.ps1
+# Usage: pwsh ./eval/http-smoke.ps1   (from the repo root)
 # Checks: loopback serve boots, initialize handshake (session id), tools/call
 # search returns evidence, evil Origin rejected, non-loopback bind refused.
 
 $ErrorActionPreference = "Stop"
-$root = (Get-Location).Path
-$vault = Join-Path $root "eval\vault"
-$port = 8937
+# Repo root resolves from this script's location so the script works
+# regardless of the caller's working directory (local or CI).
+# NOTE: $IsWindows does not exist on Windows PowerShell 5.1, so detect
+# Windows via $env:OS (== "Windows_NT" on Windows, unset on Linux/macOS).
+$root = Split-Path -Parent $PSScriptRoot
+if (-not $root) { $root = (Get-Location).Path }
+$exeExt = if ($env:OS -eq "Windows_NT") { ".exe" } else { "" }
+$brain = Join-Path (Join-Path (Join-Path $root "target") "debug") "brain$exeExt"
+$vault = Join-Path $PSScriptRoot "vault"
+
+# Ports: ephemeral free ports by default (parallel-safe in CI); override the
+# base with $env:MEMOR_SMOKE_PORT for a fixed, reproducible layout.
+function Get-FreePort {
+    $listener = New-Object Net.Sockets.TcpListener([Net.IPAddress]::Loopback, 0)
+    $listener.Start()
+    $freePort = $listener.LocalEndpoint.Port
+    $listener.Stop()
+    return $freePort
+}
+$portBase = if ($env:MEMOR_SMOKE_PORT) { [int]$env:MEMOR_SMOKE_PORT } else { $null }
+$port = if ($portBase) { $portBase } else { Get-FreePort }
 $base = "http://127.0.0.1:$port/mcp"
 $fail = 0
 function Check($name, $cond) {
     if ($cond) { Write-Host "PASS $name" } else { Write-Host "FAIL $name"; $script:fail++ }
 }
 
-# 0. Refuse dangerous binds (cmd /c so nonzero exits don't throw).
-$brain = Join-Path $root "target\debug\brain.exe"
-cmd /c "`"$brain`" --vault `"$vault`" serve --bind 0.0.0.0 >nul 2>&1"
-Check "0.0.0.0 bind refused without token" ($LASTEXITCODE -ne 0)
-cmd /c "`"$brain`" --vault `"$vault`" serve --bind not-an-ip >nul 2>&1"
-Check "garbage bind IP refused" ($LASTEXITCODE -ne 0)
+# 0. Refuse dangerous binds (direct call; nonzero exits and stderr output from
+# native commands are terminating under $ErrorActionPreference = "Stop" on
+# Windows PowerShell 5.1, so relax the preference just for these probes).
+$prevEap = $ErrorActionPreference
+$ErrorActionPreference = "Continue"
+& $brain --vault "$vault" serve --bind 0.0.0.0 *> $null
+$codeLoopback = $LASTEXITCODE
+& $brain --vault "$vault" serve --bind not-an-ip *> $null
+$codeGarbage = $LASTEXITCODE
+$ErrorActionPreference = $prevEap
+Check "0.0.0.0 bind refused without token" ($codeLoopback -ne 0)
+Check "garbage bind IP refused" ($codeGarbage -ne 0)
 
 # 1. Boot the service.
-$log = Join-Path $PWD "http-smoke.log"
+$log = Join-Path ([System.IO.Path]::GetTempPath()) "http-smoke.log"
 Remove-Item $log -ErrorAction SilentlyContinue
-$p = Start-Process -FilePath (Join-Path $root "target\debug\brain.exe") `
+$p = Start-Process -FilePath $brain `
     -ArgumentList "--vault `"$vault`" serve --port $port" `
     -RedirectStandardOutput $log -NoNewWindow -PassThru
 try {
@@ -90,11 +114,11 @@ if ($fail -gt 0) { exit 1 }
 Write-Host "HTTP smoke: all green"
 
 # --- Read-only mode on a third instance ---
-$port3 = 8939
+$port3 = if ($portBase) { $portBase + 2 } else { Get-FreePort }
 $base3 = "http://127.0.0.1:$port3/mcp"
 $p3 = Start-Process -FilePath (Join-Path $root "target\debug\brain.exe") `
     -ArgumentList "--vault `"$vault`" serve --port $port3 --read-only" `
-    -RedirectStandardOutput "$PWD\http-smoke-ro.log" -NoNewWindow -PassThru
+    -RedirectStandardOutput (Join-Path ([System.IO.Path]::GetTempPath()) "http-smoke-ro.log") -NoNewWindow -PassThru
 try {
     $up3 = $false
     for ($i = 0; $i -lt 60 -and -not $up3; $i++) {
@@ -142,10 +166,10 @@ if ($fail -gt 0) { exit 1 }
 Write-Host "HTTP read-only smoke: all green"
 
 # --- Token auth on a second instance (M4 hardening proof) ---
-$port2 = 8938
+$port2 = if ($portBase) { $portBase + 1 } else { Get-FreePort }
 $p2 = Start-Process -FilePath (Join-Path $root "target\debug\brain.exe") `
     -ArgumentList "--vault `"$vault`" serve --port $port2 --token s3cret-test" `
-    -RedirectStandardOutput "$tmp\token.log" -NoNewWindow -PassThru
+    -RedirectStandardOutput (Join-Path ([System.IO.Path]::GetTempPath()) "token.log") -NoNewWindow -PassThru
 try {
     $up = $false
     for ($i = 0; $i -lt 60 -and -not $up; $i++) {

@@ -1,14 +1,18 @@
-# Retrieval regression set (skeleton for Milestone 1)
+# Retrieval regression set (42 questions over the committed fixture vault)
 
-30 real-world questions against your own vault. Categories:
+42 real-world questions against `eval/vault`. Categories:
 
 - exact-term (5): product names, error strings, API names, versions, dates
-- semantic/paraphrase (5)
+- semantic/paraphrase (8)
 - filename/identifier (4)
 - heading-specific (4)
-- cross-note (4)
-- unanswerable (4)
-- conflicting/stale (4)
+- cross-note (7)
+- unanswerable (8)
+- conflicting/stale (6)
+
+34 of the 42 are answerable. The CI eval gate requires hybrid search to rank
+the expected note in the top 5 for all 34; the 8 unanswerable questions are
+measured for behavior, not gated (see `REPORT.md` calibration).
 
 ## Metrics
 

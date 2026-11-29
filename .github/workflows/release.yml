@@ -1,0 +1,35 @@
+# DORMANT - release embargo in force.
+#
+# This workflow is inert scaffolding: it triggers ONLY on version tags
+# (v*), and no tag is created, so it cannot fire. Do not add tags,
+# version bumps, changelogs, or published artifacts until the embargo
+# is explicitly lifted. CI exercises releases via `dist plan`
+# in ci.yml; this file exists so the future release path is reviewed
+# and ready, not live.
+#
+# Promotion checklist (when the embargo lifts):
+# 1. Fill in real installers/targets in [workspace.metadata.dist].
+# 2. Decide signing and package-manager publishing (none configured).
+# 3. Push a v* tag and verify artifacts on a draft release first.
+
+name: release
+
+permissions:
+  contents: read
+
+"on":
+  push:
+    tags:
+      - "v*"
+
+jobs:
+  dist:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4.2.2
+      - run: rustup show
+      - run: cargo install cargo-dist --locked --version 0.28.0
+      # Dry-run shape only: `plan` prints artifacts, builds/uploads nothing.
+      # A real `dist build` + artifact upload goes here post-embargo.
+      - run: dist plan
+      - run: echo 'release workflow is dormant (embargo) - planned only, nothing built or published'

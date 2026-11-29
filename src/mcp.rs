@@ -483,9 +483,9 @@ impl ServerHandler for MemorService {
         _request: Option<rmcp::model::PaginatedRequestParams>,
         context: rmcp::service::RequestContext<rmcp::RoleServer>,
     ) -> Result<rmcp::model::ListToolsResult, McpError> {
-        let supports_cache_hints = context.protocol_version().is_some_and(|version| {
-            version >= rmcp::model::ProtocolVersion::V_2026_07_28
-        });
+        let supports_cache_hints = context
+            .protocol_version()
+            .is_some_and(|version| version >= rmcp::model::ProtocolVersion::V_2026_07_28);
         let mut tools = Self::tool_router().list_all();
         if self.read_only {
             tools.retain(|t| !is_mutating_tool(t.name.as_ref()));
@@ -524,6 +524,46 @@ impl ServerHandler for MemorService {
         let tcc = rmcp::handler::server::tool::ToolCallContext::new(self, request, context);
         Self::tool_router().call(tcc).await
     }
+}
+
+/// Hybrid search shared by the MCP tools: warm embedder when present,
+/// per-call model load otherwise (embed build), else FTS5-only.
+/// Model load failure degrades to FTS5 with a warning.
+#[cfg_attr(not(feature = "embed"), allow(unused_variables))]
+async fn hybrid_search(
+    svc: &MemorService,
+    store: Store,
+    query: &str,
+    limit: usize,
+) -> anyhow::Result<Vec<crate::retrieval::Hit>> {
+    #[cfg(feature = "embed")]
+    {
+        if store.vec_count().unwrap_or(0) > 0 {
+            if let Some(warm) = svc.warm.as_ref() {
+                // Persistent-service fast path: reuse the warm model.
+                match warm.embed_query(query).await {
+                    Ok(qv) => {
+                        return crate::retrieval::hybrid_search_with_vector(
+                            &store,
+                            query,
+                            Some(&qv),
+                            limit,
+                        );
+                    }
+                    Err(err) => {
+                        tracing::warn!("warm embedder failed, falling back: {err:#}");
+                    }
+                }
+            }
+            match crate::embed::fastembed_provider::BgeSmallEmbedder::load() {
+                Ok(mut e) => {
+                    return crate::retrieval::hybrid_search(&store, query, Some(&mut e), limit);
+                }
+                Err(err) => tracing::warn!("embedder unavailable, FTS-only: {err:#}"),
+            }
+        }
+    }
+    crate::retrieval::hybrid_search(&store, query, None, limit)
 }
 
 #[cfg(test)]
@@ -576,44 +616,4 @@ mod tests {
         let rw = MemorService::new(std::path::PathBuf::from("dummy"));
         assert!(rw.get_tool("create_note").is_some());
     }
-}
-
-/// Hybrid search shared by the MCP tools: warm embedder when present,
-/// per-call model load otherwise (embed build), else FTS5-only.
-/// Model load failure degrades to FTS5 with a warning.
-#[cfg_attr(not(feature = "embed"), allow(unused_variables))]
-async fn hybrid_search(
-    svc: &MemorService,
-    store: Store,
-    query: &str,
-    limit: usize,
-) -> anyhow::Result<Vec<crate::retrieval::Hit>> {
-    #[cfg(feature = "embed")]
-    {
-        if store.vec_count().unwrap_or(0) > 0 {
-            if let Some(warm) = svc.warm.as_ref() {
-                // Persistent-service fast path: reuse the warm model.
-                match warm.embed_query(query).await {
-                    Ok(qv) => {
-                        return crate::retrieval::hybrid_search_with_vector(
-                            &store,
-                            query,
-                            Some(&qv),
-                            limit,
-                        );
-                    }
-                    Err(err) => {
-                        tracing::warn!("warm embedder failed, falling back: {err:#}");
-                    }
-                }
-            }
-            match crate::embed::fastembed_provider::BgeSmallEmbedder::load() {
-                Ok(mut e) => {
-                    return crate::retrieval::hybrid_search(&store, query, Some(&mut e), limit);
-                }
-                Err(err) => tracing::warn!("embedder unavailable, FTS-only: {err:#}"),
-            }
-        }
-    }
-    crate::retrieval::hybrid_search(&store, query, None, limit)
 }

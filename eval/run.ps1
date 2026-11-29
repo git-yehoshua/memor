@@ -1,6 +1,6 @@
 # Eval battery runner: FTS-only vs vector-only vs hybrid (§14 of the design doc).
 #
-# Usage: .\eval\run.ps1 [-Vault eval/vault] [-Limit 5]
+# Usage: pwsh ./eval/run.ps1 [-Vault eval/vault] [-Limit 5]   (from the repo root)
 # Output: eval/results.json + category/mode summary table on stdout.
 #
 # Each `brain search` invocation cold-loads the embedding model, so `ms`
@@ -9,9 +9,12 @@
 param([string]$Vault = "eval/vault", [int]$Limit = 5)
 
 $ErrorActionPreference = "Stop"
+# NOTE: $IsWindows does not exist on Windows PowerShell 5.1, so detect
+# Windows via $env:OS (== "Windows_NT" on Windows, unset on Linux/macOS).
 $root = Split-Path -Parent $PSScriptRoot
 if (-not $root) { $root = (Get-Location).Path }
-$brain = Join-Path $root "target\debug\brain.exe"
+$exeExt = if ($env:OS -eq "Windows_NT") { ".exe" } else { "" }
+$brain = Join-Path (Join-Path (Join-Path $root "target") "debug") "brain$exeExt"
 $questions = Get-Content (Join-Path $root "eval\questions.json") -Raw | ConvertFrom-Json
 
 $results = @()
