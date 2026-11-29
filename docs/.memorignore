@@ -1,0 +1,9 @@
+# When docs/ itself is used as a vault root, index only the live product docs.
+# history/ and private/ are never indexed: handoffs are superseded and the
+# private audit holds real-project detail.
+history/
+private/
+# STATUS.md is excluded for now: it carries machine-specific paths and
+# first-user measurements (vault locations, counts) that pollute search
+# without helping retrieval. Revisit when STATUS becomes generic.
+STATUS.md

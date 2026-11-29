@@ -90,7 +90,7 @@ Origin-header validation, optional bearer token, 1 MiB request cap, bounded outp
 memor init
 memor scan
 memor status
-memor search "query" [--limit 10] [--mode fts|vector|hybrid]
+memor search "query" [--limit 10] [--mode fts|vector|hybrid] [--per-note 2]
 memor read <path>
 memor read-section <path> <heading>
 memor list [--deleted]
@@ -122,7 +122,12 @@ restore_note
 ```
 
 Results carry citations: note ID, relative path, title, heading path, line range,
-chunk ID, method, score, snippet, hash, revision. See `docs/opencode.md` for wiring.
+chunk ID, method, score, snippet, hash, revision. Shaping is post-processing
+only: candidates are over-fetched (limit x 5), then byte-identical chunks
+collapse into one hit (`also_in` lists the folded paths) and each note keeps
+at most `--per-note` hits (default 2, 0 = unlimited; surplus counted in
+`more_in_note`, a lower bound from the candidate pool). Read tools are
+unaffected. See `docs/opencode.md` for wiring.
 
 ## Crate map
 
@@ -131,7 +136,8 @@ src/
   lib.rs        crate root
   vault.rs      path confinement (vault-relative only)
   model.rs      Note (UUID identity) / Revision (CAS) / Tombstone / Chunk + sha256
-  markdown.rs   heading-aware parse + chunk
+  markdown.rs      heading-aware parse + chunk (paragraph split treats
+                   CRLF like LF; chunk text keeps the file's own endings)
   store.rs      rusqlite catalog + FTS5, scan/rebuild/status (+ sqlite-vec w/ embed)
   embed.rs      EmbeddingProvider (stub default; fastembed behind `embed`)
   retrieval.rs  RRF fusion + bounded snippets

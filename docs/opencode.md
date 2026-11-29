@@ -1,4 +1,4 @@
-# OpenCode wiring (Phase 2)
+# OpenCode wiring (Phase 2, single-server)
 
 Connects OpenCode (harness) to memor (knowledge layer) per §10 of the
 design doc: a Notes agent with full note tools but no shell/edit access,
@@ -8,12 +8,13 @@ Verified against OpenCode V1 (`opencode-ai` 1.19.x, `~/.config/opencode`).
 V2 (`opencode2`) uses `action/resource/effect` permission rules instead —
 see the OpenCode docs if you upgrade.
 
-## 1. Register the MCP servers (global, stdio)
+## 1. Register the MCP server (global, stdio)
 
 `memor mcp` speaks MCP over stdio; OpenCode spawns it per session.
-Two entries share one binary: `memor` (full) for the Notes agent and
-`memor-ro` (`mcp --read-only`) for the Coding agent. In
-`~/.config/opencode/opencode.jsonc` (V1 `mcp.<name>` shape):
+One entry, `memor` (full), serves all agents. The build agent is kept
+from mutating notes by the 5-mutator deny list in its frontmatter (§3),
+not by a second server. In `~/.config/opencode/opencode.jsonc`
+(V1 `mcp.<name>` shape):
 
 ```jsonc
 {
@@ -27,57 +28,31 @@ Two entries share one binary: `memor` (full) for the Notes agent and
         "mcp"
       ],
       "enabled": true
-    },
-    "memor-ro": {
-      "type": "local",
-      "command": [
-        "C:\\path\\to\\memor.exe",
-        "--vault",
-        "C:\\Users\\Admin\\Documents\\Notes",
-        "mcp",
-        "--read-only"
-      ],
-      "enabled": true
     }
   }
 }
 ```
 
-Verify: `opencode mcp list` → `✓ memor` + `✓ memor-ro` connected
-(3 servers with Roblox_Studio).
+Verify: `opencode mcp list` → `✓ memor` connected (and no `memor-ro`;
+2 servers with Roblox_Studio).
 Binary is built with `--features embed` for hybrid search; the stdio
 server loads the model per call (~350 ms warm; first call after a
 rebuild warms the model and can exceed OpenCode's MCP timeout — retry).
 Point OpenCode at `memor serve` over Streamable HTTP instead if you want
 the warm model path — not yet wired here since the local OpenCode is V1.
 
-## 1b. Read-only mode (server-side enforcement)
+## 1b. Read-only mode (kept in code, not wired)
 
-The frontmatter `tools` map in §2–§3 is a **second layer, not the only
-one**. The server itself enforces read-only:
-
-```jsonc
-{ "mcp": { "memor": {
-  "type": "local",
-  "command": [
-    "C:\\path\\to\\memor.exe", "--vault",
-    "C:\\Users\\Admin\\Documents\\Notes",
-    "mcp", "--read-only"
-  ],
-  "enabled": true
-} } }
-```
-
-`memor serve --read-only` is the HTTP equivalent. In read-only mode the
-server lists only the 8 non-mutating tools (`status`, `list_notes`,
+`memor mcp --read-only` (and `memor serve --read-only`) still exists for
+a future client that must never write. In read-only mode the server
+lists only the 8 non-mutating tools (`status`, `list_notes`,
 `read_note`, `read_section`, `search`, `scan_vault`, `get_backlinks`,
 `initialize_vault`); the 5 mutators (`create/update/move/delete/
 restore_note`) are hidden from `tools/list` (and `get_tool` returns
 `None`) and direct `tools/call` fails with a structured JSON-RPC
 `-32602` error (`tool '<name>' is disabled in read-only mode`).
-Use this for any agent that must never write (e.g. the Coding agent),
-and keep the `tools: memor_*_note: false` denies as defense in depth —
-a harness misconfiguration alone can no longer cause a mutation.
+No OpenCode entry uses it today — the single `memor` server above is
+full, and the build agent's 5-mutator deny list (§3) is the guard.
 
 ## 2. Notes agent (`~/.config/opencode/agents/notes.md`)
 
@@ -99,49 +74,30 @@ tools:
   write: false
   webfetch: false
   websearch: false
-  memor-ro_initialize_vault: false
-  memor-ro_scan_vault: false
-  memor-ro_status: false
-  memor-ro_list_notes: false
-  memor-ro_read_note: false
-  memor-ro_read_section: false
-  memor-ro_search: false
-  memor-ro_get_backlinks: false
 ---
 
 You are the Notes agent ... (system prompt with MCP-only rules,
 citation requirements, conflict surfacing).
 ```
 
-The 8 `memor-ro_*` denies are dedup-only: the Notes agent uses the
-full `memor` server, so the read-only mirror's copies are hidden to
-keep one of each tool. Verified via `opencode debug agent notes`:
-no `memor_*` denies, 8 `memor-ro_*` denies, no shell/edit/write/web.
+No `memor_*` or `memor-ro_*` denies: the Notes agent gets the full tool
+set through the single `memor` server. Verified via
+`opencode debug agent notes`: no `memor_*`/`memor-ro_*` entries, no
+shell/edit/write/web.
 
 ## 3. Coding-agent guardrail (`~/.config/opencode/agents/build.md`)
 
-The build agent must see **only** the read-only `memor-ro` server. The
-V1 `tools` map has **no wildcard** (`memor_*: false` is not expanded),
-so all 13 `memor_*` names are denied individually — allow-by-default
-means any future 14th `memor_*` tool would leak to build until this
-list is updated. Server-side `--read-only` remains the enforcement
-point; this list is defense in depth. Verified live: the build session
-enumerates exactly the 8 `memor-ro_*` tools (`default.memor-ro_search`,
-etc. — final prefix is `memor-ro_` with the hyphen preserved) and no
-`memor_*` tools, and refuses a delete request ("I don't have
-`memor_delete_note` — all memor tools I have are explicitly read-only").
+The build agent uses the same single `memor` server but must never
+mutate notes. The V1 `tools` map has **no wildcard**
+(`memor_*: false` is not expanded), so the 5 mutators are denied
+individually — allow-by-default means any future mutating `memor_*`
+tool must be added to this list. Readers stay allowed. Verified live:
+a build session calls `memor_search` successfully and a delete request
+is refused by the harness guard.
 
 ```md
 ---
 tools:
-  memor_initialize_vault: false
-  memor_scan_vault: false
-  memor_status: false
-  memor_list_notes: false
-  memor_read_note: false
-  memor_read_section: false
-  memor_search: false
-  memor_get_backlinks: false
   memor_create_note: false
   memor_update_note: false
   memor_move_note: false
@@ -150,7 +106,7 @@ tools:
 ---
 ```
 
-`opencode debug agent build` shows the 13 denies as individual
+`opencode debug agent build` shows exactly these 5 denies as individual
 `permission: memor_* / action: deny` entries; `tools` itself lists only
 builtins (MCP tools resolve at runtime, confirmed via a live build
 session instead).

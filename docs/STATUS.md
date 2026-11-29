@@ -48,6 +48,8 @@ background (auto re-index + incremental embed on every save).
   `--mode fts|vector|hybrid` available for comparison.
 - Every hit carries a full citation: file, heading path, line range,
   snippet, content hash, revision, and which methods found it.
+  Identical chunks collapse into one hit (`also_in`); each note keeps at
+  most 2 chunks per answer (`more_in_note` counts the rest).
 - Measured on a 42-question test battery: **34/34 answerable questions**
   retrieve the right note in the top 5; all snippets word-faithful.
 - Semantic search understands paraphrase (`overnight job keeps failing`

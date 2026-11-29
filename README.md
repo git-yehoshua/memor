@@ -77,7 +77,7 @@ where the changing tools are hidden and rejected.
 ## Honest limitations
 
 - Tested by hand on Windows; Linux and macOS compile in CI but have not had real use yet.
-- English notes and Markdown files only — no PDFs, Office docs, or web pages.
+- English notes and Markdown files only — no PDFs, Office docs, or web pages. Only `.md` files are indexed and searchable: YAML, JSON, and `.docx` files are skipped.
 - No installer: you build it with stable Rust and run it in a terminal or through an agent.
 - One person, one vault at a time: no sharing, sync, or accounts.
 

@@ -19,6 +19,12 @@
 /smoke*/
 /smoke-watch.log
 
+# Memor docs split: private audit detail and derived index state are never committed.
+# Added FIRST (before moving the real-project audit into docs/private/) so the
+# move target is already ignored when it lands.
+docs/private/
+docs/.memor/
+
 # Misc test outputs
 *.log
 

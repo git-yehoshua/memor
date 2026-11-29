@@ -59,6 +59,13 @@ git pull
 cargo install --path . --features embed --locked
 # 4. Confirm + restart watch (see below):
 & "$env:USERPROFILE\.cargo\bin\memor.exe" --version
+# 5. Re-chunk every vault (chunking rules changed: CRLF files used to
+#    collapse into one chunk per section). Rebuild re-reads the Markdown
+#    with new chunk IDs, so all vectors are pending again — embed right
+#    after, then confirm clean:
+& "$env:USERPROFILE\.cargo\bin\memor.exe" --vault "<vault>" rebuild
+& "$env:USERPROFILE\.cargo\bin\memor.exe" --vault "<vault>" embed
+& "$env:USERPROFILE\.cargo\bin\memor.exe" --vault "<vault>" doctor
 ```
 
 OpenCode MCP servers restart themselves on the next session (each
@@ -85,6 +92,30 @@ comes back on next login — see below).
   memor --vault "C:\Users\Admin\Documents\Notes" status
   memor --vault "C:\Users\Admin\Documents\Notes" doctor
   ```
+- **Adopting an existing project:** point `--vault` at the project root.
+  `init`/`scan` never modify your files (only `.memor/` is written), but two
+  things need your eyes. First, `.memor/` lands in the project root — `init`
+   prints a one-line reminder to add `.memor/` to `.gitignore` when the root
+   is a git repo (memor never edits your `.gitignore`). Second, `scan` prints
+   a skipped-file report naming the excluded dirs (`excluded dirs 2
+   [.memor, node_modules]`), plus `non-markdown [.txt 9, …]` and `symlink`
+   counts — add `--verbose` to list every skipped path. Built-in excludes
+  (`node_modules`, `.git`, `target`, `vendor`, `build`, `dist`, `.venv`,
+  `__pycache__`, `.memor`) apply everywhere with no setup; hidden folders
+  like `.github` or `.cursor` stay indexed unless you exclude them. Your own
+  rules go in `<vault>/.memorignore` (one directory name or vault-relative
+  glob per line, `#` comments, no negation), or pass `--exclude <pattern>`
+  to `init`/`scan`/`watch`/`rebuild` for a one-off run. Excluded notes are
+  purged from the index only — files are never touched — and come back as
+  normal new notes if you un-exclude them. `status` carries the same skip
+  counts, and `doctor` honors the same rules. UTF-8 BOM files are fine
+  (titles and sections parse normally); `create`/`update` store bytes
+  verbatim and never add or strip a BOM.
+- **Embedding the whole vault:** one `memor embed` now loops in batches
+  until nothing is pending (progress on stderr, JSON summary on stdout), so
+  after `init` + `embed`, `doctor` is clean with no repeat runs. `--limit N`
+  caps a run at N chunks. `watch --embed` still embeds one bounded batch per
+  save by design.
 - **Agents:** ask the **Notes agent** (subagent) to find, summarize,
   and curate — it gets the full `memor_*` tools. The **coding agent**
   (build) only ever sees the read-only `memor-ro_*` tools and refuses
