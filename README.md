@@ -8,7 +8,9 @@ The project is called `memor`. The command you type is `memor`. Everything below
 ## What it is (and is not)
 
 Memor is a folder of plain Markdown files you own, plus a search index built over them.
-Your notes stay readable in any editor; the index is derived and can always be rebuilt.
+Your notes stay readable in any editor; the search index is derived and can always be
+rebuilt. Rebuilds preserve note IDs, revision history, tombstones, the audit log,
+and trash — and snapshot the DB to `.memor/backups/` first.
 It is not a chatbot and it does not write for you — it finds your notes and shows each hit with a citation.
 
 ## Quick start

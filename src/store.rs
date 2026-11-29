@@ -1,8 +1,9 @@
 //! SQLite catalog + FTS5 keyword index.
 //!
-//! The database is derived data: Markdown files are canonical and the full
-//! index can be rebuilt with `memor rebuild`. Uses `rusqlite` bundled
-//! SQLite so Windows needs no system SQLite.
+//! The search index is derived data: Markdown files are canonical and it can
+//! be rebuilt with `memor rebuild`, which preserves note IDs, revisions,
+//! tombstones, and audit history. Uses `rusqlite` bundled SQLite so Windows
+//! needs no system SQLite.
 
 use crate::exclude::{ExcludeSet, SkippedCounts, walk_vault};
 use crate::markdown::{chunk_note, extract_links};
@@ -24,6 +25,16 @@ pub struct Store {
 
 /// Current catalog schema version, recorded in `meta` for future migrations.
 pub const SCHEMA_VERSION: &str = "1";
+
+/// Current chunker version, recorded in `meta` as `chunker_version`.
+/// Bump when `markdown::chunk_note` changes paragraph splitting: `doctor`
+/// warns on DBs built by an older chunker, and `rebuild` re-chunks drifted
+/// notes in place (note UUIDs and revisions are preserved).
+/// `"1"` is the CRLF-fixed chunker; a DB with chunks but no marker is legacy.
+pub const CHUNKER_VERSION: &str = "1";
+
+/// `meta` key holding [`CHUNKER_VERSION`] for the chunks in this DB.
+pub const CHUNKER_VERSION_KEY: &str = "chunker_version";
 
 impl Store {
     pub fn open(vault: &Vault) -> Result<Self> {
@@ -140,6 +151,13 @@ impl Store {
         self.conn.execute(
             "INSERT OR IGNORE INTO meta (key, value) VALUES ('schema_version', ?1)",
             params![SCHEMA_VERSION],
+        )?;
+        // Fresh DBs (no chunks yet) are current-chunker by construction, so
+        // mark them and keep `doctor` quiet. DBs that already hold chunks
+        // keep no marker and warn as legacy until a rebuild re-chunks them.
+        self.conn.execute(
+            "INSERT INTO meta (key, value) SELECT 'chunker_version', ?1 WHERE NOT EXISTS (SELECT 1 FROM chunks) AND NOT EXISTS (SELECT 1 FROM meta WHERE key = 'chunker_version')",
+            params![CHUNKER_VERSION],
         )?;
         Ok(())
     }
@@ -265,6 +283,8 @@ impl Store {
             skipped: walk.skipped,
             excluded_purged,
             skipped_paths: walk.skipped_paths,
+            rechunked: 0,
+            snapshot: None,
         })
     }
 
@@ -444,13 +464,164 @@ impl Store {
         Ok((report.changed, report.total_chunks))
     }
 
+    /// Full rebuild that preserves identity and history.
+    ///
+    /// Only derived data is regenerated (`chunks`, `chunks_fts`, `links`,
+    /// `tags`, `aliases`, vectors). Never wiped: `notes` (UUIDs, titles,
+    /// revision pointers), `revisions`, `tombstones` (+ `.memor/trash/*`
+    /// files on disk), `audit`, `meta`.
+    ///
+    /// Steps: snapshot the DB (aborts before any change on failure), reuse
+    /// the normal scan reconciliation verbatim (unchanged files keep UUIDs
+    /// and revisions with no audit noise; changed/missing/new files follow
+    /// the external-edit paths), re-chunk notes whose stored chunks differ
+    /// from a fresh chunking (same note UUID and revision, new chunk IDs),
+    /// purge orphan vectors, stamp the chunker marker, and record exactly
+    /// one `rebuild` audit row.
     pub fn rebuild_with_excludes(&mut self, extra: &[String], verbose: bool) -> Result<ScanReport> {
-        self.conn.execute_batch(
-            "DELETE FROM chunks_fts; DELETE FROM chunks; DELETE FROM revisions; DELETE FROM notes; DELETE FROM tombstones; DELETE FROM links; DELETE FROM tags; DELETE FROM aliases;",
+        let snapshot = self.snapshot_db()?;
+        let mut out = self.scan_with_excludes(extra, verbose)?;
+        out.rechunked = self.rechunk_drifted()?;
+        self.purge_orphan_vectors()?;
+        self.set_meta(CHUNKER_VERSION_KEY, CHUNKER_VERSION)?;
+        self.audit(
+            "rebuild",
+            "",
+            &format!(
+                "full index rebuild from Markdown (snapshot {})",
+                snapshot.display()
+            ),
         )?;
-        let out = self.scan_with_excludes(extra, verbose)?;
-        self.audit("rebuild", "", "full index rebuild from Markdown")?;
+        out.snapshot = Some(snapshot);
         Ok(out)
+    }
+
+    /// Snapshot the live DB to `.memor/backups/` via `VACUUM INTO` (online,
+    /// Windows-safe, compacts as it copies). Keeps the last 3 snapshots,
+    /// never the one just taken. Fails before any index change on error.
+    pub fn snapshot_db(&self) -> Result<std::path::PathBuf> {
+        let dir = self.vault_root.join(".memor/backups");
+        std::fs::create_dir_all(&dir)?;
+        let stamp = chrono::Utc::now().format("%Y%m%d-%H%M%S").to_string();
+        let mut n = 0u32;
+        let path = loop {
+            let name = if n == 0 {
+                format!("memor-backup-{stamp}.db")
+            } else {
+                format!("memor-backup-{stamp}-{n}.db")
+            };
+            let candidate = dir.join(name);
+            if !candidate.exists() {
+                break candidate;
+            }
+            n += 1;
+        };
+        // VACUUM INTO takes a literal, not a parameter: escape the quote.
+        let literal = path.to_string_lossy().replace('\'', "''");
+        self.conn
+            .execute_batch(&format!("VACUUM INTO '{literal}'"))
+            .with_context(|| format!("snapshot db to {}", path.display()))?;
+        // Retention: keep the 3 newest (the just-taken snapshot sorts last
+        // by construction, so it is never pruned here).
+        let mut snaps: Vec<std::path::PathBuf> = std::fs::read_dir(&dir)?
+            .filter_map(|e| e.ok().map(|e| e.path()))
+            .filter(|p| {
+                p.file_name()
+                    .and_then(|f| f.to_str())
+                    .map(|f| f.starts_with("memor-backup-") && f.ends_with(".db"))
+                    .unwrap_or(false)
+            })
+            .collect();
+        snaps.sort();
+        while snaps.len() > 3 {
+            let oldest = snaps.remove(0);
+            let _ = std::fs::remove_file(&oldest);
+        }
+        Ok(path)
+    }
+
+    /// Re-chunk live notes whose stored chunks differ from a fresh chunking
+    /// (chunker drift). Note UUIDs and revisions are preserved: rewritten
+    /// chunks point at the note's current revision, no revision or audit
+    /// rows are created. Notes with identical chunks keep chunk IDs and
+    /// vectors (zero re-embed). Tombstoned, excluded, and unreadable notes
+    /// are skipped. Returns the number of notes re-chunked.
+    fn rechunk_drifted(&mut self) -> Result<usize> {
+        let live: Vec<(String, String, String, String)> = self
+            .conn
+            .prepare("SELECT id, path, content_hash, revision_id FROM notes WHERE deleted = 0")?
+            .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))?
+            .collect::<std::result::Result<Vec<_>, _>>()?;
+        let excludes = ExcludeSet::load(&self.vault_root, &[]);
+        let mut rechunked = 0;
+        for (id, rel, content_hash, revision_id) in live {
+            if excludes.matches_rel(&rel) {
+                continue;
+            }
+            let bytes = match self.read_note_bytes(&rel) {
+                Ok(b) => b,
+                Err(e) => {
+                    tracing::warn!("rechunk skipping {rel}: {e:#}");
+                    continue;
+                }
+            };
+            if sha256_hex(&bytes) != content_hash {
+                // Changed under us (or untracked drift): the next scan
+                // reconciles it through the normal external-edit path.
+                continue;
+            }
+            let text = String::from_utf8_lossy(&bytes).to_string();
+            let note_id = Uuid::parse_str(&id).unwrap_or_else(|_| Uuid::new_v4());
+            let rev_id = Uuid::parse_str(&revision_id).unwrap_or_else(|_| Uuid::new_v4());
+            let fresh: Vec<(String, String)> =
+                crate::markdown::chunk_note(note_id, rev_id, &text, 1200)
+                    .into_iter()
+                    .map(|c| {
+                        (
+                            serde_json::to_string(&c.heading_path).unwrap_or_default(),
+                            c.text,
+                        )
+                    })
+                    .collect();
+            let stored: Vec<(String, String)> = self
+                .conn
+                .prepare(
+                    "SELECT heading_path, text FROM chunks WHERE note_id = ?1 ORDER BY start_byte",
+                )?
+                .query_map(params![id], |r| Ok((r.get(0)?, r.get(1)?)))?
+                .collect::<std::result::Result<Vec<_>, _>>()?;
+            if stored == fresh {
+                continue;
+            }
+            let title = crate::markdown::parse_note(&text).title;
+            self.rewrite_chunks(&note_id, &rev_id, &rel, &title, &text)?;
+            rechunked += 1;
+        }
+        Ok(rechunked)
+    }
+
+    /// Delete vector rows with no live chunk (orphans from pre-fix rebuilds
+    /// or drift). No-op when the vector tables don't exist. Rebuild calls
+    /// this so `vec_count` reconciles with the live chunk count after the
+    /// next `embed`.
+    fn purge_orphan_vectors(&mut self) -> Result<()> {
+        let tables: i64 = self.conn.query_row(
+            "SELECT COUNT(*) FROM sqlite_master WHERE name IN ('vec_chunks','vec_map')",
+            [],
+            |r| r.get(0),
+        )?;
+        if tables != 2 {
+            return Ok(());
+        }
+        self.conn.execute(
+            "DELETE FROM vec_map WHERE chunk_id NOT IN (SELECT id FROM chunks)",
+            [],
+        )?;
+        self.conn.execute(
+            "DELETE FROM vec_chunks WHERE rowid NOT IN (SELECT rowid FROM vec_map)",
+            [],
+        )?;
+        Ok(())
     }
 
     pub fn list_notes(&self, limit: usize) -> Result<Vec<Note>> {
@@ -998,7 +1169,6 @@ impl Store {
         Ok(())
     }
 
-    #[cfg(feature = "embed")]
     fn get_meta(&self, key: &str) -> Result<Option<String>> {
         Ok(self
             .conn
@@ -1008,7 +1178,6 @@ impl Store {
             .ok())
     }
 
-    #[cfg(feature = "embed")]
     fn set_meta(&self, key: &str, value: &str) -> Result<()> {
         self.conn.execute(
             "INSERT INTO meta (key, value) VALUES (?1, ?2) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
@@ -1521,6 +1690,16 @@ pub struct ScanReport {
     /// Vault-relative skipped paths; only populated with `verbose = true`.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub skipped_paths: Vec<String>,
+    /// Notes re-chunked for chunker drift (rebuild only).
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub rechunked: usize,
+    /// DB snapshot taken before the rebuild (rebuild only).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub snapshot: Option<std::path::PathBuf>,
+}
+
+fn is_zero(n: &usize) -> bool {
+    *n == 0
 }
 
 /// Stale-index and consistency diagnostics (M3): compares the catalog
@@ -1626,8 +1805,25 @@ impl Store {
             issues.push(DoctorIssue {
                 kind: "fts-drift".into(),
                 path: String::new(),
-                detail: format!("{chunks} chunks but {fts} FTS rows; run rebuild"),
+                detail: format!("{chunks} chunks but {fts} FTS rows; run rebuild (a snapshot is taken automatically to .memor/backups/)"),
                 severity: "error".into(),
+            });
+        }
+
+        // 3b. Chunker drift: chunks built by an older chunker (or an unknown
+        // one, when the marker is absent) predate paragraph-splitting fixes.
+        // Warning only: search still works, and `validate` stays green.
+        let marker = self.get_meta(CHUNKER_VERSION_KEY)?;
+        if chunks > 0 && marker.as_deref() != Some(CHUNKER_VERSION) {
+            issues.push(DoctorIssue {
+                kind: "stale-chunker".into(),
+                path: String::new(),
+                detail: format!(
+                    "chunks built by chunker {} (binary expects {}); run rebuild to re-chunk in place (note IDs and history are preserved; a snapshot is taken automatically to .memor/backups/)",
+                    marker.as_deref().unwrap_or("unknown"),
+                    CHUNKER_VERSION
+                ),
+                severity: "warn".into(),
             });
         }
 
@@ -1955,6 +2151,275 @@ mod tests {
         assert_eq!(
             std::fs::read(store.vault_root.join("crlf.md")).unwrap(),
             original.as_bytes()
+        );
+    }
+
+    fn chunk_ids(store: &Store) -> Vec<String> {
+        store
+            .conn
+            .prepare("SELECT id FROM chunks ORDER BY id")
+            .unwrap()
+            .query_map([], |r| r.get::<_, String>(0))
+            .unwrap()
+            .collect::<std::result::Result<Vec<_>, _>>()
+            .unwrap()
+    }
+
+    fn table_count(store: &Store, table: &str) -> i64 {
+        store
+            .conn
+            .query_row(&format!("SELECT COUNT(*) FROM {table}"), [], |r| r.get(0))
+            .unwrap()
+    }
+
+    fn audit_ops(store: &Store) -> Vec<String> {
+        store
+            .audit_log(10000, None)
+            .unwrap()
+            .iter()
+            .map(|e| e.op.clone())
+            .collect()
+    }
+
+    fn backup_files(store: &Store) -> Vec<std::path::PathBuf> {
+        let dir = store.vault_root.join(".memor/backups");
+        let mut out: Vec<std::path::PathBuf> = std::fs::read_dir(&dir)
+            .map(|rd| rd.filter_map(|e| e.ok()).map(|e| e.path()).collect())
+            .unwrap_or_default();
+        out.sort();
+        out
+    }
+
+    #[test]
+    fn rebuild_preserves_identity_no_dup_audit() {
+        let (_tmp, mut store) = test_store("vault-rebuild-id");
+        let a = store.create_note("a.md", "# A\n\nhello\n").unwrap();
+        let b = store.create_note("b.md", "# B\n\nworld\n").unwrap();
+        let audits_before = audit_ops(&store);
+        let revs_before = table_count(&store, "revisions");
+        store.rebuild().unwrap();
+        let live: Vec<(String, String, String)> = store
+            .conn
+            .prepare("SELECT path, id, revision_id FROM notes WHERE deleted = 0")
+            .unwrap()
+            .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
+            .unwrap()
+            .collect::<std::result::Result<Vec<_>, _>>()
+            .unwrap();
+        let ids: std::collections::HashMap<String, (String, String)> =
+            live.into_iter().map(|(p, i, r)| (p, (i, r))).collect();
+        assert_eq!(ids.len(), 2);
+        assert_eq!(ids["a.md"].0, a.id.to_string(), "UUID must survive rebuild");
+        assert_eq!(ids["b.md"].0, b.id.to_string(), "UUID must survive rebuild");
+        assert_eq!(ids["a.md"].1, a.revision_id.to_string());
+        assert_eq!(ids["b.md"].1, b.revision_id.to_string());
+        assert_eq!(table_count(&store, "revisions"), revs_before);
+        // Exactly one new audit row (the rebuild itself): no external_create
+        // duplicates for unchanged notes.
+        let after = audit_ops(&store);
+        assert_eq!(after.len(), audits_before.len() + 1, "{after:?}");
+        assert_eq!(after[0], "rebuild");
+        assert!(!after[1..].windows(1).any(|w| w[0] == "rebuild"));
+    }
+
+    #[test]
+    fn rebuild_preserves_tombstone_and_restores() {
+        let (_tmp, mut store) = test_store("vault-rebuild-tomb");
+        let original = "# Gone\n\npoof\n";
+        let note = store.create_note("gone.md", original).unwrap();
+        let rev = note.revision_id.to_string();
+        store.delete_note("gone.md", &rev, true, None).unwrap();
+        assert_eq!(store.list_deleted(10).unwrap().len(), 1);
+        store.rebuild().unwrap();
+        let dead = store.list_deleted(10).unwrap();
+        assert_eq!(dead.len(), 1, "tombstone must survive rebuild");
+        assert_eq!(dead[0].path, "gone.md");
+        let restored = store.restore_note("gone.md").unwrap();
+        assert_eq!(restored.id, note.id);
+        let (_, text) = store.read_note_by_path("gone.md").unwrap().unwrap();
+        assert_eq!(text, original);
+    }
+
+    #[test]
+    fn rebuild_restore_via_reassembly_after_rebuild() {
+        let (_tmp, mut store) = test_store("vault-rebuild-reasm");
+        let original = "# T\r\n\r\nBody here.";
+        let note = store.create_note("crlf.md", original).unwrap();
+        let rev = note.revision_id.to_string();
+        store.delete_note("crlf.md", &rev, true, None).unwrap();
+        // Trash missing: force the chunk-reassembly fallback.
+        let trash = store.trash_rel(&note.id);
+        std::fs::remove_file(store.vault_root.join(&trash)).unwrap();
+        store.rebuild().unwrap();
+        assert_eq!(store.list_deleted(10).unwrap().len(), 1);
+        let restored = store.restore_note("crlf.md").unwrap();
+        assert_eq!(restored.id, note.id);
+        assert_eq!(
+            std::fs::read(store.vault_root.join("crlf.md")).unwrap(),
+            original.as_bytes()
+        );
+    }
+
+    #[test]
+    fn rebuild_handles_edited_deleted_new_on_disk() {
+        let (_tmp, mut store) = test_store("vault-rebuild-disk");
+        let a = store.create_note("a.md", "# A\n\nv1\n").unwrap();
+        store.create_note("b.md", "# B\n\nbye\n").unwrap();
+        // External edits without a scan: modify, delete, add.
+        std::fs::write(store.vault_root.join("a.md"), "# A\n\nv2 edited\n").unwrap();
+        std::fs::remove_file(store.vault_root.join("b.md")).unwrap();
+        std::fs::write(store.vault_root.join("c.md"), "# C\n\nnew\n").unwrap();
+        store.rebuild().unwrap();
+        // Edited: same UUID, new revision, external_update audit.
+        let (kept, _) = store.read_note_by_path("a.md").unwrap().unwrap();
+        assert_eq!(kept.id, a.id, "edited note keeps its UUID");
+        assert_ne!(kept.revision_id.to_string(), a.revision_id.to_string());
+        // Deleted on disk: tombstoned like a normal scan.
+        assert!(store.read_note_by_path("b.md").unwrap().is_none());
+        let dead = store.list_deleted(10).unwrap();
+        assert!(dead.iter().any(|d| d.path == "b.md"));
+        // New file: normal external-create.
+        assert!(store.read_note_by_path("c.md").unwrap().is_some());
+        let ops = audit_ops(&store);
+        assert!(ops.contains(&"external_update".to_string()), "{ops:?}");
+        assert!(ops.contains(&"external_create".to_string()), "{ops:?}");
+    }
+
+    #[test]
+    fn rebuild_purge_excluded_intact() {
+        let (_tmp, mut store) = test_store("vault-rebuild-purge");
+        store.create_note("keep.md", "# Keep\n\nstays\n").unwrap();
+        std::fs::write(store.vault_root.join(".memorignore"), "drop\n").unwrap();
+        std::fs::create_dir_all(store.vault_root.join("drop")).unwrap();
+        std::fs::write(store.vault_root.join("drop/x.md"), "# X\n\ngone\n").unwrap();
+        store.rebuild().unwrap();
+        let paths: Vec<String> = store
+            .list_notes(100)
+            .unwrap()
+            .into_iter()
+            .map(|n| n.path)
+            .collect();
+        assert!(paths.contains(&"keep.md".to_string()));
+        assert!(!paths.iter().any(|p| p == "drop/x.md"));
+        // File untouched on disk, no tombstone (purge, not delete).
+        assert!(store.vault_root.join("drop/x.md").exists());
+        assert!(store.list_deleted(10).unwrap().is_empty());
+    }
+
+    #[test]
+    fn rebuild_rechunks_crlf_keeping_uuid() {
+        let (_tmp, mut store) = test_store("vault-rebuild-crlf");
+        // Long CRLF note (>1200 chars so it must split): single section.
+        let mut paras = vec![String::from("# Meadow")];
+        for i in 0..12 {
+            paras.push(format!("Paragraph {i} with enough words to push the section past the chunk cap steadily and then some more words."));
+        }
+        let crlf = paras.join("\r\n\r\n") + "\r\n";
+        assert!(crlf.len() > 1200);
+        let note = store.create_note("meadow.md", &crlf).unwrap();
+        let before = table_count(&store, "chunks");
+        assert!(before >= 2, "CRLF fix must split at scan time");
+        store.rebuild().unwrap();
+        let (kept, _) = store.read_note_by_path("meadow.md").unwrap().unwrap();
+        assert_eq!(kept.id, note.id);
+        assert_eq!(kept.revision_id.to_string(), note.revision_id.to_string());
+        let after_ids = chunk_ids(&store);
+        assert_eq!(after_ids.len() as i64, before, "same chunking, same chunks");
+        // Chunk text keeps the file's own CRLF endings (verbatim).
+        let texts: Vec<String> = store
+            .conn
+            .prepare("SELECT text FROM chunks ORDER BY start_byte")
+            .unwrap()
+            .query_map([], |r| r.get::<_, String>(0))
+            .unwrap()
+            .collect::<std::result::Result<Vec<_>, _>>()
+            .unwrap();
+        assert!(texts.iter().any(|t| t.contains("\r\n")));
+    }
+
+    #[test]
+    fn rebuild_unchanged_vault_is_noop() {
+        let (_tmp, mut store) = test_store("vault-rebuild-noop");
+        store.create_note("a.md", "# A\n\nhello\n").unwrap();
+        store.create_note("b.md", "# B\n\nworld\n").unwrap();
+        let ids_before = chunk_ids(&store);
+        let revs_before = table_count(&store, "revisions");
+        let audits_before = audit_ops(&store).len();
+        store.rebuild().unwrap();
+        // No chunk churn for an unchanged vault: identical chunk IDs.
+        assert_eq!(chunk_ids(&store), ids_before);
+        assert_eq!(table_count(&store, "revisions"), revs_before);
+        assert_eq!(audit_ops(&store).len(), audits_before + 1);
+    }
+
+    #[test]
+    fn rebuild_takes_snapshot_and_prunes_retention() {
+        let (_tmp, mut store) = test_store("vault-rebuild-snap");
+        store.create_note("a.md", "# A\n\nhello\n").unwrap();
+        for _ in 0..4 {
+            store.rebuild().unwrap();
+        }
+        let files = backup_files(&store);
+        // Last 3 kept, never the one just taken.
+        assert_eq!(files.len(), 3, "{files:?}");
+        assert!(files.iter().all(|p| {
+            p.file_name()
+                .unwrap()
+                .to_string_lossy()
+                .starts_with("memor-backup-")
+        }));
+    }
+
+    #[cfg(feature = "embed")]
+    #[test]
+    fn rebuild_keeps_vectors_for_unchanged_notes() {
+        use crate::embed::StubEmbedder;
+        let (_tmp, mut store) = test_store("vault-rebuild-vec");
+        store.create_note("a.md", "# A\n\nhello world\n").unwrap();
+        store.create_note("b.md", "# B\n\ngoodbye world\n").unwrap();
+        let mut stub = StubEmbedder;
+        store.embed_all(&mut stub, 500, None).unwrap();
+        let vecs_before = store.vec_count().unwrap();
+        assert!(vecs_before > 0);
+        let ids_before = chunk_ids(&store);
+        store.rebuild().unwrap();
+        assert_eq!(chunk_ids(&store), ids_before, "no chunk churn");
+        assert_eq!(store.vec_count().unwrap(), vecs_before, "no vector churn");
+    }
+
+    #[cfg(feature = "embed")]
+    #[test]
+    fn rebuild_purges_orphan_vectors() {
+        use crate::embed::StubEmbedder;
+        let (_tmp, mut store) = test_store("vault-rebuild-orphan");
+        store.create_note("a.md", "# A\n\nhello world\n").unwrap();
+        let mut stub = StubEmbedder;
+        store.embed_all(&mut stub, 500, None).unwrap();
+        let live_chunks = table_count(&store, "chunks") as usize;
+        assert_eq!(store.vec_count().unwrap(), live_chunks);
+        // Simulate drift: a chunk row disappears, its vector is orphaned.
+        store
+            .conn
+            .execute(
+                "DELETE FROM chunks WHERE id NOT IN (SELECT id FROM chunks LIMIT 1)",
+                [],
+            )
+            .unwrap();
+        store.rebuild().unwrap();
+        store.embed_all(&mut stub, 500, None).unwrap();
+        // No vec_map row without a live chunk; counts reconcile.
+        let orphans: i64 = store
+            .conn
+            .query_row(
+                "SELECT COUNT(*) FROM vec_map WHERE chunk_id NOT IN (SELECT id FROM chunks)",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(orphans, 0);
+        assert_eq!(
+            store.vec_count().unwrap(),
+            table_count(&store, "chunks") as usize
         );
     }
 

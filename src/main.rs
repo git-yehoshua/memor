@@ -129,6 +129,8 @@ enum Cmd {
         op: Option<String>,
     },
     /// Drop and rebuild all derived indexes from Markdown files.
+    /// Preserves note IDs, revisions, tombstones, audit history, and trash;
+    /// snapshots the DB to .memor/backups/ first.
     Rebuild {
         /// Extra exclude patterns (same semantics as .memorignore; in-memory only).
         #[arg(long)]
@@ -335,9 +337,12 @@ async fn main() -> Result<()> {
             let mut s = Store::open(&v)?;
             let report = s.rebuild_with_excludes(&exclude, false)?;
             println!(
-                "rebuild complete: {} notes, {} chunks",
-                report.changed, report.total_chunks
+                "rebuild complete: {} notes, {} chunks ({} re-chunked, identity and history preserved)",
+                report.changed, report.total_chunks, report.rechunked
             );
+            if let Some(snap) = &report.snapshot {
+                println!("snapshot: {}", snap.display());
+            }
             print_skipped(&report, false);
         }
         Cmd::Validate => {

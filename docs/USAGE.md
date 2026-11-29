@@ -121,10 +121,12 @@ comes back on next login — see below).
   (build) only ever sees the read-only `memor-ro_*` tools and refuses
   writes. You do not choose per question; you choose per agent, and
   the wiring (below) enforces it.
-- **When to run `memor doctor`:** after a crash/power loss, if search
-  results look stale despite `watch` running, or when `validate` fails
-  in CI. `doctor` reports; `memor rebuild` regenerates everything
-  derived (catalog, FTS, vectors) from the Markdown:
+ - **When to run `memor doctor`:** after a crash/power loss, if search
+   results look stale despite `watch` running, or when `validate` fails
+   in CI. `doctor` reports; `memor rebuild` regenerates derived data
+   (chunks, FTS, links, tags, vectors) from the Markdown while preserving
+   note IDs, revisions, tombstones, audit history, and trash — and
+   snapshots the DB to `.memor/backups/` first:
   ```powershell
   memor --vault "C:\Users\Admin\Documents\Notes" doctor
   memor --vault "C:\Users\Admin\Documents\Notes" rebuild
@@ -174,7 +176,8 @@ arguments `--vault "C:\Users\Admin\Documents\Notes" watch --embed`.
 - **Stale index (search misses a note you just saved):**
   `watch` was probably not running. Run `memor scan` once, then
   `memor doctor`. If `doctor` reports errors, commit the vault and
-  `memor rebuild`. If misses persist, log them in `eval/dogfood-log.md`.
+  `memor rebuild` (snapshot automatic to `.memor/backups/`; history
+  preserved). If misses persist, log them in `eval/dogfood-log.md`.
 - **Model cache re-downloading (~40 MB every first search, `-32001`
   timeouts in agents):** the embedding model must live in one stable
   place. Both MCP entries already set

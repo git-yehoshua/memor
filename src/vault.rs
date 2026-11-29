@@ -162,7 +162,9 @@ impl Vault {
         Ok(joined)
     }
 
-    /// Path of the internal application database (derived data, rebuildable).
+    /// Path of the internal application database (search index derived and
+    /// rebuildable; note IDs, revisions, tombstones, and audit history are
+    /// preserved across rebuilds).
     pub fn db_path(&self) -> PathBuf {
         self.root.join(".memor").join("memor.db")
     }

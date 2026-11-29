@@ -48,6 +48,23 @@ No off-machine copy — dropped by decision, out of scope.
   timeout raise needed. Follow-up: no stray `.fastembed_cache` dirs
   have reappeared; if timeouts return, check that env var first.
 
+## 2026-11-29 — post-fix verification probes (no misses)
+
+Vault `Documents\Notes` (71 notes, restored DB — see rebuild-safety
+handoff): 5/5 answered in hybrid top-3, all citations faithful.
+- cutover steps → stage catalog #1, cutover runbook #2–3 (canonical
+  second; related overview first — ranking note, not a miss).
+- migration rollback → troubleshooting/rollback note #1–2.
+- REST naming conventions → endpoint-standards note #1–2.
+- coding-agent start prompt → duplicate-titled twin #1, canonical #3
+  (same-name crowding visible live; collapse does not apply — texts
+  differ — per-note cap kept both).
+- AI-slop prevention → research report #1–2.
+Docs throwaway copy (8 notes): upgrade binary → USAGE upgrade section;
+model cache → ci Model cache; read-only → opencode §1b. 3/3 rank 1.
+Zero misses to log; twin-first (Q4) and canonical-second (Q1) are the
+two ranking observations to watch.
+
 ## Cause guide
 
 - **chunking**: right note found but wrong section, or answer spans a

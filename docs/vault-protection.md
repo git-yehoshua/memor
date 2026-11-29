@@ -49,11 +49,15 @@ Tips:
 - Commit messages are for future-you: what kind of notes, not internals.
 - `memor audit` shows the operation history (creates/updates/moves/
   deletes/conflicts); git shows the content diffs. They complement each other.
-- If `memor doctor` ever reports `trash-missing` or `fts-drift`,
-  commit first, then `memor rebuild`.
+- If `memor doctor` ever reports `trash-missing`, `fts-drift`, or
+  `stale-chunker`, commit first, then `memor rebuild`. Rebuild preserves
+  note IDs, revisions, tombstones, audit history, and trash, and snapshots
+  the DB to `.memor/backups/` (last 3 kept) before changing anything.
 
-You do **not** need to back up `.memor/` — `memor rebuild` regenerates it
-from the Markdown.
+Snapshots live inside `.memor/` — they are not versioned and not
+off-machine. They protect against a bad rebuild, not disk loss: for a real
+backup, copy `.memor/memor.db` somewhere stable (plus git, which already
+covers the Markdown).
 
 ## What this does not do
 

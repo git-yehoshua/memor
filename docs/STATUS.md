@@ -20,8 +20,10 @@ sync story of its own, tested by hand on Windows only.
 
 ### 1. Keep notes in a plain folder (your vault: `Documents\Notes`)
 
-- Notes are ordinary `.md` files. They are the source of truth; everything
-  else (index, embeddings) is rebuildable with `memor rebuild`.
+- Notes are ordinary `.md` files. They are the source of truth; the search
+  index (chunks, FTS, embeddings) is rebuildable with `memor rebuild`,
+  which preserves note IDs, revisions, tombstones, audit history, and
+  trash, and snapshots the DB to `.memor/backups/` first.
 - Optional YAML front matter (`tags:` / `aliases:`) is indexed and shown.
   `[link](other.md)` and `[[other.md]]` links build a backlink graph.
 - OpenCode, VS Code, Obsidian, or Notepad can edit the same files; external

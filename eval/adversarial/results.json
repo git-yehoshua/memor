@@ -13,7 +13,7 @@
         "heading_ok":  true,
         "snippet_ok":  true,
         "more_on_expected":  0,
-        "ms":  72
+        "ms":  39
     },
     {
         "id":  "crowded-id-01",
@@ -29,7 +29,7 @@
         "heading_ok":  true,
         "snippet_ok":  true,
         "more_on_expected":  0,
-        "ms":  425
+        "ms":  378
     },
     {
         "id":  "crowded-id-01",
@@ -45,7 +45,7 @@
         "heading_ok":  true,
         "snippet_ok":  true,
         "more_on_expected":  0,
-        "ms":  412
+        "ms":  351
     },
     {
         "id":  "mirror-01",
@@ -61,7 +61,7 @@
         "heading_ok":  true,
         "snippet_ok":  true,
         "more_on_expected":  0,
-        "ms":  55
+        "ms":  47
     },
     {
         "id":  "mirror-01",
@@ -77,7 +77,7 @@
         "heading_ok":  true,
         "snippet_ok":  true,
         "more_on_expected":  0,
-        "ms":  405
+        "ms":  328
     },
     {
         "id":  "mirror-01",
@@ -93,7 +93,7 @@
         "heading_ok":  true,
         "snippet_ok":  true,
         "more_on_expected":  0,
-        "ms":  393
+        "ms":  343
     },
     {
         "id":  "giant-01",
@@ -109,7 +109,7 @@
         "heading_ok":  true,
         "snippet_ok":  true,
         "more_on_expected":  0,
-        "ms":  47
+        "ms":  60
     },
     {
         "id":  "giant-01",
@@ -125,7 +125,7 @@
         "heading_ok":  true,
         "snippet_ok":  true,
         "more_on_expected":  0,
-        "ms":  387
+        "ms":  342
     },
     {
         "id":  "giant-01",
@@ -141,7 +141,7 @@
         "heading_ok":  true,
         "snippet_ok":  true,
         "more_on_expected":  0,
-        "ms":  384
+        "ms":  344
     },
     {
         "id":  "title-01",
@@ -157,7 +157,7 @@
         "heading_ok":  true,
         "snippet_ok":  true,
         "more_on_expected":  0,
-        "ms":  39
+        "ms":  31
     },
     {
         "id":  "title-01",
@@ -173,7 +173,7 @@
         "heading_ok":  true,
         "snippet_ok":  true,
         "more_on_expected":  0,
-        "ms":  385
+        "ms":  319
     },
     {
         "id":  "title-01",
@@ -189,7 +189,7 @@
         "heading_ok":  true,
         "snippet_ok":  true,
         "more_on_expected":  0,
-        "ms":  379
+        "ms":  341
     },
     {
         "id":  "title-02",
@@ -205,7 +205,7 @@
         "heading_ok":  true,
         "snippet_ok":  true,
         "more_on_expected":  0,
-        "ms":  48
+        "ms":  52
     },
     {
         "id":  "title-02",
@@ -221,7 +221,7 @@
         "heading_ok":  true,
         "snippet_ok":  true,
         "more_on_expected":  0,
-        "ms":  405
+        "ms":  411
     },
     {
         "id":  "title-02",
@@ -237,7 +237,7 @@
         "heading_ok":  true,
         "snippet_ok":  true,
         "more_on_expected":  0,
-        "ms":  389
+        "ms":  378
     },
     {
         "id":  "samename-01",
@@ -253,7 +253,7 @@
         "heading_ok":  true,
         "snippet_ok":  true,
         "more_on_expected":  0,
-        "ms":  51
+        "ms":  35
     },
     {
         "id":  "samename-01",
@@ -269,7 +269,7 @@
         "heading_ok":  true,
         "snippet_ok":  true,
         "more_on_expected":  0,
-        "ms":  405
+        "ms":  389
     },
     {
         "id":  "samename-01",
@@ -285,7 +285,7 @@
         "heading_ok":  true,
         "snippet_ok":  true,
         "more_on_expected":  0,
-        "ms":  402
+        "ms":  398
     },
     {
         "id":  "hybridleg-01",
@@ -301,7 +301,7 @@
         "heading_ok":  true,
         "snippet_ok":  true,
         "more_on_expected":  null,
-        "ms":  58
+        "ms":  35
     },
     {
         "id":  "hybridleg-01",
@@ -317,7 +317,7 @@
         "heading_ok":  true,
         "snippet_ok":  true,
         "more_on_expected":  0,
-        "ms":  419
+        "ms":  384
     },
     {
         "id":  "hybridleg-01",
@@ -333,7 +333,7 @@
         "heading_ok":  true,
         "snippet_ok":  true,
         "more_on_expected":  0,
-        "ms":  352
+        "ms":  425
     },
     {
         "id":  "count-10",
@@ -349,7 +349,7 @@
         "heading_ok":  true,
         "snippet_ok":  true,
         "more_on_expected":  0,
-        "ms":  37
+        "ms":  47
     },
     {
         "id":  "count-10",
@@ -365,7 +365,7 @@
         "heading_ok":  true,
         "snippet_ok":  true,
         "more_on_expected":  0,
-        "ms":  358
+        "ms":  372
     },
     {
         "id":  "count-10",
@@ -381,58 +381,10 @@
         "heading_ok":  true,
         "snippet_ok":  true,
         "more_on_expected":  0,
-        "ms":  388
+        "ms":  411
     },
     {
         "id":  "unans-01",
-        "category":  "unanswerable",
-        "mode":  "fts",
-        "hits":  0,
-        "distinct_notes":  0,
-        "top5":  "",
-        "top1_path":  null,
-        "top1_score":  null,
-        "expected_in_top5":  false,
-        "citations_ok":  true,
-        "heading_ok":  true,
-        "snippet_ok":  true,
-        "more_on_expected":  null,
-        "ms":  64
-    },
-    {
-        "id":  "unans-01",
-        "category":  "unanswerable",
-        "mode":  "vector",
-        "hits":  5,
-        "distinct_notes":  4,
-        "top5":  "generated-log.md,generated-log.md,team-b/report.md,restart-guide.md,principle-b.md",
-        "top1_path":  "generated-log.md",
-        "top1_score":  -0.9717,
-        "expected_in_top5":  false,
-        "citations_ok":  true,
-        "heading_ok":  true,
-        "snippet_ok":  true,
-        "more_on_expected":  null,
-        "ms":  511
-    },
-    {
-        "id":  "unans-01",
-        "category":  "unanswerable",
-        "mode":  "hybrid",
-        "hits":  5,
-        "distinct_notes":  4,
-        "top5":  "generated-log.md,generated-log.md,team-b/report.md,restart-guide.md,principle-b.md",
-        "top1_path":  "generated-log.md",
-        "top1_score":  0.0164,
-        "expected_in_top5":  false,
-        "citations_ok":  true,
-        "heading_ok":  true,
-        "snippet_ok":  true,
-        "more_on_expected":  null,
-        "ms":  397
-    },
-    {
-        "id":  "unans-02",
         "category":  "unanswerable",
         "mode":  "fts",
         "hits":  0,
@@ -448,6 +400,54 @@
         "ms":  37
     },
     {
+        "id":  "unans-01",
+        "category":  "unanswerable",
+        "mode":  "vector",
+        "hits":  5,
+        "distinct_notes":  4,
+        "top5":  "generated-log.md,generated-log.md,team-b/report.md,restart-guide.md,principle-b.md",
+        "top1_path":  "generated-log.md",
+        "top1_score":  -0.9717,
+        "expected_in_top5":  false,
+        "citations_ok":  true,
+        "heading_ok":  true,
+        "snippet_ok":  true,
+        "more_on_expected":  null,
+        "ms":  352
+    },
+    {
+        "id":  "unans-01",
+        "category":  "unanswerable",
+        "mode":  "hybrid",
+        "hits":  5,
+        "distinct_notes":  4,
+        "top5":  "generated-log.md,generated-log.md,team-b/report.md,restart-guide.md,principle-b.md",
+        "top1_path":  "generated-log.md",
+        "top1_score":  0.0164,
+        "expected_in_top5":  false,
+        "citations_ok":  true,
+        "heading_ok":  true,
+        "snippet_ok":  true,
+        "more_on_expected":  null,
+        "ms":  324
+    },
+    {
+        "id":  "unans-02",
+        "category":  "unanswerable",
+        "mode":  "fts",
+        "hits":  0,
+        "distinct_notes":  0,
+        "top5":  "",
+        "top1_path":  null,
+        "top1_score":  null,
+        "expected_in_top5":  false,
+        "citations_ok":  true,
+        "heading_ok":  true,
+        "snippet_ok":  true,
+        "more_on_expected":  null,
+        "ms":  33
+    },
+    {
         "id":  "unans-02",
         "category":  "unanswerable",
         "mode":  "vector",
@@ -461,7 +461,7 @@
         "heading_ok":  true,
         "snippet_ok":  true,
         "more_on_expected":  null,
-        "ms":  384
+        "ms":  339
     },
     {
         "id":  "unans-02",
@@ -477,7 +477,7 @@
         "heading_ok":  true,
         "snippet_ok":  true,
         "more_on_expected":  null,
-        "ms":  417
+        "ms":  329
     },
     {
         "id":  "unans-03",
@@ -493,7 +493,7 @@
         "heading_ok":  true,
         "snippet_ok":  true,
         "more_on_expected":  null,
-        "ms":  41
+        "ms":  30
     },
     {
         "id":  "unans-03",
@@ -509,7 +509,7 @@
         "heading_ok":  true,
         "snippet_ok":  true,
         "more_on_expected":  null,
-        "ms":  394
+        "ms":  332
     },
     {
         "id":  "unans-03",
@@ -525,7 +525,7 @@
         "heading_ok":  true,
         "snippet_ok":  true,
         "more_on_expected":  null,
-        "ms":  396
+        "ms":  326
     },
     {
         "id":  "unans-04",
@@ -541,7 +541,7 @@
         "heading_ok":  true,
         "snippet_ok":  true,
         "more_on_expected":  null,
-        "ms":  36
+        "ms":  29
     },
     {
         "id":  "unans-04",
@@ -557,7 +557,7 @@
         "heading_ok":  true,
         "snippet_ok":  true,
         "more_on_expected":  null,
-        "ms":  393
+        "ms":  320
     },
     {
         "id":  "unans-04",
@@ -573,7 +573,7 @@
         "heading_ok":  true,
         "snippet_ok":  true,
         "more_on_expected":  null,
-        "ms":  432
+        "ms":  318
     },
     {
         "id":  "unans-05",
@@ -589,7 +589,7 @@
         "heading_ok":  true,
         "snippet_ok":  true,
         "more_on_expected":  null,
-        "ms":  39
+        "ms":  28
     },
     {
         "id":  "unans-05",
@@ -605,7 +605,7 @@
         "heading_ok":  true,
         "snippet_ok":  true,
         "more_on_expected":  null,
-        "ms":  394
+        "ms":  331
     },
     {
         "id":  "unans-05",
@@ -621,7 +621,7 @@
         "heading_ok":  true,
         "snippet_ok":  true,
         "more_on_expected":  null,
-        "ms":  391
+        "ms":  366
     },
     {
         "id":  "crlf-01",
@@ -637,58 +637,10 @@
         "heading_ok":  true,
         "snippet_ok":  true,
         "more_on_expected":  0,
-        "ms":  39
+        "ms":  40
     },
     {
         "id":  "crlf-01",
-        "category":  "crlf-chunking",
-        "mode":  "vector",
-        "hits":  10,
-        "distinct_notes":  8,
-        "top5":  "generated-crlf-control.md,generated-crlf.md,quarry.md,generated-crlf-control.md,generated-crlf.md",
-        "top1_path":  "generated-crlf-control.md",
-        "top1_score":  -0.8874,
-        "expected_in_top5":  true,
-        "citations_ok":  true,
-        "heading_ok":  true,
-        "snippet_ok":  true,
-        "more_on_expected":  0,
-        "ms":  402
-    },
-    {
-        "id":  "crlf-01",
-        "category":  "crlf-chunking",
-        "mode":  "hybrid",
-        "hits":  10,
-        "distinct_notes":  7,
-        "top5":  "generated-crlf.md,generated-crlf-control.md,generated-crlf-control.md,generated-crlf.md,quarry.md",
-        "top1_path":  "generated-crlf.md",
-        "top1_score":  0.0320,
-        "expected_in_top5":  true,
-        "citations_ok":  true,
-        "heading_ok":  true,
-        "snippet_ok":  true,
-        "more_on_expected":  0,
-        "ms":  429
-    },
-    {
-        "id":  "crlf-02",
-        "category":  "crlf-chunking",
-        "mode":  "fts",
-        "hits":  8,
-        "distinct_notes":  5,
-        "top5":  "generated-crlf-control.md,generated-crlf.md,generated-crlf-control.md,generated-crlf.md,blue/plan.md",
-        "top1_path":  "generated-crlf-control.md",
-        "top1_score":  26.2266,
-        "expected_in_top5":  true,
-        "citations_ok":  true,
-        "heading_ok":  true,
-        "snippet_ok":  true,
-        "more_on_expected":  0,
-        "ms":  38
-    },
-    {
-        "id":  "crlf-02",
         "category":  "crlf-chunking",
         "mode":  "vector",
         "hits":  10,
@@ -704,6 +656,54 @@
         "ms":  376
     },
     {
+        "id":  "crlf-01",
+        "category":  "crlf-chunking",
+        "mode":  "hybrid",
+        "hits":  10,
+        "distinct_notes":  7,
+        "top5":  "generated-crlf.md,generated-crlf-control.md,generated-crlf-control.md,generated-crlf.md,quarry.md",
+        "top1_path":  "generated-crlf.md",
+        "top1_score":  0.0320,
+        "expected_in_top5":  true,
+        "citations_ok":  true,
+        "heading_ok":  true,
+        "snippet_ok":  true,
+        "more_on_expected":  0,
+        "ms":  350
+    },
+    {
+        "id":  "crlf-02",
+        "category":  "crlf-chunking",
+        "mode":  "fts",
+        "hits":  8,
+        "distinct_notes":  5,
+        "top5":  "generated-crlf-control.md,generated-crlf.md,generated-crlf-control.md,generated-crlf.md,blue/plan.md",
+        "top1_path":  "generated-crlf-control.md",
+        "top1_score":  26.2266,
+        "expected_in_top5":  true,
+        "citations_ok":  true,
+        "heading_ok":  true,
+        "snippet_ok":  true,
+        "more_on_expected":  0,
+        "ms":  33
+    },
+    {
+        "id":  "crlf-02",
+        "category":  "crlf-chunking",
+        "mode":  "vector",
+        "hits":  10,
+        "distinct_notes":  8,
+        "top5":  "generated-crlf-control.md,generated-crlf.md,quarry.md,generated-crlf-control.md,generated-crlf.md",
+        "top1_path":  "generated-crlf-control.md",
+        "top1_score":  -0.8874,
+        "expected_in_top5":  true,
+        "citations_ok":  true,
+        "heading_ok":  true,
+        "snippet_ok":  true,
+        "more_on_expected":  0,
+        "ms":  380
+    },
+    {
         "id":  "crlf-02",
         "category":  "crlf-chunking",
         "mode":  "hybrid",
@@ -717,7 +717,7 @@
         "heading_ok":  true,
         "snippet_ok":  true,
         "more_on_expected":  0,
-        "ms":  353
+        "ms":  400
     },
     {
         "id":  "capcost-01@p2",
@@ -733,7 +733,7 @@
         "heading_ok":  true,
         "snippet_ok":  false,
         "more_on_expected":  1,
-        "ms":  31
+        "ms":  42
     },
     {
         "id":  "capcost-01@p2",
@@ -749,7 +749,7 @@
         "heading_ok":  true,
         "snippet_ok":  true,
         "more_on_expected":  1,
-        "ms":  350
+        "ms":  418
     },
     {
         "id":  "capcost-01@p2",
@@ -765,7 +765,7 @@
         "heading_ok":  true,
         "snippet_ok":  true,
         "more_on_expected":  1,
-        "ms":  349
+        "ms":  377
     },
     {
         "id":  "capcost-01@p0",
@@ -781,7 +781,7 @@
         "heading_ok":  true,
         "snippet_ok":  true,
         "more_on_expected":  0,
-        "ms":  60
+        "ms":  31
     },
     {
         "id":  "capcost-01@p0",
@@ -797,7 +797,7 @@
         "heading_ok":  true,
         "snippet_ok":  true,
         "more_on_expected":  0,
-        "ms":  441
+        "ms":  332
     },
     {
         "id":  "capcost-01@p0",
@@ -813,6 +813,6 @@
         "heading_ok":  true,
         "snippet_ok":  true,
         "more_on_expected":  0,
-        "ms":  401
+        "ms":  434
     }
 ]

@@ -66,4 +66,8 @@ Agent generates the final answer (server never hides sources)
 ## Derived-data rule
 
 `vault/.memor/memor.db` (SQLite + FTS + vectors) is rebuildable:
-`memor rebuild` rescans Markdown and reconstructs everything.
+`memor rebuild` regenerates only derived data (chunks, FTS, links, tags,
+aliases, vectors). It preserves note IDs, revisions, tombstones, audit
+history, and trash, and snapshots the DB to `.memor/backups/` first
+(last 3 kept; snapshots are local, not a backup — copy `memor.db`
+elsewhere for a real backup).
