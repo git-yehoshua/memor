@@ -213,8 +213,8 @@ async fn main() -> Result<()> {
             print_git_hint(&root);
         }
         Cmd::Scan { exclude, verbose } => {
-            let v = Vault::open(&root)?;
-            let mut s = Store::open(&v)?;
+            let v = Vault::open_existing(&root)?;
+            let mut s = Store::open_existing(&v)?;
             let report = s.scan_with_excludes(&exclude, verbose)?;
             println!(
                 "scan complete: {} changed notes, {} total chunks",
@@ -223,8 +223,8 @@ async fn main() -> Result<()> {
             print_skipped(&report, verbose);
         }
         Cmd::Status => {
-            let v = Vault::open(&root)?;
-            let s = Store::open(&v)?;
+            let v = Vault::open_existing(&root)?;
+            let s = Store::open_existing(&v)?;
             let st = s.status()?;
             println!("{}", serde_json::to_string_pretty(&st)?);
         }
@@ -234,16 +234,22 @@ async fn main() -> Result<()> {
             mode,
             per_note,
         } => {
-            let v = Vault::open(&root)?;
-            let s = Store::open(&v)?;
+            let v = Vault::open_existing(&root)?;
+            let s = Store::open_existing(&v)?;
             let hits = run_search(&s, &query, limit.min(50), &mode, per_note)?;
             println!("{}", serde_json::to_string_pretty(&hits)?);
         }
         Cmd::Embed { limit } => {
+            // Gate before any feature logic so both builds refuse an
+            // uninitialized vault identically.
+            {
+                let gv = Vault::open_existing(&root)?;
+                Store::open_existing(&gv)?;
+            }
             #[cfg(feature = "embed")]
             {
-                let v = Vault::open(&root)?;
-                let mut s = Store::open(&v)?;
+                let v = Vault::open_existing(&root)?;
+                let mut s = Store::open_existing(&v)?;
                 let mut e = memor::embed::fastembed_provider::BgeSmallEmbedder::load()?;
                 // Loop in 1000-chunk batches until nothing is pending (or the
                 // optional budget is consumed). Progress goes to stderr so the
@@ -287,43 +293,43 @@ async fn main() -> Result<()> {
             }
         }
         Cmd::Read { path } => {
-            let v = Vault::open(&root)?;
+            let v = Vault::open_existing(&root)?;
             v.resolve(&path)
                 .with_context(|| format!("invalid path {path}"))?;
             // Read goes through the store so symlinks are refused, not followed.
-            let s = Store::open(&v)?;
+            let s = Store::open_existing(&v)?;
             let text = s
                 .read_note_text(&path)
                 .with_context(|| format!("cannot read {path}"))?;
             print!("{text}");
         }
         Cmd::ReadSection { path, heading } => {
-            let v = Vault::open(&root)?;
+            let v = Vault::open_existing(&root)?;
             v.resolve(&path)
                 .with_context(|| format!("invalid path {path}"))?;
-            let s = Store::open(&v)?;
+            let s = Store::open_existing(&v)?;
             match s.read_section(&path, &heading)? {
                 Some(t) => print!("{t}"),
                 None => anyhow::bail!("section not found: {path} # {heading}"),
             }
         }
         Cmd::Backlinks { path } => {
-            let v = Vault::open(&root)?;
+            let v = Vault::open_existing(&root)?;
             v.resolve(&path)
                 .with_context(|| format!("invalid path {path}"))?;
-            let s = Store::open(&v)?;
+            let s = Store::open_existing(&v)?;
             let bl = s.backlinks(&path)?;
             println!("{}", serde_json::to_string_pretty(&bl)?);
         }
         Cmd::Audit { limit, op } => {
-            let v = Vault::open(&root)?;
-            let s = Store::open(&v)?;
+            let v = Vault::open_existing(&root)?;
+            let s = Store::open_existing(&v)?;
             let entries = s.audit_log(limit.min(1000), op.as_deref())?;
             println!("{}", serde_json::to_string_pretty(&entries)?);
         }
         Cmd::List { limit, deleted } => {
-            let v = Vault::open(&root)?;
-            let s = Store::open(&v)?;
+            let v = Vault::open_existing(&root)?;
+            let s = Store::open_existing(&v)?;
             if deleted {
                 let notes = s.list_deleted(limit.min(1000))?;
                 println!("{}", serde_json::to_string_pretty(&notes)?);
@@ -333,8 +339,8 @@ async fn main() -> Result<()> {
             }
         }
         Cmd::Rebuild { exclude } => {
-            let v = Vault::open(&root)?;
-            let mut s = Store::open(&v)?;
+            let v = Vault::open_existing(&root)?;
+            let mut s = Store::open_existing(&v)?;
             let report = s.rebuild_with_excludes(&exclude, false)?;
             println!(
                 "rebuild complete: {} notes, {} chunks ({} re-chunked, identity and history preserved)",
@@ -347,8 +353,8 @@ async fn main() -> Result<()> {
         }
         Cmd::Validate => {
             // Errors-only view of `doctor` (severity == "error" fails).
-            let v = Vault::open(&root)?;
-            let s = Store::open(&v)?;
+            let v = Vault::open_existing(&root)?;
+            let s = Store::open_existing(&v)?;
             let report = s.doctor()?;
             let errors: Vec<_> = report
                 .issues
@@ -369,6 +375,12 @@ async fn main() -> Result<()> {
             }
         }
         Cmd::Mcp { read_only } => {
+            // Fail fast on a missing/uninitialized vault instead of
+            // serving tools that would all refuse anyway.
+            {
+                let v = Vault::open_existing(&root)?;
+                let _gate = Store::open_existing(&v)?;
+            }
             use memor::mcp::MemorService;
             use rmcp::{ServiceExt, transport::stdio};
 
@@ -377,14 +389,14 @@ async fn main() -> Result<()> {
             server.waiting().await?;
         }
         Cmd::Create { path, content } => {
-            let v = Vault::open(&root)?;
+            let v = Vault::open_existing(&root)?;
             v.resolve(&path)
                 .with_context(|| format!("invalid path {path}"))?;
             let content = match content {
                 Some(c) => c,
                 None => read_stdin()?,
             };
-            let mut s = Store::open(&v)?;
+            let mut s = Store::open_existing(&v)?;
             let note = s.create_note(&path, &content)?;
             println!("{}", serde_json::to_string_pretty(&note)?);
         }
@@ -394,24 +406,24 @@ async fn main() -> Result<()> {
             content,
             reason,
         } => {
-            let v = Vault::open(&root)?;
+            let v = Vault::open_existing(&root)?;
             v.resolve(&path)
                 .with_context(|| format!("invalid path {path}"))?;
             let content = match content {
                 Some(c) => c,
                 None => read_stdin()?,
             };
-            let mut s = Store::open(&v)?;
+            let mut s = Store::open_existing(&v)?;
             let note = s.update_note(&path, &content, &expected, reason.as_deref())?;
             println!("{}", serde_json::to_string_pretty(&note)?);
         }
         Cmd::Move { from, to } => {
-            let v = Vault::open(&root)?;
+            let v = Vault::open_existing(&root)?;
             v.resolve(&from)
                 .with_context(|| format!("invalid path {from}"))?;
             v.resolve(&to)
                 .with_context(|| format!("invalid path {to}"))?;
-            let mut s = Store::open(&v)?;
+            let mut s = Store::open_existing(&v)?;
             let note = s.move_note(&from, &to)?;
             println!("{}", serde_json::to_string_pretty(&note)?);
         }
@@ -421,18 +433,18 @@ async fn main() -> Result<()> {
             reason,
             confirm,
         } => {
-            let v = Vault::open(&root)?;
+            let v = Vault::open_existing(&root)?;
             v.resolve(&path)
                 .with_context(|| format!("invalid path {path}"))?;
-            let mut s = Store::open(&v)?;
+            let mut s = Store::open_existing(&v)?;
             let tomb = s.delete_note(&path, &expected, confirm, reason.as_deref())?;
             println!("{}", serde_json::to_string_pretty(&tomb)?);
         }
         Cmd::Restore { path } => {
-            let v = Vault::open(&root)?;
+            let v = Vault::open_existing(&root)?;
             v.resolve(&path)
                 .with_context(|| format!("invalid path {path}"))?;
-            let mut s = Store::open(&v)?;
+            let mut s = Store::open_existing(&v)?;
             let note = s.restore_note(&path)?;
             println!("{}", serde_json::to_string_pretty(&note)?);
         }
@@ -457,8 +469,8 @@ async fn main() -> Result<()> {
             )?;
         }
         Cmd::Doctor => {
-            let v = Vault::open(&root)?;
-            let s = Store::open(&v)?;
+            let v = Vault::open_existing(&root)?;
+            let s = Store::open_existing(&v)?;
             let report = s.doctor()?;
             println!("{}", serde_json::to_string_pretty(&report)?);
             if !report.ok {

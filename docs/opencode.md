@@ -34,14 +34,35 @@ not by a second server. In `~/.config/opencode/opencode.jsonc`
 ```
 
 Verify: `opencode mcp list` → `✓ memor` connected (and no `memor-ro`;
-2 servers with Roblox_Studio).
+2 servers with Roblox_Studio). No `FASTEMBED_CACHE_DIR` is needed on the
+entry — the model cache defaults to a stable per-user folder
+(`%USERPROFILE%\.cache\fastembed`); the var remains as an explicit
+override (existing entries keep it).
 Binary is built with `--features embed` for hybrid search; the stdio
 server loads the model per call (~350 ms warm; first call after a
 rebuild warms the model and can exceed OpenCode's MCP timeout — retry).
 Point OpenCode at `memor serve` over Streamable HTTP instead if you want
 the warm model path — not yet wired here since the local OpenCode is V1.
 
-## 1b. Read-only mode (kept in code, not wired)
+## 1b. Per-project vaults: reuse the name `memor`
+
+A project that needs its own vault adds a project-level `opencode.json(c)`
+in the project root with an MCP entry named exactly `memor` pointing at the
+project vault. Verified (`opencode debug config`, `opencode mcp list` from
+the project dir): project config MERGES with the global config but
+**replaces** the `memor` entry per key — project sessions see only the
+project vault, never the global Notes vault.
+
+Why the same name matters: tool names are `<server>_<tool>` with hyphens
+kept (`proj-a-memor` would expose `proj-a-memor_search`, …). Keeping the
+name `memor` keeps every tool name identical (`memor_search`,
+`memor_create_note`, …), so the build agent's 5-mutator deny list in §3
+applies unchanged. A differently-named project server needs its own 5
+deny entries — the V1 `tools` map has **no wildcard**, so the global
+denies do not cover it (allow-by-default would leave that vault's
+mutators open to the build agent).
+
+## 1c. Read-only mode (kept in code, not wired)
 
 `memor mcp --read-only` (and `memor serve --read-only`) still exists for
 a future client that must never write. In read-only mode the server
@@ -109,7 +130,9 @@ tools:
 `opencode debug agent build` shows exactly these 5 denies as individual
 `permission: memor_* / action: deny` entries; `tools` itself lists only
 builtins (MCP tools resolve at runtime, confirmed via a live build
-session instead).
+session instead). These denies cover every server named `memor` —
+including a same-name project override (§1b). A project server with any
+other name needs its own 5 deny lines or its mutators stay allowed.
 
 ## 4. Dogfood loop
 

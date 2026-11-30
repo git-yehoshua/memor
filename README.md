@@ -30,8 +30,8 @@ memor --vault ./vault search "pruning roses"
 ```
 
 The default build is keyword-only. For search by meaning, build with
-`--features embed` and run `embed` once (first run downloads a ~40 MB
-model, then works offline):
+`--features embed` and run `embed` once (first run downloads the model,
+~40 MB download / ~64 MB on disk, then works offline):
 
 ```sh
 cargo build -p memor --bin memor --features embed
@@ -51,8 +51,10 @@ Three things, all edits to files outside this repo — see
 - a Notes agent with the full tools;
 - the coding agent in read-only mode (`memor-ro`, two agent files).
 
-Set `FASTEMBED_CACHE_DIR` on the MCP entries — without it, first
-searches re-download the model per session and time out.
+No `FASTEMBED_CACHE_DIR` setup is needed: the model cache defaults to a
+stable per-user folder (`%USERPROFILE%\.cache\fastembed`), so first
+searches reuse one download instead of re-downloading per session. The
+env var remains as an explicit override (existing MCP entries keep it).
 
 ## What you can do
 

@@ -137,8 +137,10 @@ comes back on next login — see below).
 - **Wiring (already done on this PC):** `~/.config/opencode/opencode.jsonc`
   holds two entries sharing one binary — `memor` (full) for the Notes
   agent, `memor-ro` (`mcp --read-only`) for the coding agent —
-  both at `C:\Users\Admin\.cargo\bin\memor.exe` with
-  `FASTEMBED_CACHE_DIR=C:\Users\Admin\.cache\fastembed`.
+  both at `C:\Users\Admin\.cargo\bin\memor.exe`.
+  Both entries also set `FASTEMBED_CACHE_DIR=C:\Users\Admin\.cache\fastembed`
+  (kept as an explicit override; new setups don't need it — the cache
+  defaults to that per-user folder on its own).
   Verify with `opencode mcp list` (both `connected`).
 
 ## Start `watch --embed` at login (pick one; task not created for you)
@@ -181,16 +183,14 @@ arguments `--vault "C:\Users\Admin\Documents\Notes" watch --embed`.
   `memor doctor`. If `doctor` reports errors, commit the vault and
   `memor rebuild` (snapshot automatic to `.memor/backups/`; history
   preserved). If misses persist, log them in `eval/dogfood-log.md`.
-- **Model cache re-downloading (~40 MB every first search, `-32001`
-  timeouts in agents):** the embedding model must live in one stable
-  place. Both MCP entries already set
-  `FASTEMBED_CACHE_DIR=C:\Users\Admin\.cache\fastembed`, and your user
-  environment has it too (`setx` was run during dogfooding). If
-  timeouts return: first check
-  `[Environment]::GetEnvironmentVariable("FASTEMBED_CACHE_DIR","User")`,
-  then look for stray `.fastembed_cache` folders (a killed retry once
-  left one under `Personal Projects/`). Delete strays; keep the one in
-  `%USERPROFILE%\.cache\fastembed`.
+- **Model cache re-downloading (per-session downloads, `-32001`
+  timeouts in agents):** fixed by the per-user default — the embedding model
+  lives in one stable place (`%USERPROFILE%\.cache\fastembed`) with no env
+  setup. `FASTEMBED_CACHE_DIR` remains as an explicit override (both MCP
+  entries still set it). If timeouts return: run `memor doctor` and check
+  the `model_cache` path it prints, then look for stray `.fastembed_cache`
+  folders (a killed retry once left one under `Personal Projects/`).
+  Delete strays; keep the one in `%USERPROFILE%\.cache\fastembed`.
 - **Locked binary on rebuild (`cannot remove ... memor.exe` /
   `os error 5`):** a running `watch` or MCP server holds the file.
   Stop them first (`Get-Process memor | Stop-Process`), then rebuild /
@@ -198,9 +198,10 @@ arguments `--vault "C:\Users\Admin\Documents\Notes" watch --embed`.
   binary, not `target\debug\`: rebuilding the repo no longer touches
   the running copy.
 - **MCP `-32001` (request timed out) on first search after a rebuild:**
-  expected once — the server is loading the ~40 MB model cold (a few
-  seconds). Retry. If it repeats every call, the cache env var above
-  is the culprit, not the timeout value.
+  expected once — the server is loading the model cold (~64 MB on disk,
+  a few seconds). Retry. If it repeats every call, check `memor doctor`'s
+  `model_cache` path (and stray warnings) — the cache location, not the
+  timeout value, is the culprit.
 - **`memor` not recognized in a new terminal:** `~/.cargo/bin` is not
   on `PATH` there — see "the PATH fix" above. The MCP entries use the
   absolute path, so agents are unaffected.

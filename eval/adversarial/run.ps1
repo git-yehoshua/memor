@@ -59,7 +59,9 @@ Write-Host "generated CRLF pair (8 paragraphs each)"
 # relax the preference around the index commands only.
 $prevEap = $ErrorActionPreference
 $ErrorActionPreference = "Continue"
-& $MemorBin --vault $Vault scan 2>&1 | Out-String | Write-Host
+# `init` (not `scan`): identical rescan when initialized, plus bootstrap on
+# a fresh clone where `.memor/memor.db` is absent (gated commands refuse).
+& $MemorBin --vault $Vault init 2>&1 | Out-String | Write-Host
 & $MemorBin --vault $Vault embed 2>&1 | Out-String | Write-Host
 $ErrorActionPreference = $prevEap
 

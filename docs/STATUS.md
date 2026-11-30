@@ -134,15 +134,16 @@ background (auto re-index + incremental embed on every save).
    server ranks evidence; the Notes agent is instructed to say "not
    found" when evidence is thin. A calibrated automatic cutoff needs a
    much bigger vault first (measured, not guessed).
-7. **First embedding model download needs internet** (~40 MB, once);
-   afterwards everything works fully offline (verified). The model
-   cache lives at `%USERPROFILE%\.cache\fastembed` via
-   `FASTEMBED_CACHE_DIR` (set on both MCP server entries and on your
-   user environment — previously the cache was cwd-relative, so every
-   fresh server process re-downloaded and in-agent search timed out
-  with `-32001`; fixed, no timeout raise needed). Note: the very first
-   search after a rebuild still pays a one-time model load of a few
-   seconds inside the server process.
+7. **First embedding model download needs internet** (~40 MB download /
+   ~64 MB on disk, once); afterwards everything works fully offline
+   (verified). The model cache defaults to
+   `%USERPROFILE%\.cache\fastembed` (stable per-user location, no setup
+   needed — previously the cache was cwd-relative, so every fresh server
+   process re-downloaded and in-agent search timed out with `-32001`;
+   fixed, no timeout raise needed). `FASTEMBED_CACHE_DIR` on the MCP
+   server entries and user environment remains as an explicit override.
+   Note: the very first search after a rebuild still pays a one-time
+   model load of a few seconds inside the server process.
 8. **Version is still 0.1.0**, no tags, no changelog discipline yet —
    deliberately, until you lift the release embargo.
 

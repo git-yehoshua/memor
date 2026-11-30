@@ -21,6 +21,11 @@ pub enum VaultError {
     OutsideVault(String),
     AbsoluteNotAllowed(String),
     InvalidName(String),
+    /// The vault directory does not exist. Only `memor init` creates it.
+    MissingRoot(String),
+    /// The directory exists but holds no `.memor/memor.db` index.
+    /// Only `memor init` bootstraps one.
+    NotInitialized(String),
     Io(std::io::Error),
 }
 
@@ -30,9 +35,25 @@ impl fmt::Display for VaultError {
             VaultError::OutsideVault(p) => write!(f, "path escapes vault root: {p}"),
             VaultError::AbsoluteNotAllowed(p) => write!(f, "absolute paths not allowed: {p}"),
             VaultError::InvalidName(p) => write!(f, "invalid vault-relative path: {p}"),
+            VaultError::MissingRoot(p) => write!(
+                f,
+                "vault directory does not exist: {}; run `memor init --vault {p}` to create it",
+                friendly_path(p)
+            ),
+            VaultError::NotInitialized(p) => write!(
+                f,
+                "vault is not initialized: {} (no .memor/memor.db); run `memor init --vault {p}` to initialize it",
+                friendly_path(p)
+            ),
             VaultError::Io(e) => write!(f, "io error: {e}"),
         }
     }
+}
+
+/// Display a path without the `\\?\` verbatim prefix that
+/// `canonicalize` adds on Windows; the raw path names the vault.
+fn friendly_path(p: &str) -> &str {
+    p.strip_prefix(r"\\?\").unwrap_or(p)
 }
 
 impl std::error::Error for VaultError {}
@@ -47,6 +68,21 @@ impl Vault {
     pub fn open(root: impl AsRef<Path>) -> Result<Self, VaultError> {
         let root = root.as_ref().to_path_buf();
         std::fs::create_dir_all(&root).map_err(VaultError::Io)?;
+        Self::open_canonical(root)
+    }
+
+    /// Open an existing vault directory. Refuses a missing root instead of
+    /// creating it: only `memor init` (CLI) creates vault directories, so a
+    /// typo'd `--vault` can never silently fork an empty vault.
+    pub fn open_existing(root: impl AsRef<Path>) -> Result<Self, VaultError> {
+        let root = root.as_ref().to_path_buf();
+        if !root.is_dir() {
+            return Err(VaultError::MissingRoot(root.display().to_string()));
+        }
+        Self::open_canonical(root)
+    }
+
+    fn open_canonical(root: PathBuf) -> Result<Self, VaultError> {
         let root = root.canonicalize().map_err(VaultError::Io)?;
         let dir = cap_std::fs::Dir::open_ambient_dir(&root, cap_std::ambient_authority())
             .map_err(VaultError::Io)?;
@@ -167,6 +203,21 @@ impl Vault {
     /// preserved across rebuilds).
     pub fn db_path(&self) -> PathBuf {
         self.root.join(".memor").join("memor.db")
+    }
+
+    /// True when this vault holds an initialized index database.
+    pub fn is_initialized(&self) -> bool {
+        self.db_path().is_file()
+    }
+
+    /// Refuse a vault directory without an index: only `memor init`
+    /// bootstraps `.memor/memor.db`, so every other entry point fails
+    /// closed (naming the path) instead of running against an empty fork.
+    pub fn require_initialized(&self) -> Result<(), VaultError> {
+        if self.is_initialized() {
+            return Ok(());
+        }
+        Err(VaultError::NotInitialized(self.root.display().to_string()))
     }
 }
 

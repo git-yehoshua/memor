@@ -66,7 +66,9 @@ pub fn watch_loop(root: PathBuf, cfg: WatchConfig) -> Result<()> {
     if cfg.embed {
         anyhow::bail!("--embed needs the embed build; rebuild with --features embed");
     }
-    let vault = Vault::open(&root)?;
+    let vault = Vault::open_existing(&root)?;
+    // Fail fast on an uninitialized vault: only `memor init` bootstraps.
+    crate::store::Store::open_existing(&vault)?;
     println!(
         "watching {} (debounce {}ms{})",
         vault.root().display(),
@@ -169,7 +171,7 @@ fn reconcile(
     #[cfg(not(feature = "embed"))] _embedder: Embedder<'_>,
     cfg: &WatchConfig,
 ) -> Result<()> {
-    let mut store = crate::store::Store::open(vault)?;
+    let mut store = crate::store::Store::open_existing(vault)?;
     // Reload rules every pass so `.memorignore` edits take effect; the
     // rescan itself goes through the shared walker. Single-pass embed only:
     // watch never loops to completion (see `embed` command for that).

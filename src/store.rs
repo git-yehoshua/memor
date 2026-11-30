@@ -14,6 +14,7 @@ use chrono::Utc;
 use rusqlite::{Connection, params};
 use std::fmt;
 use std::path::Path;
+use std::time::Duration;
 use uuid::Uuid;
 
 pub struct Store {
@@ -22,6 +23,14 @@ pub struct Store {
     /// Capability handle: every note byte goes through this directory handle.
     dir: cap_std::fs::Dir,
 }
+
+/// How long a connection waits on a locked database before failing.
+///
+/// rusqlite already applies a 5 s default on every open (which is why a
+/// 5 s-overlapping writer used to fail after ~5 s); 30 s covers a full
+/// watcher reconcile of a large vault while still failing closed with an
+/// actionable message instead of hanging forever.
+pub const BUSY_TIMEOUT: Duration = Duration::from_secs(30);
 
 /// Current catalog schema version, recorded in `meta` for future migrations.
 pub const SCHEMA_VERSION: &str = "1";
@@ -38,6 +47,10 @@ pub const CHUNKER_VERSION_KEY: &str = "chunker_version";
 
 impl Store {
     pub fn open(vault: &Vault) -> Result<Self> {
+        Self::open_with_busy_timeout(vault, BUSY_TIMEOUT)
+    }
+
+    fn open_with_busy_timeout(vault: &Vault, timeout: Duration) -> Result<Self> {
         register_vec_extension();
         let db_path = vault.db_path();
         if let Some(parent) = db_path.parent() {
@@ -45,6 +58,7 @@ impl Store {
         }
         let conn = Connection::open(&db_path)
             .with_context(|| format!("open db at {}", db_path.display()))?;
+        conn.busy_timeout(timeout)?;
         let dir = vault
             .dir_handle()
             .map_err(|e| anyhow!("open vault dir handle: {e}"))?;
@@ -53,8 +67,32 @@ impl Store {
             vault_root: vault.root().to_path_buf(),
             dir,
         };
-        store.migrate()?;
+        store
+            .migrate()
+            .map_err(|e| map_busy_error(&store.vault_root, e))?;
         Ok(store)
+    }
+
+    /// Open a vault that must already be initialized. Refuses a directory
+    /// without `.memor/memor.db` (naming it and pointing at `memor init`)
+    /// instead of running against a silent empty fork. `init` remains the
+    /// only bootstrapper (via [`Vault::open`] + [`Store::open`]).
+    pub fn open_existing(vault: &Vault) -> Result<Self> {
+        vault.require_initialized()?;
+        Self::open(vault)
+    }
+
+    /// Open a write transaction, mapping lock contention to an actionable
+    /// error naming the vault instead of a bare SQLite code.
+    ///
+    /// Uses `IMMEDIATE` (RESERVED taken at BEGIN) rather than deferred so
+    /// contention surfaces here — inside the mapped helper — instead of at
+    /// some later statement deep in the call chain.
+    fn write_tx(&mut self) -> Result<rusqlite::Transaction<'_>> {
+        let root = self.vault_root.clone();
+        self.conn
+            .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
+            .map_err(|e| map_busy_error(&root, e.into()))
     }
 
     pub fn open_at(db_path: &Path, vault_root: &Path) -> Result<Self> {
@@ -75,6 +113,13 @@ impl Store {
     }
 
     fn migrate(&self) -> Result<()> {
+        // Fast path: a current schema needs no DDL, and DDL takes the write
+        // lock — skipping it keeps read-only commands (status, search, ...)
+        // working while another process holds a write lock. A missing or
+        // outdated meta table falls through to the full idempotent batch.
+        if self.schema_current()? {
+            return Ok(());
+        }
         self.conn.execute_batch(
             r#"
             PRAGMA journal_mode=WAL;
@@ -160,6 +205,21 @@ impl Store {
             params![CHUNKER_VERSION],
         )?;
         Ok(())
+    }
+
+    /// True when the stored schema version matches this build. Any failure
+    /// (missing `meta` table on a fresh DB, unreadable value) means "not
+    /// current", which safely falls through to the full DDL batch.
+    fn schema_current(&self) -> Result<bool> {
+        let stored: std::result::Result<String, rusqlite::Error> = self.conn.query_row(
+            "SELECT value FROM meta WHERE key='schema_version'",
+            [],
+            |r| r.get(0),
+        );
+        match stored {
+            Ok(v) => Ok(v == SCHEMA_VERSION),
+            Err(_) => Ok(false),
+        }
     }
 
     /// Full rescan: walk *.md files, upsert notes, re-chunk changed files.
@@ -310,7 +370,7 @@ impl Store {
             return Ok(0);
         }
         {
-            let tx = self.conn.transaction()?;
+            let tx = self.write_tx()?;
             for (id, rel) in &doomed {
                 Self::remove_note_vectors_tx(&tx, id)?;
                 tx.execute("DELETE FROM chunks WHERE note_id = ?1", params![id])?;
@@ -345,7 +405,7 @@ impl Store {
         let origin_s = serde_json::to_string(&origin)?
             .trim_matches('"')
             .to_string();
-        let tx = self.conn.transaction()?;
+        let tx = self.write_tx()?;
         tx.execute(
             "INSERT INTO notes (id, path, title, content_hash, revision_id, updated_at, deleted) VALUES (?1,?2,?3,?4,?5,?6,0)
              ON CONFLICT(path) DO UPDATE SET title=excluded.title, content_hash=excluded.content_hash, revision_id=excluded.revision_id, updated_at=excluded.updated_at, deleted=0",
@@ -375,7 +435,7 @@ impl Store {
         let origin_s = serde_json::to_string(&origin)?
             .trim_matches('"')
             .to_string();
-        let tx = self.conn.transaction()?;
+        let tx = self.write_tx()?;
         tx.execute(
             "UPDATE notes SET title=?1, content_hash=?2, revision_id=?3, updated_at=?4, deleted=0 WHERE id=?5",
             params![parsed.title, hash, rev_id.to_string(), now, note_id.to_string()],
@@ -400,7 +460,7 @@ impl Store {
         let chunks: Vec<Chunk> = chunk_note(*note_id, *rev_id, text, 1200);
         let note_dir = rel.rsplit_once('/').map(|(d, _)| d).unwrap_or("");
         let links = extract_links(note_dir, text);
-        let tx = self.conn.transaction()?;
+        let tx = self.write_tx()?;
         // Drop stale vectors before their chunk rows disappear (no-op without embed).
         Self::remove_note_vectors_tx(&tx, &note_id.to_string())?;
         tx.execute(
@@ -947,7 +1007,7 @@ impl Store {
         let text = String::from_utf8_lossy(&bytes).to_string();
         let rev_id = Uuid::new_v4();
         let now = Utc::now().to_rfc3339();
-        let tx = self.conn.transaction()?;
+        let tx = self.write_tx()?;
         tx.execute(
             "UPDATE notes SET path=?1, content_hash=?2, revision_id=?3, updated_at=?4 WHERE id=?5",
             params![to, hash, rev_id.to_string(), now, row.id],
@@ -1001,7 +1061,7 @@ impl Store {
         }
         let now = Utc::now().to_rfc3339();
         let rev_id = Uuid::new_v4();
-        let tx = self.conn.transaction()?;
+        let tx = self.write_tx()?;
         tx.execute(
             "UPDATE notes SET deleted=1, revision_id=?1, updated_at=?2 WHERE id=?3",
             params![rev_id.to_string(), now, row.id],
@@ -1542,7 +1602,7 @@ impl Store {
         }
         let now = Utc::now().to_rfc3339();
         let rev_id = Uuid::new_v4();
-        let tx = self.conn.transaction()?;
+        let tx = self.write_tx()?;
         tx.execute(
             "UPDATE notes SET deleted=1, revision_id=?1, updated_at=?2 WHERE id=?3",
             params![rev_id.to_string(), now, note_id.to_string()],
@@ -1716,7 +1776,7 @@ fn is_zero(n: &usize) -> bool {
 #[derive(Debug, Clone, serde::Serialize)]
 pub struct DoctorIssue {
     /// missing-file | untracked-file | symlink | fts-drift | trash-missing |
-    /// unrecoverable-delete | vectors-pending
+    /// unrecoverable-delete | vectors-pending | stray-model-cache
     pub kind: String,
     pub path: String,
     pub detail: String,
@@ -1728,6 +1788,24 @@ pub struct DoctorReport {
     pub ok: bool,
     pub notes: usize,
     pub issues: Vec<DoctorIssue>,
+    /// Informational (never an error): where the embedding model lives.
+    #[serde(default)]
+    pub model_cache: ModelCacheInfo,
+}
+
+/// Effective embedding-model cache as reported by `doctor`: which directory
+/// the model loads from (or would load from), where that choice came from,
+/// and whether it exists on disk.
+#[derive(Debug, Clone, serde::Serialize, Default)]
+pub struct ModelCacheInfo {
+    /// Effective cache dir: `HF_HOME` when set, else explicit
+    /// `FASTEMBED_CACHE_DIR`, else the per-user default ("" when no home
+    /// can be found and resolution fails).
+    pub path: String,
+    /// hf_home | fastembed_cache_dir | default | unresolved
+    pub source: String,
+    pub exists: bool,
+    pub size_bytes: u64,
 }
 
 impl Store {
@@ -1914,8 +1992,104 @@ impl Store {
         }
 
         let notes = live.len();
+
+        // 6. Model cache (informational + stray warnings): the effective
+        // cache path, whether it exists and its size, plus warn-level
+        // issues for `.fastembed_cache` leftovers under the vault root or
+        // the process working directory. Warnings only — `validate` stays
+        // green and non-embedding commands are unaffected.
+        let model_cache = self.model_cache_info();
+        issues.extend(self.stray_model_cache_issues());
+
         let ok = !issues.iter().any(|i| i.severity == "error");
-        Ok(DoctorReport { ok, notes, issues })
+        Ok(DoctorReport {
+            ok,
+            notes,
+            issues,
+            model_cache,
+        })
+    }
+
+    /// Effective model-cache report for `doctor`: resolved path, source,
+    /// existence, and size, plus warn-level stray-cache issues for
+    /// `.fastembed_cache` leftovers under the vault root or the process
+    /// working directory. Informational only — strays are warnings, and an
+    /// unresolvable home does not fail `doctor` (only embedding paths fail).
+    fn model_cache_info(&self) -> ModelCacheInfo {
+        let (path, source) = match crate::embed::resolve_model_cache() {
+            Ok(r) => (r.path, r.source.as_str().to_string()),
+            Err(_) => (std::path::PathBuf::new(), "unresolved".to_string()),
+        };
+        let (exists, size_bytes) = model_cache_dir_size(&path);
+        ModelCacheInfo {
+            path: path.to_string_lossy().to_string(),
+            source,
+            exists,
+            size_bytes,
+        }
+    }
+
+    /// Warn-level strays for `doctor`: `.fastembed_cache` leftovers under
+    /// the vault root or the process working directory (fastembed's old
+    /// cwd-relative default). Never flags the effective cache dir itself.
+    fn stray_model_cache_issues(&self) -> Vec<DoctorIssue> {
+        let effective = match crate::embed::resolve_model_cache() {
+            Ok(r) => r.path,
+            Err(_) => std::path::PathBuf::new(),
+        };
+        let cwd = std::env::current_dir().unwrap_or_else(|_| self.vault_root.clone());
+        let shared = if effective.as_os_str().is_empty() {
+            "the configured model cache".to_string()
+        } else {
+            format!("the shared cache at {}", effective.display())
+        };
+        crate::embed::stray_model_caches(&self.vault_root, &cwd, &effective)
+            .into_iter()
+            .map(|stray| DoctorIssue {
+                kind: "stray-model-cache".into(),
+                path: stray.to_string_lossy().to_string(),
+                detail: format!(
+                    "stray embedding-model cache at {} (leftover from the old \
+                     cwd-relative default); safe to delete after confirming {} works",
+                    stray.display(),
+                    shared
+                ),
+                severity: "warn".into(),
+            })
+            .collect()
+    }
+}
+
+/// Existence + recursive file-byte size of a model cache directory.
+/// Missing (or empty-path) dirs report `(false, 0)`; unreadable entries
+/// are skipped rather than failing `doctor`.
+fn model_cache_dir_size(path: &Path) -> (bool, u64) {
+    if path.as_os_str().is_empty() || !path.is_dir() {
+        return (false, 0);
+    }
+    let mut size = 0u64;
+    for entry in walkdir::WalkDir::new(path)
+        .min_depth(1)
+        .into_iter()
+        .flatten()
+    {
+        if entry.file_type().is_file() {
+            size += entry.metadata().map(|m| m.len()).unwrap_or(0);
+        }
+    }
+    (true, size)
+}
+
+/// Wrap a lock-contention failure with the vault path and a retry hint.
+/// Passes every other error through untouched.
+fn map_busy_error(root: &Path, err: anyhow::Error) -> anyhow::Error {
+    if format!("{err:#}").contains("database is locked") {
+        err.context(format!(
+            "another memor process may be writing to the vault at {}; wait a moment and retry the command",
+            root.display()
+        ))
+    } else {
+        err
     }
 }
 
@@ -2633,14 +2807,55 @@ mod tests {
         );
 
         // After a scan, the index reconciles and doctor is happy (modulo
-        // vectors-pending on embed builds).
+        // vectors-pending on embed builds, and a stray-model-cache warning
+        // when the test runner's cwd happens to hold a `.fastembed_cache`).
         store.scan().unwrap();
         let report = store.doctor().unwrap();
         assert!(
-            report.issues.iter().all(|i| i.kind == "vectors-pending"),
+            report
+                .issues
+                .iter()
+                .all(|i| i.kind == "vectors-pending" || i.kind == "stray-model-cache"),
             "{:?}",
             report.issues
         );
+    }
+
+    #[test]
+    fn doctor_reports_model_cache_and_vault_stray() {
+        let (_tmp, mut store) = test_store("vault-cache");
+        store.create_note("a.md", "# A\n\nbody\n").unwrap();
+        std::fs::create_dir(store.vault_root.join(".fastembed_cache")).unwrap();
+
+        let report = store.doctor().unwrap();
+        // Effective cache is always reported; an unresolvable home is
+        // reported as such (never an empty path with a resolved source).
+        assert!(
+            ["hf_home", "fastembed_cache_dir", "default", "unresolved"]
+                .contains(&report.model_cache.source.as_str()),
+            "{:?}",
+            report.model_cache
+        );
+        if report.model_cache.source == "unresolved" {
+            assert!(report.model_cache.path.is_empty());
+        } else {
+            assert!(!report.model_cache.path.is_empty());
+        }
+        // The planted vault stray warns (never errors) and says deletion
+        // is safe.
+        let strays: Vec<_> = report
+            .issues
+            .iter()
+            .filter(|i| i.kind == "stray-model-cache" && i.path.contains("vault-cache"))
+            .collect();
+        assert_eq!(strays.len(), 1, "{:?}", report.issues);
+        assert_eq!(strays[0].severity, "warn");
+        assert!(
+            strays[0].detail.contains("safe to delete"),
+            "{}",
+            strays[0].detail
+        );
+        assert!(report.ok, "warnings must not fail doctor");
     }
 
     #[cfg(windows)]
@@ -2888,5 +3103,92 @@ mod tests {
         let done2 = store.embed_all(&mut stub, 500, Some(30)).unwrap();
         assert_eq!(done2, 30);
         assert_eq!(store.vec_pending_count().unwrap(), pending_before - 30);
+    }
+
+    // ---- Safety gaps (docs/history/handoff-safety-gaps.md) ----
+
+    /// Hold a RESERVED write lock on `db_path` for `secs`, like a second
+    /// memor process mid-write. Separate bare connection: no migrate, no
+    /// memor framing. Signals on the channel once the lock is actually
+    /// held, so the test cannot race ahead of it.
+    fn hold_write_lock(
+        db_path: &std::path::Path,
+        secs: u64,
+    ) -> (std::thread::JoinHandle<()>, std::sync::mpsc::Receiver<()>) {
+        let db = db_path.to_path_buf();
+        let (tx, rx) = std::sync::mpsc::channel();
+        let h = std::thread::spawn(move || {
+            let conn = rusqlite::Connection::open(&db).expect("holder open");
+            conn.execute("BEGIN IMMEDIATE", []).expect("holder begin");
+            tx.send(()).expect("holder signal");
+            std::thread::sleep(std::time::Duration::from_secs(secs));
+            let _ = conn.execute("ROLLBACK", []);
+        });
+        (h, rx)
+    }
+
+    fn contention_vault(name: &str) -> (tempfile::TempDir, Vault, std::path::PathBuf) {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let root = dir.path().join(name);
+        let vault = Vault::open(&root).expect("open vault");
+        let mut store = Store::open(&vault).expect("open store");
+        store.create_note("a.md", "# A\n").unwrap();
+        drop(store);
+        let db = vault.db_path();
+        (dir, vault, db)
+    }
+
+    #[test]
+    fn busy_timeout_is_thirty_seconds() {
+        assert_eq!(BUSY_TIMEOUT, std::time::Duration::from_secs(30));
+    }
+
+    #[test]
+    fn write_waits_out_short_contention() {
+        let (_tmp, vault, db) = contention_vault("contend");
+        // 7s exceeds rusqlite's 5s built-in default but fits our budget.
+        let (h, held) = hold_write_lock(&db, 7);
+        held.recv().expect("lock held");
+        let mut store = Store::open(&vault).expect("open store");
+        store
+            .create_note("b.md", "# B\n")
+            .expect("write waits out 7s lock");
+        h.join().expect("holder done");
+        assert!(store.read_note_by_path("b.md").unwrap().is_some());
+    }
+
+    #[test]
+    fn long_contention_fails_with_clear_message() {
+        let (_tmp, vault, db) = contention_vault("contend-msg");
+        let mut store = Store::open(&vault).expect("open store");
+        // Same code path as the real timeout, shrunk so the test stays fast.
+        store
+            .conn
+            .busy_timeout(std::time::Duration::from_millis(50))
+            .unwrap();
+        let (h, held) = hold_write_lock(&db, 5);
+        held.recv().expect("lock held");
+        let err = store.create_note("b.md", "# B\n").unwrap_err();
+        h.join().expect("holder done");
+        let msg = format!("{err:#}");
+        assert!(msg.contains("database is locked"), "{msg}");
+        assert!(
+            msg.contains(&vault.root().to_string_lossy().to_string()),
+            "{msg}"
+        );
+        assert!(msg.contains("retry"), "{msg}");
+    }
+
+    #[test]
+    fn reads_do_not_need_write_lock() {
+        let (_tmp, vault, db) = contention_vault("readlock");
+        let (h, held) = hold_write_lock(&db, 3);
+        held.recv().expect("lock held");
+        // Opening on a current schema must skip DDL (no write lock), so a
+        // pure read succeeds while another process holds RESERVED.
+        let store = Store::open(&vault).expect("open under write lock");
+        let st = store.status().expect("read-only status under write lock");
+        assert_eq!(st.notes, 1);
+        h.join().expect("holder done");
     }
 }

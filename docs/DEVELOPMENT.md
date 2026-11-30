@@ -7,8 +7,10 @@ Relocated developer detail for `memor` (CLI: `memor`). Human overview lives in `
 - Default build: `cargo build -p memor --bin memor` — keyword search (FTS5), offline, no model download.
 - Embed build: `cargo build --features embed --bin memor` — adds local semantic vectors
   (`BGE-small-en-v1.5` via `fastembed`, stored with `sqlite-vec`). First `embed` downloads
-  the ~40 MB model once, then works offline. Point `FASTEMBED_CACHE_DIR` at a workspace
-  path (CI caches it per OS) so parallel processes share one download.
+  the model once (~40 MB download / ~64 MB on disk), then works offline. The cache
+  defaults to a stable per-user folder (`%USERPROFILE%\.cache\fastembed` on Windows,
+  `$HOME/.cache/fastembed` elsewhere); `FASTEMBED_CACHE_DIR` is an optional override
+  (CI points it at a workspace path and caches it per OS).
 - OS: developed and hand-tested on Windows. Linux and macOS compile in CI
   (Windows required, others advisory — see `docs/ci.md`).
 - Toolchain: stable Rust (see `rust-toolchain.toml`), minimum `1.85` (see `Cargo.toml`).

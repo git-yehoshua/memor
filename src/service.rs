@@ -151,6 +151,10 @@ async fn guard_middleware(
 /// Run the persistent MCP service until Ctrl-C.
 pub async fn serve_http(root: std::path::PathBuf, cfg: &ServeConfig) -> Result<()> {
     let addr = resolve_bind_addr(cfg)?;
+    // Fail fast on a missing/uninitialized vault: before binding or
+    // warming the embedding model.
+    let gate = crate::vault::Vault::open_existing(&root)?;
+    let _initialized = crate::store::Store::open_existing(&gate)?;
     let read_only = cfg.read_only;
     let template = {
         #[cfg(feature = "embed")]

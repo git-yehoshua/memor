@@ -85,8 +85,8 @@ cargo run --locked --features embed -p memor --bin memor -- --vault eval/vault e
 ## Model cache
 
 `FASTEMBED_CACHE_DIR` points at `<workspace>/.fastembed_cache` and is cached
-(`actions/cache`, key includes `runner.os`). The ~40 MB model downloads once per
-Cargo.lock, then smokes and the eval gate run offline.
+(`actions/cache`, key includes `runner.os`). The model downloads once per
+Cargo.lock (~40 MB download / ~64 MB on disk), then smokes and the eval gate run offline.
 
 ## Determinism and privacy
 

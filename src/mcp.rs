@@ -121,13 +121,14 @@ impl MemorService {
     }
 
     fn vault(&self) -> Result<Vault, McpError> {
-        Vault::open(&self.vault_root)
+        Vault::open_existing(&self.vault_root)
             .map_err(|e| McpError::internal_error(format!("open vault: {e}"), None))
     }
 
     fn store(&self) -> Result<Store, McpError> {
         let v = self.vault()?;
-        Store::open(&v).map_err(|e| McpError::internal_error(format!("open store: {e}"), None))
+        Store::open_existing(&v)
+            .map_err(|e| McpError::internal_error(format!("open store: {e}"), None))
     }
 
     fn ok_text(text: String) -> Result<CallToolResult, McpError> {
@@ -140,12 +141,6 @@ impl MemorService {
 }
 
 // ---- param schemas (field docs become JSON Schema descriptions) ----
-
-#[derive(Debug, serde::Deserialize, schemars::JsonSchema)]
-pub struct VaultParams {
-    /// Vault root directory. Defaults to the server's configured vault.
-    pub vault: Option<String>,
-}
 
 #[derive(Debug, serde::Deserialize, schemars::JsonSchema)]
 pub struct SearchParams {
@@ -212,17 +207,15 @@ pub struct PathParams {
 
 #[tool_router]
 impl MemorService {
-    #[tool(description = "Open (or create) a vault at the given path and ensure the index exists.")]
-    async fn initialize_vault(
-        &self,
-        Parameters(p): Parameters<VaultParams>,
-    ) -> Result<CallToolResult, McpError> {
-        let root = p
-            .vault
-            .map(PathBuf::from)
-            .unwrap_or_else(|| self.vault_root.clone());
-        let v = Vault::open(&root)
-            .map_err(|e| McpError::internal_error(format!("open vault: {e}"), None))?;
+    #[tool(
+        description = "Ensure the configured vault exists and its index is up to date. Operates only on the server's configured vault."
+    )]
+    async fn initialize_vault(&self) -> Result<CallToolResult, McpError> {
+        // No path parameter by design: agents operate only inside the
+        // configured vault and must never point the server elsewhere.
+        // `memor init` (CLI) remains the only thing that creates a vault
+        // directory; this tool creates `.memor/` inside the existing root.
+        let v = self.vault()?;
         let mut store = Store::open(&v)
             .map_err(|e| McpError::internal_error(format!("open store: {e}"), None))?;
         let (notes, chunks) = store
@@ -230,7 +223,7 @@ impl MemorService {
             .map_err(|e| McpError::internal_error(format!("scan: {e}"), None))?;
         Self::ok_text(format!(
             "vault ready at {} ({} notes, {} chunks)",
-            root.display(),
+            v.root().display(),
             notes,
             chunks
         ))
@@ -629,5 +622,29 @@ mod tests {
         assert!(ro.get_tool("search").is_some());
         let rw = MemorService::new(std::path::PathBuf::from("dummy"));
         assert!(rw.get_tool("create_note").is_some());
+    }
+
+    #[test]
+    fn initialize_vault_takes_no_path_parameter() {
+        // Agents operate only inside the configured vault: the schema must
+        // expose no `vault` (or any path) property to point elsewhere.
+        let router = MemorService::tool_router();
+        let tool = router
+            .get("initialize_vault")
+            .expect("initialize_vault is registered");
+        let schema = serde_json::to_value(tool.input_schema.as_ref()).expect("schema serializes");
+        let props = schema
+            .get("properties")
+            .and_then(|p| p.as_object())
+            .cloned()
+            .unwrap_or_default();
+        assert!(
+            props.get("vault").is_none(),
+            "initialize_vault must not accept a vault path: {schema}"
+        );
+        assert!(
+            props.is_empty(),
+            "initialize_vault takes no arguments: {schema}"
+        );
     }
 }
