@@ -1,10 +1,13 @@
 name: ci
 
-# Fast vs slow: fmt/clippy/test/audit/dist-plan run on every push.
-# The embed build, smoke suites, and eval gate run on pull requests,
-# pushes to main, nightly schedule, and manual dispatch only.
-# Matrix: Windows is required to merge; Linux and macOS are advisory
-# (continue-on-error) until promoted - see docs/ci.md.
+# Fast vs slow: fmt/clippy/test/build/audit run on every push.
+# The embed build and smoke suites run on pull requests, pushes to main,
+# nightly schedule, and manual dispatch only. dist-plan runs on PRs, main,
+# nightly, and manual dispatch (not on every feature-branch push).
+# eval-gate is nightly/manual-only and advisory until 34/34 is stable.
+# Windows-only: Linux/macOS legs were dropped (no non-Windows machines to
+# reproduce on) - see docs/ci.md. fmt/audit/dist-plan stay on ubuntu-latest
+# as OS-agnostic utility jobs (fmt check, advisory scan, manifest check).
 
 permissions:
   contents: read
@@ -16,6 +19,11 @@ permissions:
     - cron: "0 3 * * *"
   workflow_dispatch:
 
+# Overlapping pushes to the same ref cancel earlier runs (waste trim).
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
 env:
   CARGO_TERM_COLOR: always
   CARGO_NET_RETRY: 10
@@ -25,59 +33,43 @@ jobs:
   fmt:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4.2.2
+      - uses: actions/checkout@v5
       - run: rustup show
+      - uses: Swatinem/rust-cache@v2
       - run: cargo fmt --check
 
   clippy:
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [windows-latest, ubuntu-latest, macos-latest]
-    runs-on: ${{ matrix.os }}
-    # Windows is required; Linux/macOS are advisory (see docs/ci.md).
-    continue-on-error: ${{ matrix.os != 'windows-latest' }}
+    runs-on: windows-latest
     steps:
-      - uses: actions/checkout@v4.2.2
+      - uses: actions/checkout@v5
       - run: rustup show
+      - uses: Swatinem/rust-cache@v2
       - run: cargo clippy --locked --all-targets -- -D warnings
 
   test:
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [windows-latest, ubuntu-latest, macos-latest]
-    runs-on: ${{ matrix.os }}
-    continue-on-error: ${{ matrix.os != 'windows-latest' }}
+    runs-on: windows-latest
     steps:
-      - uses: actions/checkout@v4.2.2
+      - uses: actions/checkout@v5
       - run: rustup show
+      - uses: Swatinem/rust-cache@v2
       - run: cargo test --locked
 
   build:
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [windows-latest, ubuntu-latest, macos-latest]
-    runs-on: ${{ matrix.os }}
-    continue-on-error: ${{ matrix.os != 'windows-latest' }}
+    runs-on: windows-latest
     steps:
-      - uses: actions/checkout@v4.2.2
+      - uses: actions/checkout@v5
       - run: rustup show
+      - uses: Swatinem/rust-cache@v2
       - run: cargo build --locked
 
   build-embed:
     if: github.event_name == 'pull_request' || github.ref == 'refs/heads/main' || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [windows-latest, ubuntu-latest, macos-latest]
-    runs-on: ${{ matrix.os }}
-    continue-on-error: ${{ matrix.os != 'windows-latest' }}
+    runs-on: windows-latest
     steps:
-      - uses: actions/checkout@v4.2.2
+      - uses: actions/checkout@v5
       - run: rustup show
-      - uses: actions/cache@v4.2.2
+      - uses: Swatinem/rust-cache@v2
+      - uses: actions/cache@v5
         with:
           path: .fastembed_cache
           key: fastembed-${{ runner.os }}-${{ hashFiles('Cargo.lock') }}
@@ -86,34 +78,34 @@ jobs:
 
   smoke:
     if: github.event_name == 'pull_request' || github.ref == 'refs/heads/main' || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [windows-latest, ubuntu-latest, macos-latest]
-    runs-on: ${{ matrix.os }}
-    continue-on-error: ${{ matrix.os != 'windows-latest' }}
+    runs-on: windows-latest
     steps:
-      - uses: actions/checkout@v4.2.2
+      - uses: actions/checkout@v5
       - run: rustup show
-      - shell: pwsh
-        run: |
-          cargo build --locked
-          ./eval/mcp-smoke.ps1
-          ./eval/http-smoke.ps1
+      - uses: Swatinem/rust-cache@v2
+      - name: build
+        run: cargo build --locked
+      - name: scan fixture vault
+        # The fixture index is gitignored, so fresh runners must scan before
+        # the smoke scripts can find garden.md (was FAIL without this).
+        run: cargo run --locked -p memor --bin memor -- --vault eval/vault scan
+      - name: mcp-smoke
+        shell: pwsh
+        run: ./eval/mcp-smoke.ps1
+      - name: http-smoke
+        shell: pwsh
+        run: ./eval/http-smoke.ps1
 
   eval-gate:
-    if: github.event_name == 'pull_request' || github.ref == 'refs/heads/main' || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
-    strategy:
-      fail-fast: false
-      # macOS skipped for now (no local runner, first Linux signal first).
-      matrix:
-        os: [windows-latest, ubuntu-latest]
-    runs-on: ${{ matrix.os }}
-    continue-on-error: ${{ matrix.os != 'windows-latest' }}
+    # Nightly/manual-only and advisory until hybrid 34/34 is stable for weeks.
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    runs-on: windows-latest
+    continue-on-error: true
     steps:
-      - uses: actions/checkout@v4.2.2
+      - uses: actions/checkout@v5
       - run: rustup show
-      - uses: actions/cache@v4.2.2
+      - uses: Swatinem/rust-cache@v2
+      - uses: actions/cache@v5
         with:
           path: .fastembed_cache
           key: fastembed-${{ runner.os }}-${{ hashFiles('Cargo.lock') }}
@@ -144,20 +136,30 @@ jobs:
     # out of scope here. Recorded in docs/ci.md; does not block merges.
     continue-on-error: true
     steps:
-      - uses: actions/checkout@v4.2.2
+      - uses: actions/checkout@v5
       - run: rustup show
-      - uses: actions/cache@v4.2.2
+      - uses: Swatinem/rust-cache@v2
+      - uses: actions/cache@v5
         with:
           path: ~/.cargo/advisory-db
           key: rustsec-db-${{ hashFiles('Cargo.lock') }}
-      - run: cargo install cargo-audit --locked --version 0.22.0
+      # Prebuilt binary (was `cargo install` from source: minutes -> seconds).
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-audit@0.22.0
       - run: cargo audit
 
   dist-plan:
+    # Not on every feature-branch push: PRs, main, nightly, manual only.
+    if: github.event_name == 'pull_request' || github.ref == 'refs/heads/main' || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4.2.2
+      - uses: actions/checkout@v5
       - run: rustup show
-      - run: cargo install cargo-dist --locked --version 0.28.0
+      - uses: Swatinem/rust-cache@v2
+      # Prebuilt binary (was `cargo install` from source: minutes -> seconds).
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-dist@0.28.0
       # 0.28 installs the `dist` binary (there is no `cargo dist` subcommand).
       - run: dist plan

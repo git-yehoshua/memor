@@ -1041,6 +1041,15 @@ impl Store {
             bail!("no deleted note to restore at: {rel}");
         };
         let note_id = Uuid::parse_str(&note_id_s).unwrap_or_else(|_| Uuid::new_v4());
+        // A symlink swapped in at the restore target (e.g. after an external
+        // delete tombstoned the note but left the link on disk) is not user
+        // content: unlink it so restore can recreate the regular file.
+        // Without this, `require_absent` refuses symlinks and restore fails.
+        if let Ok(md) = self.dir.symlink_metadata(rel) {
+            if md.file_type().is_symlink() {
+                self.dir.remove_file(rel)?;
+            }
+        }
         self.require_absent(rel, "restore target")?;
         let trash_rel = self.trash_rel(&note_id);
         if let Some(parent) = std::path::Path::new(rel).parent() {
@@ -2656,9 +2665,10 @@ mod tests {
             eprintln!("SKIP: cannot create symlinks (need privilege/developer mode)");
             return;
         }
-        store
-            .create_note("real.md", "# Real\n\nordinary\n")
-            .unwrap();
+        // Write the real note directly to disk (not via create_note) so scan
+        // is what indexes it: changed == 1 proves the symlink was skipped
+        // and only the real note counted.
+        std::fs::write(store.vault_root.join("real.md"), "# Real\n\nordinary\n").unwrap();
         let (changed, _) = store.scan().unwrap();
         // The symlink is skipped, not indexed; only the real note counts.
         assert!(store.read_note_by_path("link.md").unwrap().is_none());
