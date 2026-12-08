@@ -210,3 +210,24 @@ arguments `--vault "C:\Users\Admin\Documents\Notes" watch --embed`.
 
 The exact commands used to verify a change live in
 `docs/DEVELOPMENT.md` ("Verification checklist").
+
+## Agent guidance (`memor instructions`)
+
+The `search`, `create_note`, and `update_note` tool descriptions carry
+short usage guidance with every `tools/list`: when to search memor
+(project decisions, conventions, environments — not pure code
+questions), how to cite (path and heading), and what to say when
+results are weak ("not found in the indexed docs"). What they cannot
+do: carry project-specific facts. The guidance is generic on purpose;
+project facts live in vault notes, never in the descriptions.
+
+`memor instructions` prints the same guidance as one paste-ready block
+(no vault needed — it prints the same text everywhere):
+
+```powershell
+memor instructions
+```
+
+For a repo whose `AGENTS.md` cannot be edited, save the block to a
+local instructions file of your own and point your agent setup at that
+file instead.

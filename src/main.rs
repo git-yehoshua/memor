@@ -196,6 +196,11 @@ enum Cmd {
         #[arg(long)]
         reason: Option<String>,
     },
+    /// Janitor: list merge/dedupe candidate groups (read-only proposal, never merges).
+    Duplicates {
+        #[arg(long, default_value_t = 20)]
+        limit: usize,
+    },
     /// Run the MCP server over stdio.
     Mcp {
         /// Hide + reject the 6 mutating MCP tools server-side.
@@ -530,6 +535,12 @@ async fn main() -> Result<()> {
             let mut s = Store::open_existing(&v)?;
             let note = s.unsupersede_note(&path, reason.as_deref())?;
             println!("{}", serde_json::to_string_pretty(&note)?);
+        }
+        Cmd::Duplicates { limit } => {
+            let v = Vault::open_existing(&root)?;
+            let s = Store::open_existing(&v)?;
+            let clusters = s.duplicate_clusters(limit.min(100))?;
+            println!("{}", serde_json::to_string_pretty(&clusters)?);
         }
         Cmd::Watch {
             debounce_ms,

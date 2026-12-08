@@ -52,12 +52,13 @@ Check "initialize serverInfo=memor" ($resp["1"].result.serverInfo.name -eq "memo
 $tools = @($resp["2"].result.tools | ForEach-Object { $_.name })
 # NOTE: if this count changes (new memor tool added), update the deny lists
 # in ~/.config/opencode/agents/build.md (mutators) and notes.md accordingly.
-Check "13 tools listed" ($tools.Count -eq 13)
+Check "15 tools listed" ($tools.Count -eq 15)
 foreach ($t in @("search", "read_note", "status", "create_note", "delete_note", "restore_note", "get_backlinks")) {
     Check "tool $t present" ($tools -contains $t)
 }
 $searchTool = @($resp["2"].result.tools | Where-Object { $_.name -eq "search" })[0]
-Check "tools/list search mentions per_note" ($searchTool.description -match "per_note" -and $null -ne $searchTool.inputSchema.properties.per_note)
+Check "tools/list search guides misses" ($searchTool.description -match "indexed docs" -and $null -ne $searchTool.inputSchema.properties.per_note)
+Check "tools/list search says not found" ($searchTool.description -match "not found")
 $searchText = ($resp["3"].result.content | ForEach-Object { $_.text }) -join "`n"
 Check "search returns garden.md" ($searchText -match "projects/garden\.md")
 $statusText = ($resp["4"].result.content | ForEach-Object { $_.text }) -join "`n"
@@ -89,8 +90,8 @@ foreach ($l in $roLines) {
     if ($null -ne $m.id) { $ro[$m.id.ToString()] = $m }
 }
 $roTools = @($ro["2"].result.tools | ForEach-Object { $_.name })
-Check "read-only lists 8 tools" ($roTools.Count -eq 8)
-foreach ($t in @("create_note", "update_note", "move_note", "delete_note", "restore_note")) {
+Check "read-only lists 9 tools" ($roTools.Count -eq 9)
+foreach ($t in @("create_note", "update_note", "move_note", "delete_note", "restore_note", "supersede_note")) {
     Check "read-only hides $t" (-not ($roTools -contains $t))
 }
 Check "read-only keeps search" ($roTools -contains "search")

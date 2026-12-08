@@ -106,6 +106,7 @@ memor delete <path> --expected <rev|sha256> --confirm
 memor restore <path>
 memor supersede <old> --to <new> [--reason ...]   # janitor: file-canonical
 memor unsupersede <path> [--reason ...]
+memor duplicates [--limit 20]             # janitor: merge/dedupe candidates (read-only)
 memor embed [--limit 1000]             # embed build only
 memor watch [--embed]                 # auto-rescan on save (Ctrl-C to stop)
 memor serve [--port 8931]             # persistent localhost MCP service

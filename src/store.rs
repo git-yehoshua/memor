@@ -1335,6 +1335,59 @@ impl Store {
             .context("backlinks")
     }
 
+    /// Janitor merge/dedupe proposal (read-only): title twins + byte-identical
+    /// chunk groups across live notes. Never merges — the agent/human decides
+    /// (supersede, move, or delete). Bounded by `limit` per kind.
+    pub fn duplicate_clusters(&self, limit: usize) -> Result<Vec<DuplicateCluster>> {
+        let mut out = Vec::new();
+        // Same title, different paths.
+        let mut stmt = self.conn.prepare(
+            "SELECT title, GROUP_CONCAT(path, char(9)) FROM notes WHERE deleted = 0 GROUP BY title HAVING COUNT(*) > 1 ORDER BY COUNT(*) DESC LIMIT ?1",
+        )?;
+        let rows = stmt.query_map(params![limit.min(100) as i64], |r| {
+            Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))
+        })?;
+        for row in rows {
+            let (title, paths_raw) = row?;
+            let mut paths: Vec<String> = paths_raw.split('\t').map(|s| s.to_string()).collect();
+            paths.sort();
+            paths.dedup();
+            if paths.len() >= 2 {
+                out.push(DuplicateCluster {
+                    kind: "title".to_string(),
+                    key: title,
+                    count: paths.len(),
+                    paths,
+                });
+            }
+        }
+        // Byte-identical chunk text in 2+ live notes (nontrivial chunks only).
+        // (GROUP_CONCAT without DISTINCT: SQLite forbids DISTINCT with a
+        // custom separator; paths dedup in Rust below.)
+        let mut stmt = self.conn.prepare(
+            "SELECT c.text, GROUP_CONCAT(n.path, char(9)) FROM chunks c JOIN notes n ON n.id = c.note_id WHERE n.deleted = 0 AND LENGTH(c.text) >= 40 GROUP BY c.text HAVING COUNT(DISTINCT c.note_id) > 1 ORDER BY COUNT(DISTINCT c.note_id) DESC LIMIT ?1",
+        )?;
+        let rows = stmt.query_map(params![limit.min(100) as i64], |r| {
+            Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))
+        })?;
+        for row in rows {
+            let (text, paths_raw) = row?;
+            let mut paths: Vec<String> = paths_raw.split('\t').map(|s| s.to_string()).collect();
+            paths.sort();
+            paths.dedup();
+            if paths.len() >= 2 {
+                let key: String = text.chars().take(120).collect();
+                out.push(DuplicateCluster {
+                    kind: "identical-text".to_string(),
+                    key,
+                    count: paths.len(),
+                    paths,
+                });
+            }
+        }
+        Ok(out)
+    }
+
     /// Operation history (newest first), optionally filtered by op name.
     /// This is the read surface for the audit records required by §10.
     pub fn audit_log(&self, limit: usize, op: Option<&str>) -> Result<Vec<AuditEntry>> {
@@ -1951,6 +2004,18 @@ pub struct DeletedNote {
     pub path: String,
     pub deleted_at: String,
     pub reason: Option<String>,
+}
+
+/// One merge/dedupe candidate group (read-only proposal): either notes
+/// sharing a title or notes sharing byte-identical chunk text.
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct DuplicateCluster {
+    /// "title" | "identical-text".
+    pub kind: String,
+    /// Title, or first 120 chars of the shared text.
+    pub key: String,
+    pub count: usize,
+    pub paths: Vec<String>,
 }
 
 /// Defense-in-depth path check inside the store (callers validate via Vault first).
@@ -3382,6 +3447,47 @@ mod tests {
         assert!(NotesSort::parse(None).unwrap() == NotesSort::Path);
         assert!(NotesSort::parse(Some("updated")).unwrap() == NotesSort::Updated);
         assert!(NotesSort::parse(Some("nope")).is_err());
+    }
+
+    #[test]
+    fn duplicate_clusters_proposes_without_merging() {
+        let (_tmp, mut store) = test_store("vault-duplicates");
+        store
+            .create_note("a.md", "# Same Title\n\nfirst body here\n")
+            .unwrap();
+        store
+            .create_note("b.md", "# Same Title\n\nsecond body here\n")
+            .unwrap();
+        store
+            .create_note(
+                "c.md",
+                "# Copy\n\n## Shared\n\nidentical body words here for twin test and more words\n",
+            )
+            .unwrap();
+        store
+            .create_note(
+                "d.md",
+                "# Other\n\n## Shared\n\nidentical body words here for twin test and more words\n",
+            )
+            .unwrap();
+        let clusters = store.duplicate_clusters(20).unwrap();
+        // Title twins found; nothing merged or deleted.
+        let title = clusters.iter().find(|c| c.kind == "title").unwrap();
+        assert!(title.paths.contains(&"a.md".to_string()));
+        assert!(title.paths.contains(&"b.md".to_string()));
+        // Identical-text twins found.
+        assert!(clusters.iter().any(|c| c.kind == "identical-text"
+            && c.paths.contains(&"c.md".to_string())
+            && c.paths.contains(&"d.md".to_string())));
+        assert_eq!(
+            store.list_notes_sorted(10, NotesSort::Path).unwrap().len(),
+            4
+        );
+        // Distinct vault: no clusters.
+        let (_tmp2, mut store2) = test_store("vault-no-duplicates");
+        store2.create_note("x.md", "# X\n\nunique one\n").unwrap();
+        store2.create_note("y.md", "# Y\n\nunique two\n").unwrap();
+        assert!(store2.duplicate_clusters(20).unwrap().is_empty());
     }
 
     #[test]

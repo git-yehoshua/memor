@@ -65,6 +65,39 @@ model cache → ci Model cache; read-only → opencode §1b. 3/3 rank 1.
 Zero misses to log; twin-first (Q4) and canonical-second (Q1) are the
 two ranking observations to watch.
 
+## 2026-12-01 — env-map conflict (work docs vault, 270 notes)
+
+- date: 2026-12-01
+- query: `<server-IP string> (exact identifier)`
+- expected note/section: runbook env table (IP → UAT) + deploy runbook env row
+- what came back: rank 1 env-map doc maps the same IP to the wrong
+  environment (dev row); runbook rows lower. FTS+vector 0.028 vs vector 0.016.
+- suspected cause (pick one): other (cross-doc conflict, one source stale)
+- notes: rank-1-faithful is wrong here; needs conflict surfacing, not ranking.
+
+## 2026-12-01 — stale verdict diluted (work docs vault, 270 notes)
+
+- date: 2026-12-01
+- query: `localStorage release snapshots planning execution alignment STALE`
+- expected note/section: decision register row marking the pattern STALE
+  (not an API contract)
+- what came back: top 3 are mechanics/boundary docs describing the pattern
+  with no verdict; authority row absent. Follow-up identifier query ranks the
+  authority row 4th (FTS) under vector-only noise.
+- suspected cause (pick one): ranking (long-file dilution, 230-chunk note)
+- notes: agent must run the identifier follow-up + direct read before
+  asserting; never cite mechanics docs for the verdict.
+
+## 2026-12-01 — plan outranks decision (work docs vault, 270 notes)
+
+- date: 2026-12-01
+- query: `batch-identity ideal implemented new code at piece-finished boundary`
+- expected note/section: decision register (design-only, deliberately
+  deferred) over the recommendation plan
+- what came back: plan ranks 1–2, decision 3rd (all FTS+vector ~0.031).
+- suspected cause (pick one): ranking
+- notes: agent must state the decision constraint, not the plan language.
+
 ## Cause guide
 
 - **chunking**: right note found but wrong section, or answer spans a
