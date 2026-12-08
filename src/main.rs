@@ -7,6 +7,7 @@ use anyhow::{Context, Result};
 use clap::{Parser, Subcommand};
 #[cfg(feature = "embed")]
 use memor::embed::EmbeddingProvider;
+use memor::store::NotesSort;
 use memor::{Store, Vault};
 use std::path::PathBuf;
 
@@ -102,7 +103,7 @@ enum Cmd {
         /// Explicit opt-in to non-loopback binds (requires --token).
         #[arg(long, default_value_t = false)]
         allow_remote: bool,
-        /// Hide + reject the 5 mutating MCP tools server-side.
+        /// Hide + reject the 6 mutating MCP tools server-side.
         #[arg(long, default_value_t = false)]
         read_only: bool,
     },
@@ -117,6 +118,12 @@ enum Cmd {
         /// List deleted notes (tombstones) instead of live notes.
         #[arg(long, default_value_t = false)]
         deleted: bool,
+        /// Sort order: "path" (default) or "updated" (most recent first).
+        #[arg(long)]
+        sort: Option<String>,
+        /// Optional comma-separated field projection (e.g. "path,title,updated_at").
+        #[arg(long)]
+        fields: Option<String>,
     },
     /// List notes linking to a path.
     Backlinks { path: String },
@@ -173,12 +180,30 @@ enum Cmd {
     },
     /// Restore a deleted note.
     Restore { path: String },
+    /// Janitor: mark a note as superseded by another (file-canonical front matter).
+    Supersede {
+        /// Stale note path.
+        old: String,
+        /// Current note path (must be a different live note).
+        #[arg(long)]
+        to: String,
+        #[arg(long)]
+        reason: Option<String>,
+    },
+    /// Janitor: clear superseded_by (un-stale) via front-matter edit.
+    Unsupersede {
+        path: String,
+        #[arg(long)]
+        reason: Option<String>,
+    },
     /// Run the MCP server over stdio.
     Mcp {
-        /// Hide + reject the 5 mutating MCP tools server-side.
+        /// Hide + reject the 6 mutating MCP tools server-side.
         #[arg(long, default_value_t = false)]
         read_only: bool,
     },
+    /// Print the paste-ready agent guidance block (no vault needed).
+    Instructions,
 }
 
 fn vault_root(cli_vault: Option<PathBuf>) -> Result<PathBuf> {
@@ -327,15 +352,51 @@ async fn main() -> Result<()> {
             let entries = s.audit_log(limit.min(1000), op.as_deref())?;
             println!("{}", serde_json::to_string_pretty(&entries)?);
         }
-        Cmd::List { limit, deleted } => {
+        Cmd::List {
+            limit,
+            deleted,
+            sort,
+            fields,
+        } => {
             let v = Vault::open_existing(&root)?;
             let s = Store::open_existing(&v)?;
             if deleted {
                 let notes = s.list_deleted(limit.min(1000))?;
                 println!("{}", serde_json::to_string_pretty(&notes)?);
             } else {
-                let notes = s.list_notes(limit.min(1000))?;
-                println!("{}", serde_json::to_string_pretty(&notes)?);
+                let sort = NotesSort::parse(sort.as_deref())?;
+                let notes = s.list_notes_sorted(limit.min(1000), sort)?;
+                if let Some(fields) = fields.as_deref() {
+                    let wanted: Vec<String> = fields
+                        .split(',')
+                        .map(|x| x.trim().to_ascii_lowercase())
+                        .filter(|x| !x.is_empty())
+                        .collect();
+                    let projected: Vec<serde_json::Value> = notes
+                        .iter()
+                        .map(|n| {
+                            let full = serde_json::to_value(n).unwrap_or(serde_json::Value::Null);
+                            if wanted.is_empty() {
+                                return full;
+                            }
+                            if let serde_json::Value::Object(obj) = &full {
+                                let mut map = serde_json::Map::new();
+                                for f in &wanted {
+                                    if let Some(v) = obj.get(f) {
+                                        map.insert(f.clone(), v.clone());
+                                    }
+                                }
+                                if !map.is_empty() {
+                                    return serde_json::Value::Object(map);
+                                }
+                            }
+                            full
+                        })
+                        .collect();
+                    println!("{}", serde_json::to_string_pretty(&projected)?);
+                } else {
+                    println!("{}", serde_json::to_string_pretty(&notes)?);
+                }
             }
         }
         Cmd::Rebuild { exclude } => {
@@ -387,6 +448,10 @@ async fn main() -> Result<()> {
             let service = MemorService::new(root).with_read_only(read_only);
             let server = service.serve(stdio()).await?;
             server.waiting().await?;
+        }
+        Cmd::Instructions => {
+            // No vault needed: the block carries no project facts.
+            print!("{}", memor::mcp::AGENT_INSTRUCTIONS);
         }
         Cmd::Create { path, content } => {
             let v = Vault::open_existing(&root)?;
@@ -446,6 +511,24 @@ async fn main() -> Result<()> {
                 .with_context(|| format!("invalid path {path}"))?;
             let mut s = Store::open_existing(&v)?;
             let note = s.restore_note(&path)?;
+            println!("{}", serde_json::to_string_pretty(&note)?);
+        }
+        Cmd::Supersede { old, to, reason } => {
+            let v = Vault::open_existing(&root)?;
+            v.resolve(&old)
+                .with_context(|| format!("invalid path {old}"))?;
+            v.resolve(&to)
+                .with_context(|| format!("invalid path {to}"))?;
+            let mut s = Store::open_existing(&v)?;
+            let note = s.supersede_note(&old, &to, reason.as_deref())?;
+            println!("{}", serde_json::to_string_pretty(&note)?);
+        }
+        Cmd::Unsupersede { path, reason } => {
+            let v = Vault::open_existing(&root)?;
+            v.resolve(&path)
+                .with_context(|| format!("invalid path {path}"))?;
+            let mut s = Store::open_existing(&v)?;
+            let note = s.unsupersede_note(&path, reason.as_deref())?;
             println!("{}", serde_json::to_string_pretty(&note)?);
         }
         Cmd::Watch {

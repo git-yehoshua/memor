@@ -66,7 +66,7 @@ background (auto re-index + incremental embed on every save).
   `memor list --deleted`, `memor backlinks <path>`.
 - 13 MCP tools expose the same surface to AI agents over stdio
   (`memor mcp`) or HTTP (`memor serve` → `http://127.0.0.1:8931/mcp`).
-  Both transports accept `--read-only`: the 5 mutating tools disappear
+  Both transports accept `--read-only`: the 6 mutating tools disappear
   from `tools/list` and direct calls fail with a structured `-32602`
   error — enforced server-side, not just by agent config.
 
@@ -110,8 +110,10 @@ background (auto re-index + incremental embed on every save).
   citations and headings.
 - `eval/mcp-smoke.ps1` and `eval/http-smoke.ps1` prove both transports
   end-to-end against real servers (20 + 19 asserts, all passing —
-  including read-only blocks: 8-tool list, mutators hidden, direct
+  including read-only blocks: 9-tool list, mutators hidden, direct
   mutator calls rejected with a structured error on each transport).
+- `eval/meta-run.ps1` covers meta task cost (recency/timeline/enumeration/
+  backlinks/dilemma): tool calls, output bytes, wall ms per task.
 - `eval/dogfood-log.md` is the running miss log for the next 2–4 weeks.
 - The vault itself is git-tracked (`main`, `.memor/` ignored); routine
   is documented in `docs/vault-protection.md` — history only, no

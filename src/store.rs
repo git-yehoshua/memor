@@ -33,7 +33,8 @@ pub struct Store {
 pub const BUSY_TIMEOUT: Duration = Duration::from_secs(30);
 
 /// Current catalog schema version, recorded in `meta` for future migrations.
-pub const SCHEMA_VERSION: &str = "1";
+/// v2 adds `notes.superseded_by` (janitor: file-canonical supersede link).
+pub const SCHEMA_VERSION: &str = "2";
 
 /// Current chunker version, recorded in `meta` as `chunker_version`.
 /// Bump when `markdown::chunk_note` changes paragraph splitting: `doctor`
@@ -41,6 +42,25 @@ pub const SCHEMA_VERSION: &str = "1";
 /// notes in place (note UUIDs and revisions are preserved).
 /// `"1"` is the CRLF-fixed chunker; a DB with chunks but no marker is legacy.
 pub const CHUNKER_VERSION: &str = "1";
+
+/// Sort order for `list_notes_sorted` (retro #1: recency needs
+/// `updated_at DESC`, path order cannot answer "last memorized").
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum NotesSort {
+    Path,
+    Updated,
+}
+
+impl NotesSort {
+    /// Parse CLI/MCP `sort` param (`path` default, `updated` for recency).
+    pub fn parse(s: Option<&str>) -> Result<Self> {
+        match s.unwrap_or("path").to_ascii_lowercase().as_str() {
+            "path" => Ok(Self::Path),
+            "updated" | "updated_at" | "recent" | "recency" => Ok(Self::Updated),
+            other => bail!("invalid sort '{other}': expected 'path' or 'updated'"),
+        }
+    }
+}
 
 /// `meta` key holding [`CHUNKER_VERSION`] for the chunks in this DB.
 pub const CHUNKER_VERSION_KEY: &str = "chunker_version";
@@ -130,7 +150,8 @@ impl Store {
                 content_hash TEXT NOT NULL DEFAULT '',
                 revision_id TEXT NOT NULL DEFAULT '',
                 updated_at TEXT NOT NULL DEFAULT '',
-                deleted INTEGER NOT NULL DEFAULT 0
+                deleted INTEGER NOT NULL DEFAULT 0,
+                superseded_by TEXT DEFAULT NULL
             );
             CREATE TABLE IF NOT EXISTS revisions (
                 id TEXT PRIMARY KEY,
@@ -192,9 +213,21 @@ impl Store {
             );
             "#,
         )?;
-        // Schema version for future migrations (design doc: model + schema versions).
+        // v2 migration: existing v1 DBs lack `notes.superseded_by`.
+        // `ADD COLUMN` is a no-op when the column already exists (fresh v2).
+        if !self.has_notes_superseded_by()? {
+            self.conn.execute(
+                "ALTER TABLE notes ADD COLUMN superseded_by TEXT DEFAULT NULL",
+                [],
+            )?;
+        }
+        // Backfill from front matter so old notes gain links without a scan.
+        // Best-effort: unreadable files stay NULL and heal on next scan.
+        self.backfill_superseded_by()?;
+        // Schema version upsert (not INSERT OR IGNORE: upgrades must move 1→2).
         self.conn.execute(
-            "INSERT OR IGNORE INTO meta (key, value) VALUES ('schema_version', ?1)",
+            "INSERT INTO meta (key, value) VALUES ('schema_version', ?1)
+             ON CONFLICT(key) DO UPDATE SET value = excluded.value",
             params![SCHEMA_VERSION],
         )?;
         // Fresh DBs (no chunks yet) are current-chunker by construction, so
@@ -204,6 +237,45 @@ impl Store {
             "INSERT INTO meta (key, value) SELECT 'chunker_version', ?1 WHERE NOT EXISTS (SELECT 1 FROM chunks) AND NOT EXISTS (SELECT 1 FROM meta WHERE key = 'chunker_version')",
             params![CHUNKER_VERSION],
         )?;
+        Ok(())
+    }
+
+    fn has_notes_superseded_by(&self) -> Result<bool> {
+        let cols: Vec<String> = self
+            .conn
+            .prepare("PRAGMA table_info(notes)")?
+            .query_map([], |r| r.get::<_, String>(1))?
+            .collect::<std::result::Result<Vec<_>, _>>()?;
+        Ok(cols.iter().any(|c| c == "superseded_by"))
+    }
+
+    /// Resolve raw `superseded_by` front-matter to vault-relative posix.
+    fn resolve_superseded(note_dir: &str, text: &str) -> Option<String> {
+        let raw = crate::markdown::parse_front_matter(text).superseded_by?;
+        crate::markdown::normalize_superseded_target(note_dir, &raw)
+    }
+
+    fn backfill_superseded_by(&self) -> Result<()> {
+        let rows: Vec<(String, String)> = self
+            .conn
+            .prepare("SELECT id, path FROM notes WHERE deleted = 0 AND superseded_by IS NULL")?
+            .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?
+            .collect::<std::result::Result<Vec<_>, _>>()?;
+        for (id, path) in rows {
+            let bytes = match self.dir.read(&path) {
+                Ok(b) => b,
+                Err(_) => continue,
+            };
+            let text = String::from_utf8_lossy(&bytes).to_string();
+            let note_dir = path.rsplit_once('/').map(|(d, _)| d).unwrap_or("");
+            let resolved = Self::resolve_superseded(note_dir, &text);
+            // Skip self-links: treated as absent (doctor also warns).
+            let resolved = resolved.filter(|t| t != &path);
+            self.conn.execute(
+                "UPDATE notes SET superseded_by = ?1 WHERE id = ?2",
+                params![resolved, id],
+            )?;
+        }
         Ok(())
     }
 
@@ -405,11 +477,13 @@ impl Store {
         let origin_s = serde_json::to_string(&origin)?
             .trim_matches('"')
             .to_string();
+        let note_dir = rel.rsplit_once('/').map(|(d, _)| d).unwrap_or("");
+        let superseded = Self::resolve_superseded(note_dir, text).filter(|t| t != rel);
         let tx = self.write_tx()?;
         tx.execute(
-            "INSERT INTO notes (id, path, title, content_hash, revision_id, updated_at, deleted) VALUES (?1,?2,?3,?4,?5,?6,0)
-             ON CONFLICT(path) DO UPDATE SET title=excluded.title, content_hash=excluded.content_hash, revision_id=excluded.revision_id, updated_at=excluded.updated_at, deleted=0",
-            params![note_id.to_string(), rel, parsed.title, hash, rev_id.to_string(), now],
+            "INSERT INTO notes (id, path, title, content_hash, revision_id, updated_at, deleted, superseded_by) VALUES (?1,?2,?3,?4,?5,?6,0,?7)
+             ON CONFLICT(path) DO UPDATE SET title=excluded.title, content_hash=excluded.content_hash, revision_id=excluded.revision_id, updated_at=excluded.updated_at, deleted=0, superseded_by=excluded.superseded_by",
+            params![note_id.to_string(), rel, parsed.title, hash, rev_id.to_string(), now, superseded],
         )?;
         tx.execute(
             "INSERT INTO revisions (id, note_id, content_hash, created_at, origin, message) VALUES (?1,?2,?3,?4,?5,NULL)",
@@ -435,10 +509,12 @@ impl Store {
         let origin_s = serde_json::to_string(&origin)?
             .trim_matches('"')
             .to_string();
+        let note_dir = rel.rsplit_once('/').map(|(d, _)| d).unwrap_or("");
+        let superseded = Self::resolve_superseded(note_dir, text).filter(|t| t != rel);
         let tx = self.write_tx()?;
         tx.execute(
-            "UPDATE notes SET title=?1, content_hash=?2, revision_id=?3, updated_at=?4, deleted=0 WHERE id=?5",
-            params![parsed.title, hash, rev_id.to_string(), now, note_id.to_string()],
+            "UPDATE notes SET title=?1, content_hash=?2, revision_id=?3, updated_at=?4, deleted=0, superseded_by=?6 WHERE id=?5",
+            params![parsed.title, hash, rev_id.to_string(), now, note_id.to_string(), superseded],
         )?;
         tx.execute(
             "INSERT INTO revisions (id, note_id, content_hash, created_at, origin, message) VALUES (?1,?2,?3,?4,?5,?6)",
@@ -685,15 +761,30 @@ impl Store {
     }
 
     pub fn list_notes(&self, limit: usize) -> Result<Vec<Note>> {
-        let mut stmt = self.conn.prepare(
-            "SELECT id, path, title, content_hash, revision_id, updated_at, deleted,
+        self.list_notes_sorted(limit, NotesSort::Path)
+    }
+
+    pub fn list_notes_sorted(&self, limit: usize, sort: NotesSort) -> Result<Vec<Note>> {
+        let sql = match sort {
+            NotesSort::Path => {
+                "SELECT id, path, title, content_hash, revision_id, updated_at, deleted, superseded_by,
                     (SELECT GROUP_CONCAT(tag, char(9)) FROM tags t WHERE t.note_id = notes.id),
                     (SELECT GROUP_CONCAT(alias, char(9)) FROM aliases a WHERE a.note_id = notes.id)
-             FROM notes WHERE deleted = 0 ORDER BY path LIMIT ?1",
-        )?;
+             FROM notes WHERE deleted = 0 ORDER BY path LIMIT ?1"
+            }
+            // Tiebreak by rowid so identical timestamps are deterministic.
+            NotesSort::Updated => {
+                "SELECT id, path, title, content_hash, revision_id, updated_at, deleted, superseded_by,
+                    (SELECT GROUP_CONCAT(tag, char(9)) FROM tags t WHERE t.note_id = notes.id),
+                    (SELECT GROUP_CONCAT(alias, char(9)) FROM aliases a WHERE a.note_id = notes.id)
+             FROM notes WHERE deleted = 0 ORDER BY updated_at DESC, rowid DESC LIMIT ?1"
+            }
+        };
+        let mut stmt = self.conn.prepare(sql)?;
         let rows = stmt.query_map(params![limit as i64], |r| {
             let id: String = r.get(0)?;
             let rev: String = r.get(4)?;
+            let superseded: Option<String> = r.get(7)?;
             Ok(Note {
                 id: Uuid::parse_str(&id).unwrap_or_else(|_| Uuid::nil()),
                 path: r.get(1)?,
@@ -705,8 +796,10 @@ impl Store {
                     .parse()
                     .unwrap_or_else(|_| Utc::now()),
                 deleted: r.get::<_, i64>(6)? != 0,
-                tags: split_list(r.get::<_, Option<String>>(7)?),
-                aliases: split_list(r.get::<_, Option<String>>(8)?),
+                tags: split_list(r.get::<_, Option<String>>(8)?),
+                aliases: split_list(r.get::<_, Option<String>>(9)?),
+                is_stale: superseded.is_some(),
+                superseded_by: superseded,
             })
         })?;
         rows.collect::<std::result::Result<Vec<_>, _>>()
@@ -717,7 +810,7 @@ impl Store {
         let row: Option<NoteRowByPath> = self
                 .conn
                 .query_row(
-                    "SELECT id, title, content_hash, revision_id, updated_at,
+                    "SELECT id, title, content_hash, revision_id, updated_at, superseded_by,
                         (SELECT GROUP_CONCAT(tag, char(9)) FROM tags t WHERE t.note_id = notes.id),
                         (SELECT GROUP_CONCAT(alias, char(9)) FROM aliases a WHERE a.note_id = notes.id)
                      FROM notes WHERE path = ?1 AND deleted = 0",
@@ -731,11 +824,12 @@ impl Store {
                             r.get(4)?,
                             r.get(5)?,
                             r.get(6)?,
+                            r.get(7)?,
                         ))
                     },
                 )
                 .ok();
-        let Some((id, title, hash, rev, updated, tags, aliases)) = row else {
+        let Some((id, title, hash, rev, updated, superseded, tags, aliases)) = row else {
             return Ok(None);
         };
         let text = match self.read_note_bytes(rel) {
@@ -757,6 +851,8 @@ impl Store {
                 deleted: false,
                 tags: split_list(tags),
                 aliases: split_list(aliases),
+                is_stale: superseded.is_some(),
+                superseded_by: superseded,
             },
             text,
         )))
@@ -786,15 +882,32 @@ impl Store {
         let mut hits = Vec::new();
         for row in rows {
             let (chunk_id, note_id, title, heading_json, snippet, rank) = row?;
-            // Resolve note path + lines for citations.
-            let (path, start_line, end_line): (String, u32, u32) = self
+            // Resolve note path + lines + recency + janitor flags for citations/assembly.
+            let (path, start_line, end_line, updated_at, content_hash, revision_id, superseded): (
+                String,
+                u32,
+                u32,
+                String,
+                String,
+                String,
+                Option<String>,
+            ) = self
                 .conn
                 .query_row(
-                    "SELECT n.path, c.start_line, c.end_line FROM chunks c JOIN notes n ON n.id = c.note_id WHERE c.id = ?1",
+                    "SELECT n.path, c.start_line, c.end_line, n.updated_at, n.content_hash, n.revision_id, n.superseded_by FROM chunks c JOIN notes n ON n.id = c.note_id WHERE c.id = ?1",
                     params![chunk_id],
-                    |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+                    |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?, r.get(6)?)),
                 )
-                .unwrap_or((String::new(), 1, 1));
+                .unwrap_or((String::new(), 1, 1, String::new(), String::new(), String::new(), None));
+            let backlink_count: usize = self
+                .conn
+                .query_row(
+                    "SELECT COUNT(*) FROM links l JOIN notes s ON s.id = l.src_note WHERE l.dest_path = ?1 AND s.deleted = 0",
+                    params![path],
+                    |r| r.get::<_, i64>(0),
+                )
+                .unwrap_or(0) as usize;
+            let is_stale = superseded.is_some();
             hits.push(crate::retrieval::Hit {
                 note_id,
                 path,
@@ -806,11 +919,16 @@ impl Store {
                 method: "fts".to_string(),
                 score: -rank,
                 snippet,
-                content_hash: String::new(),
-                revision_id: String::new(),
+                content_hash,
+                revision_id,
                 sources: vec!["fts".to_string()],
                 also_in: Vec::new(),
                 more_in_note: 0,
+                updated_at,
+                backlink_count,
+                superseded_by: superseded,
+                is_stale,
+                conflict_hint: None,
             });
         }
         Ok(hits)
@@ -1137,6 +1255,71 @@ impl Store {
         Ok(self.live_note(&note_id_s)?.expect("just restored"))
     }
 
+    /// Janitor: mark `old` as superseded by `new` via front-matter edit.
+    /// File-canonical: writes `superseded_by:` into the file through CAS
+    /// (`update_note` path), so scan/rebuild preserve it and history records it.
+    /// Target must be a different live note. Self-links are refused.
+    pub fn supersede_note(&mut self, old: &str, new: &str, reason: Option<&str>) -> Result<Note> {
+        check_rel(old)?;
+        check_rel(new)?;
+        if old == new {
+            bail!("cannot supersede a note by itself: {old}");
+        }
+        let old_row = self
+            .note_row(old)?
+            .ok_or_else(|| anyhow!("note not found: {old}"))?;
+        let new_exists: bool = self
+            .conn
+            .query_row(
+                "SELECT COUNT(*) FROM notes WHERE path = ?1 AND deleted = 0",
+                params![new],
+                |r| r.get::<_, i64>(0),
+            )
+            .unwrap_or(0)
+            > 0;
+        if !new_exists {
+            bail!("supersede target not found or deleted: {new}");
+        }
+        // Resolve target to vault-relative posix from old's directory.
+        let note_dir = old.rsplit_once('/').map(|(d, _)| d).unwrap_or("");
+        let resolved = crate::markdown::normalize_superseded_target(note_dir, new)
+            .ok_or_else(|| anyhow!("invalid supersede target: {new}"))?;
+        if resolved == old {
+            bail!("cannot supersede a note by itself: {old}");
+        }
+        let (_, text) = self
+            .read_note_by_path(old)?
+            .ok_or_else(|| anyhow!("note not found: {old}"))?;
+        let updated = crate::markdown::set_superseded_by(&text, Some(&resolved));
+        if updated == text {
+            // Already set — still audit for timeline visibility.
+            self.audit("supersede", &old_row.id, &format!("{old} -> {resolved}"))?;
+            return Ok(self.live_note(&old_row.id)?.expect("just superseded"));
+        }
+        let note = self.update_note(old, &updated, &old_row.revision_id, reason)?;
+        self.audit("supersede", &old_row.id, &format!("{old} -> {resolved}"))?;
+        Ok(note)
+    }
+
+    /// Janitor: clear `superseded_by` (un-stale) via front-matter edit.
+    pub fn unsupersede_note(&mut self, rel: &str, reason: Option<&str>) -> Result<Note> {
+        check_rel(rel)?;
+        let row = self
+            .note_row(rel)?
+            .ok_or_else(|| anyhow!("note not found: {rel}"))?;
+        let (_, text) = self
+            .read_note_by_path(rel)?
+            .ok_or_else(|| anyhow!("note not found: {rel}"))?;
+        let updated = crate::markdown::set_superseded_by(&text, None);
+        if updated == text {
+            self.audit("unsupersede", &row.id, rel)?;
+            return Ok(self.live_note(&row.id)?.expect("just unsuperseded"));
+        }
+        let note = self.update_note(rel, &updated, &row.revision_id, reason)?;
+        self.audit("unsupersede", &row.id, rel)?;
+        Ok(note)
+    }
+
     /// Notes linking to `rel` (backlinks), live notes only.
     pub fn backlinks(&self, rel: &str) -> Result<Vec<Backlink>> {
         let mut stmt = self.conn.prepare(
@@ -1381,39 +1564,90 @@ impl Store {
             .collect::<std::result::Result<Vec<_>, _>>()?;
         let mut hits = Vec::new();
         for (rowid, distance) in rows {
-            let hit: Option<crate::retrieval::Hit> = self
+            let row: Option<(
+                String,
+                String,
+                String,
+                String,
+                String,
+                u32,
+                u32,
+                String,
+                String,
+                String,
+                String,
+                Option<String>,
+            )> = self
                 .conn
                 .query_row(
-                    "SELECT c.id, c.note_id, n.path, n.title, c.heading_path, c.start_line, c.end_line, c.text, n.content_hash, n.revision_id
+                    "SELECT c.id, c.note_id, n.path, n.title, c.heading_path, c.start_line, c.end_line, c.text, n.content_hash, n.revision_id, n.updated_at, n.superseded_by
                      FROM vec_map m JOIN chunks c ON c.id = m.chunk_id JOIN notes n ON n.id = c.note_id
                      WHERE m.rowid = ?1 AND n.deleted = 0",
                     params![rowid],
                     |r| {
-                        let heading_json: String = r.get(4)?;
-                        let text: String = r.get(7)?;
-                    Ok(crate::retrieval::Hit {
-                        note_id: r.get(1)?,
-                        path: r.get(2)?,
-                        title: r.get(3)?,
-                        heading_path: serde_json::from_str(&heading_json)
-                            .unwrap_or_default(),
-                        start_line: r.get(5)?,
-                        end_line: r.get(6)?,
-                        chunk_id: r.get(0)?,
-                        method: "vector".to_string(),
-                        score: -distance,
-                        snippet: crate::retrieval::bound_snippet(&text, 800),
-                        content_hash: r.get(8)?,
-                        revision_id: r.get(9)?,
-                        sources: vec!["vector".to_string()],
-                        also_in: Vec::new(),
-                        more_in_note: 0,
-                    })
+                        Ok((
+                            r.get(0)?,
+                            r.get(1)?,
+                            r.get(2)?,
+                            r.get(3)?,
+                            r.get(4)?,
+                            r.get(5)?,
+                            r.get(6)?,
+                            r.get(7)?,
+                            r.get(8)?,
+                            r.get(9)?,
+                            r.get(10)?,
+                            r.get(11)?,
+                        ))
                     },
                 )
                 .ok();
-            if let Some(h) = hit {
-                hits.push(h);
+            if let Some((
+                chunk_id,
+                note_id,
+                path,
+                title,
+                heading_json,
+                start_line,
+                end_line,
+                text,
+                content_hash,
+                revision_id,
+                updated_at,
+                superseded,
+            )) = row
+            {
+                let backlink_count: usize = self
+                    .conn
+                    .query_row(
+                        "SELECT COUNT(*) FROM links l JOIN notes s ON s.id = l.src_note WHERE l.dest_path = ?1 AND s.deleted = 0",
+                        params![path],
+                        |rr| rr.get::<_, i64>(0),
+                    )
+                    .unwrap_or(0) as usize;
+                let is_stale = superseded.is_some();
+                hits.push(crate::retrieval::Hit {
+                    note_id,
+                    path,
+                    title,
+                    heading_path: serde_json::from_str(&heading_json).unwrap_or_default(),
+                    start_line,
+                    end_line,
+                    chunk_id,
+                    method: "vector".to_string(),
+                    score: -distance,
+                    snippet: crate::retrieval::bound_snippet(&text, 800),
+                    content_hash,
+                    revision_id,
+                    sources: vec!["vector".to_string()],
+                    also_in: Vec::new(),
+                    more_in_note: 0,
+                    updated_at,
+                    backlink_count,
+                    superseded_by: superseded,
+                    is_stale,
+                    conflict_hint: None,
+                });
             }
         }
         Ok(hits)
@@ -1470,7 +1704,7 @@ impl Store {
         let row: Option<NoteRowById> = self
             .conn
             .query_row(
-                "SELECT id, path, title, content_hash, revision_id, updated_at,
+                "SELECT id, path, title, content_hash, revision_id, updated_at, superseded_by,
                     (SELECT GROUP_CONCAT(tag, char(9)) FROM tags t WHERE t.note_id = notes.id),
                     (SELECT GROUP_CONCAT(alias, char(9)) FROM aliases a WHERE a.note_id = notes.id)
                  FROM notes WHERE id = ?1 AND deleted = 0",
@@ -1485,11 +1719,12 @@ impl Store {
                         r.get(5)?,
                         r.get(6)?,
                         r.get(7)?,
+                        r.get(8)?,
                     ))
                 },
             )
             .ok();
-        let Some((id, path, title, hash, rev, updated, tags, aliases)) = row else {
+        let Some((id, path, title, hash, rev, updated, superseded, tags, aliases)) = row else {
             return Ok(None);
         };
         Ok(Some(Note {
@@ -1502,6 +1737,8 @@ impl Store {
             deleted: false,
             tags: split_list(tags),
             aliases: split_list(aliases),
+            is_stale: superseded.is_some(),
+            superseded_by: superseded,
         }))
     }
 
@@ -1645,7 +1882,7 @@ struct NoteRow {
     revision_id: String,
 }
 
-/// Full note row incl. aggregated tags/aliases (by path lookup).
+/// Full note row incl. superseded link + aggregated tags/aliases (by path lookup).
 type NoteRowByPath = (
     String,
     String,
@@ -1654,9 +1891,10 @@ type NoteRowByPath = (
     String,
     Option<String>,
     Option<String>,
+    Option<String>,
 );
 
-/// Full note row incl. aggregated tags/aliases (by id lookup).
+/// Full note row incl. superseded link + aggregated tags/aliases (by id lookup).
 type NoteRowById = (
     String,
     String,
@@ -1664,6 +1902,7 @@ type NoteRowById = (
     String,
     String,
     String,
+    Option<String>,
     Option<String>,
     Option<String>,
 );
@@ -1776,11 +2015,45 @@ fn is_zero(n: &usize) -> bool {
 #[derive(Debug, Clone, serde::Serialize)]
 pub struct DoctorIssue {
     /// missing-file | untracked-file | symlink | fts-drift | trash-missing |
-    /// unrecoverable-delete | vectors-pending | stray-model-cache
+    /// unrecoverable-delete | vectors-pending | stray-model-cache |
+    /// self-superseded | dangling-superseded | supersede-chain |
+    /// duplicate-title | enumeration-capped
     pub kind: String,
     pub path: String,
     pub detail: String,
     pub severity: String,
+}
+
+/// Hard cap shared by `list` / `list_deleted` / `audit` (`limit.min(1000)`).
+/// Enumeration past this silently truncates — recency, timeline, and
+/// search stay bounded by design.
+pub const LIST_CAP: usize = 1000;
+
+/// Warn threshold: headroom so vaults approaching the cap can act first.
+pub const LIST_CAP_WARN_AT: usize = 800;
+
+/// Warn-only enumeration-cap check (retro #1 truncation risk): `None`
+/// under the warn threshold, `Some(warn)` at/over it. Pure — unit-tested
+/// without building a 1000-note fixture.
+pub fn enumeration_cap_warning(live_notes: usize) -> Option<DoctorIssue> {
+    if live_notes < LIST_CAP_WARN_AT {
+        return None;
+    }
+    let detail = if live_notes >= LIST_CAP {
+        format!(
+            "{live_notes} live notes meet/over the list cap ({LIST_CAP}): `list` truncates enumeration — use targeted search/read instead of full dumps"
+        )
+    } else {
+        format!(
+            "{live_notes} live notes approaching the list cap ({LIST_CAP}): enumeration truncates past it — prefer search/read over full dumps"
+        )
+    };
+    Some(DoctorIssue {
+        kind: "enumeration-capped".into(),
+        path: String::new(),
+        detail,
+        severity: "warn".into(),
+    })
 }
 
 #[derive(Debug, Clone, serde::Serialize)]
@@ -1992,6 +2265,90 @@ impl Store {
         }
 
         let notes = live.len();
+
+        // 5b. Janitor supersede links (file-canonical, v2): warn, never error.
+        // Index honesty keeps both versions; these links maintenance, not truth.
+        let sups: Vec<(String, String)> = self
+            .conn
+            .prepare("SELECT path, superseded_by FROM notes WHERE deleted = 0 AND superseded_by IS NOT NULL")?
+            .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?
+            .collect::<std::result::Result<Vec<_>, _>>()?;
+        for (path, target) in &sups {
+            if path == target {
+                issues.push(DoctorIssue {
+                    kind: "self-superseded".into(),
+                    path: path.clone(),
+                    detail: "superseded_by points to itself; cleared on next scan".into(),
+                    severity: "warn".into(),
+                });
+                continue;
+            }
+            let target_live: bool = self
+                .conn
+                .query_row(
+                    "SELECT COUNT(*) FROM notes WHERE path = ?1 AND deleted = 0",
+                    params![target],
+                    |r| r.get::<_, i64>(0),
+                )
+                .unwrap_or(0)
+                > 0;
+            if !target_live {
+                issues.push(DoctorIssue {
+                    kind: "dangling-superseded".into(),
+                    path: path.clone(),
+                    detail: format!("superseded_by target missing or deleted: {target}"),
+                    severity: "warn".into(),
+                });
+                continue;
+            }
+            let target_stale: bool = self
+                .conn
+                .query_row(
+                    "SELECT COUNT(*) FROM notes WHERE path = ?1 AND deleted = 0 AND superseded_by IS NOT NULL",
+                    params![target],
+                    |r| r.get::<_, i64>(0),
+                )
+                .unwrap_or(0)
+                > 0;
+            if target_stale {
+                issues.push(DoctorIssue {
+                    kind: "supersede-chain".into(),
+                    path: path.clone(),
+                    detail: format!(
+                        "superseded_by target is itself stale: {target}; follow the chain"
+                    ),
+                    severity: "warn".into(),
+                });
+            }
+        }
+
+        // 5c. Duplicate-title clusters (merge/dedupe proposal, read-only).
+        // Same title, different paths = candidate twins; agent decides merge.
+        let dups: Vec<(String, i64)> = self
+            .conn
+            .prepare(
+                "SELECT title, COUNT(*) c FROM notes WHERE deleted = 0 GROUP BY title HAVING c > 1 ORDER BY c DESC LIMIT 20",
+            )?
+            .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?
+            .collect::<std::result::Result<Vec<_>, _>>()?;
+        for (title, count) in &dups {
+            issues.push(DoctorIssue {
+                kind: "duplicate-title".into(),
+                path: String::new(),
+                detail: format!(
+                    "{count} live notes share title {title:?}; inspect for merge/dedupe"
+                ),
+                severity: "warn".into(),
+            });
+        }
+
+        // 5d. Enumeration cap honesty (retro #1 truncation risk): `list`
+        // caps at 1000, so vaults at/over the cap silently truncate
+        // enumeration. Warn-only — `validate` stays green; recency,
+        // timeline, and search are bounded by design and unaffected.
+        if let Some(issue) = enumeration_cap_warning(notes) {
+            issues.push(issue);
+        }
 
         // 6. Model cache (informational + stray warnings): the effective
         // cache path, whether it exists and its size, plus warn-level
@@ -3003,12 +3360,111 @@ mod tests {
     }
 
     #[test]
+    fn list_notes_sorted_updated_returns_newest_first() {
+        let (_tmp, mut store) = test_store("vault-sort-updated");
+        store.create_note("a.md", "# A\n\nfirst\n").unwrap();
+        std::thread::sleep(std::time::Duration::from_millis(15));
+        store.create_note("b.md", "# B\n\nsecond\n").unwrap();
+        let by_path: Vec<String> = store
+            .list_notes_sorted(10, NotesSort::Path)
+            .unwrap()
+            .into_iter()
+            .map(|n| n.path)
+            .collect();
+        assert_eq!(by_path, vec!["a.md".to_string(), "b.md".to_string()]);
+        let by_updated: Vec<String> = store
+            .list_notes_sorted(10, NotesSort::Updated)
+            .unwrap()
+            .into_iter()
+            .map(|n| n.path)
+            .collect();
+        assert_eq!(by_updated, vec!["b.md".to_string(), "a.md".to_string()]);
+        assert!(NotesSort::parse(None).unwrap() == NotesSort::Path);
+        assert!(NotesSort::parse(Some("updated")).unwrap() == NotesSort::Updated);
+        assert!(NotesSort::parse(Some("nope")).is_err());
+    }
+
+    #[test]
+    fn enumeration_cap_warning_thresholds() {
+        assert!(enumeration_cap_warning(0).is_none());
+        assert!(enumeration_cap_warning(LIST_CAP_WARN_AT - 1).is_none());
+        let approaching = enumeration_cap_warning(LIST_CAP_WARN_AT).unwrap();
+        assert_eq!(approaching.kind, "enumeration-capped");
+        assert_eq!(approaching.severity, "warn");
+        assert!(approaching.detail.contains("approaching"));
+        let over = enumeration_cap_warning(LIST_CAP + 1).unwrap();
+        assert_eq!(over.kind, "enumeration-capped");
+        assert_eq!(over.severity, "warn");
+        assert!(over.detail.contains("truncates"));
+        // At exactly the cap: over (enumeration truncates past it).
+        assert!(
+            enumeration_cap_warning(LIST_CAP)
+                .unwrap()
+                .detail
+                .contains("truncates")
+        );
+    }
+
+    #[test]
     fn status_reports_size_and_schema() {
         let (_tmp, mut store) = test_store("vault10");
         store.create_note("s.md", "# S\n\nbody\n").unwrap();
         let st = store.status().unwrap();
         assert!(st.db_size_bytes > 0, "db size: {}", st.db_size_bytes);
         assert_eq!(st.schema_version, crate::store::SCHEMA_VERSION);
+    }
+
+    #[test]
+    fn supersede_marks_stale_and_doctor_warns() {
+        let (_tmp, mut store) = test_store("vault-supersede");
+        store.create_note("new.md", "# New\n\ncurrent\n").unwrap();
+        store.create_note("old.md", "# Old\n\nstale\n").unwrap();
+        // Set via API: front-matter edit through CAS.
+        let note = store
+            .supersede_note("old.md", "new.md", Some("replaced"))
+            .unwrap();
+        assert_eq!(note.superseded_by.as_deref(), Some("new.md"));
+        assert!(note.is_stale);
+        // Read path also surfaces flags.
+        let (read, _) = store.read_note_by_path("old.md").unwrap().unwrap();
+        assert!(read.is_stale);
+        // Search badges stale + conflict hint.
+        let shaped = crate::retrieval::shape_results(
+            &store,
+            store.fts_search("Old New", 10).unwrap(),
+            10,
+            crate::retrieval::MAX_HITS_PER_NOTE,
+        );
+        let old_hit = shaped.iter().find(|h| h.path == "old.md").unwrap();
+        assert_eq!(old_hit.superseded_by.as_deref(), Some("new.md"));
+        assert!(old_hit.is_stale);
+        assert!(old_hit.conflict_hint.is_some());
+        // Doctor is warn-only.
+        let rep = store.doctor().unwrap();
+        assert!(rep.ok, "janitor warns must not fail validate: {rep:?}");
+        // Small vault: no enumeration-cap warn.
+        assert!(
+            !rep.issues.iter().any(|i| i.kind == "enumeration-capped"),
+            "{rep:?}"
+        );
+        // Dangling target → warn, not error.
+        store.create_note("gone.md", "# Gone\n\nx\n").unwrap();
+        store.supersede_note("gone.md", "new.md", None).unwrap();
+        // Delete target to dangle (via tombstone path: delete new.md).
+        let rev = store
+            .read_note_by_path("new.md")
+            .unwrap()
+            .unwrap()
+            .0
+            .revision_id
+            .to_string();
+        store.delete_note("new.md", &rev, true, None).unwrap();
+        let rep2 = store.doctor().unwrap();
+        assert!(rep2.issues.iter().any(|i| i.kind == "dangling-superseded"));
+        assert!(rep2.ok, "dangling is warn-only: {rep2:?}");
+        // Un-supersede clears.
+        let cleared = store.unsupersede_note("old.md", None).unwrap();
+        assert!(!cleared.is_stale && cleared.superseded_by.is_none());
     }
 
     #[test]

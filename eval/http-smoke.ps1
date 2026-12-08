@@ -103,11 +103,11 @@ try {
         Check "evil Origin rejected" ($_.Exception.Response.StatusCode.value__ -eq 403)
     }
 
-    # 5. Normal-mode tools/list still exposes all 13 (guard against regressions).
+    # 5. Normal-mode tools/list still exposes all 14 (guard against regressions).
     $rList = Post '{"jsonrpc":"2.0","id":10,"method":"tools/list","params":{}}' @{ "Mcp-Session-Id" = $session }
     $listMsg = RpcData $rList
     $names = @($listMsg.result.tools | ForEach-Object { $_.name })
-    Check "normal mode lists 13 tools" ($names.Count -eq 13)
+    Check "normal mode lists 15 tools" ($names.Count -eq 15)
 } finally {
     Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue
 }
@@ -150,7 +150,7 @@ try {
     $rL = Post3 '{"jsonrpc":"2.0","id":2,"method":"tools/list","params":{}}' @{ "Mcp-Session-Id" = $sess3 }
     $lm = RpcData3 $rL
     $roNames = @($lm.result.tools | ForEach-Object { $_.name })
-    Check "read-only lists 8 tools" ($roNames.Count -eq 8)
+    Check "read-only lists 9 tools" ($roNames.Count -eq 9)
     Check "read-only hides create_note" (-not ($roNames -contains "create_note"))
     Check "read-only hides delete_note" (-not ($roNames -contains "delete_note"))
     $rS = Post3 '{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"search","arguments":{"query":"roses pruning","limit":3}}}' @{ "Mcp-Session-Id" = $sess3 }

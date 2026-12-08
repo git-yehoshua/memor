@@ -414,25 +414,127 @@ fn normalize_link_target(note_dir: &str, raw: &str) -> Option<String> {
     Some(parts.join("/"))
 }
 
-/// Obsidian-compatible YAML front-matter subset: `tags:` / `aliases:`.
+/// Resolve a raw `superseded_by` front-matter value to vault-relative posix,
+/// using the same rules as links (note-relative or `/`-rooted, `.md` only).
+/// Returns `None` for empty/invalid values — caller treats as absent.
+pub(crate) fn normalize_superseded_target(note_dir: &str, raw: &str) -> Option<String> {
+    normalize_link_target(note_dir, raw)
+}
+
+/// Upsert `superseded_by` in front matter, preserving body and other keys.
+/// `target=None` removes the key. Creates a front-matter block when missing.
+/// Used by the `supersede` command so edits go through CAS + audit.
+pub fn set_superseded_by(text: &str, target: Option<&str>) -> String {
+    let bom = text.starts_with('\u{FEFF}');
+    let body_text = text.strip_prefix('\u{FEFF}').unwrap_or(text);
+    let lines: Vec<&str> = body_text.lines().collect();
+    // Split front matter (if any) from rest, tracking original newline style.
+    let has_fm = lines.first().map(|l| l.trim()) == Some("---");
+    let mut fm_end: Option<usize> = None;
+    if has_fm {
+        for (idx, l) in lines.iter().enumerate().skip(1) {
+            if l.trim() == "---" {
+                fm_end = Some(idx);
+                break;
+            }
+        }
+    }
+    // Helper to render: only `superseded_by` line is touched.
+    let render = |fm_lines: Vec<String>, rest: &[&str], bom: bool| -> String {
+        let mut out = String::new();
+        if bom {
+            out.push('\u{FEFF}');
+        }
+        // Preserve trailing newline behavior of input.
+        let trailing_nl = text.ends_with('\n');
+        let mut first = true;
+        for l in fm_lines
+            .iter()
+            .map(|s| s.as_str())
+            .chain(rest.iter().copied())
+        {
+            if !first {
+                out.push('\n');
+            }
+            first = false;
+            out.push_str(l);
+        }
+        if trailing_nl {
+            out.push('\n');
+        }
+        // Detect original CRLF: if input had \r\n, convert back.
+        if text.contains("\r\n") {
+            out = out.replace('\n', "\r\n").replace("\r\r\n", "\r\n");
+        }
+        out
+    };
+    if let Some(end) = fm_end {
+        // Edit existing block lines[1..end].
+        let mut fm: Vec<String> = lines[1..end].iter().map(|s| s.to_string()).collect();
+        // Remove existing superseded keys (any spelling).
+        fm.retain(|l| {
+            if let Some((k, _)) = l.split_once(':') {
+                let k = k.trim().to_ascii_lowercase();
+                !(k == "superseded_by" || k == "superseded-by" || k == "superseded")
+            } else {
+                true
+            }
+        });
+        if let Some(t) = target {
+            fm.push(format!("superseded_by: {t}"));
+        }
+        let mut new_lines = vec!["---".to_string()];
+        new_lines.extend(fm);
+        new_lines.push("---".to_string());
+        let rest: Vec<&str> = if end + 1 < lines.len() {
+            lines[end + 1..].to_vec()
+        } else {
+            vec![]
+        };
+        return render(new_lines, &rest, bom);
+    }
+    // No front matter: only create when setting.
+    let Some(t) = target else {
+        return text.to_string();
+    };
+    let rest = lines.clone();
+    render(
+        vec![
+            "---".to_string(),
+            format!("superseded_by: {t}"),
+            "---".to_string(),
+        ],
+        &rest,
+        bom,
+    )
+}
+
+/// Obsidian-compatible YAML front-matter subset: `tags:` / `aliases:` +
+/// `superseded_by:` (janitor: file-canonical supersede link, single path).
 ///
-/// Only these two keys are read; everything else is ignored. Accepted shapes:
+/// Only these keys are read; everything else is ignored. Accepted shapes:
 ///
 /// ```text
 /// ---
 /// tags: [rust, second-brain]
 /// aliases: ["Memory", "Notes"]
+/// superseded_by: notes/new-decision.md
 /// ---
 /// ```
 ///
 /// and block lists (`tags:` followed by `- item` lines), plus singular
-/// `tag:` / `alias:` forms. Values are trimmed, `#`-prefixes stripped,
-/// deduplicated. Returns empty when no (well-formed) front matter exists.
+/// `tag:` / `alias:` forms. `superseded_by` also accepts `superseded-by`
+/// / `superseded` spellings; flow or block lists take the first entry.
+/// Values are trimmed, `#`-prefixes stripped, deduplicated. Returns empty
+/// when no (well-formed) front matter exists.
 /// Chunking intentionally ignores front matter: it stays ordinary text.
+/// `superseded_by` is stored raw here and resolved to vault-relative posix
+/// at index time (needs the containing dir, like links).
 #[derive(Debug, Clone, Default)]
 pub struct FrontMatter {
     pub tags: Vec<String>,
     pub aliases: Vec<String>,
+    pub superseded_by: Option<String>,
 }
 
 pub fn parse_front_matter(text: &str) -> FrontMatter {
@@ -466,6 +568,9 @@ pub fn parse_front_matter(text: &str) -> FrontMatter {
                 out.tags = parse_string_list(value, &mut i, &body);
             } else if key == "aliases" || key == "alias" {
                 out.aliases = parse_string_list(value, &mut i, &body);
+            } else if key == "superseded_by" || key == "superseded-by" || key == "superseded" {
+                let v = parse_string_list(value, &mut i, &body);
+                out.superseded_by = v.into_iter().next().filter(|s| !s.is_empty());
             } else {
                 i += 1;
             }
@@ -764,5 +869,81 @@ mod tests {
         let parsed = parse_note("# T\n\nBody.\n");
         assert_eq!(parsed.title, "T");
         assert_eq!(parsed.sections[0].start_byte, 0);
+    }
+
+    #[test]
+    fn parses_superseded_by() {
+        let text = "---\ntags: [a]\nsuperseded_by: notes/new.md\n---\n\n# T\n";
+        let fm = parse_front_matter(text);
+        assert_eq!(fm.superseded_by.as_deref(), Some("notes/new.md"));
+        // Hyphen + flow-list spellings take first entry.
+        let text2 = "---\nsuperseded-by: [b.md, c.md]\n---\n\n# T\n";
+        assert_eq!(
+            parse_front_matter(text2).superseded_by.as_deref(),
+            Some("b.md")
+        );
+        // Missing key stays None; unrelated keys ignored.
+        assert!(
+            parse_front_matter("---\ntitle: only\n---\n")
+                .superseded_by
+                .is_none()
+        );
+    }
+
+    #[test]
+    fn superseded_target_resolution() {
+        assert_eq!(
+            normalize_superseded_target("notes/sub", "../new.md"),
+            Some("notes/new.md".to_string())
+        );
+        assert_eq!(
+            normalize_superseded_target("", "/abs/path.md"),
+            Some("abs/path.md".to_string())
+        );
+        assert!(normalize_superseded_target("", "image.png").is_none());
+        assert!(normalize_superseded_target("", "../escape.md").is_none());
+    }
+
+    #[test]
+    fn set_superseded_by_roundtrip() {
+        let base = "---\ntags: [a]\n---\n\n# T\n\nbody\n";
+        let set = set_superseded_by(base, Some("notes/new.md"));
+        assert!(set.contains("superseded_by: notes/new.md"));
+        assert!(set.contains("tags: [a]"));
+        assert_eq!(
+            parse_front_matter(&set).superseded_by.as_deref(),
+            Some("notes/new.md")
+        );
+        // Replace, then clear.
+        let set2 = set_superseded_by(&set, Some("other.md"));
+        assert!(set2.contains("other.md") && !set2.contains("notes/new.md"));
+        let cleared = set_superseded_by(&set2, None);
+        assert!(parse_front_matter(&cleared).superseded_by.is_none());
+        assert!(cleared.contains("tags: [a]"));
+        // No front matter → create block.
+        let bare = "# T\n\nbody\n";
+        let created = set_superseded_by(bare, Some("n.md"));
+        assert!(created.starts_with("---\nsuperseded_by: n.md\n---\n"));
+    }
+
+    #[test]
+    fn set_superseded_by_preserves_crlf() {
+        let crlf = "# T\r\n\r\nbody here.\r\n";
+        let set = set_superseded_by(crlf, Some("new.md"));
+        assert!(set.contains("superseded_by: new.md"));
+        assert!(!set.contains("\n\nbody") || set.contains("\r\n"), "{set:?}");
+        // No bare LF outside CRLF pairs: chunk-style check reused here.
+        for (i, b) in set.as_bytes().iter().enumerate() {
+            if *b == b'\n' {
+                assert!(
+                    i > 0 && set.as_bytes()[i - 1] == b'\r',
+                    "bare LF at {i} in {set:?}"
+                );
+            }
+        }
+        assert_eq!(
+            parse_front_matter(&set).superseded_by.as_deref(),
+            Some("new.md")
+        );
     }
 }

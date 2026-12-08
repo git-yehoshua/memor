@@ -20,5 +20,5 @@ pub mod vault;
 pub mod watch;
 
 pub use model::{Chunk, Note, Revision};
-pub use store::Store;
+pub use store::{NotesSort, Store};
 pub use vault::{Vault, VaultError};

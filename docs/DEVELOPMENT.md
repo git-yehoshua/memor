@@ -49,6 +49,7 @@ cargo build --locked --features embed
 powershell -NoProfile -ExecutionPolicy Bypass -File ./eval/mcp-smoke.ps1
 powershell -NoProfile -ExecutionPolicy Bypass -File ./eval/http-smoke.ps1
 powershell -NoProfile -ExecutionPolicy Bypass -File ./eval/run.ps1 -Vault eval/vault
+powershell -NoProfile -ExecutionPolicy Bypass -File ./eval/meta-run.ps1 -Vault eval/vault
 cargo install --path . --features embed --locked
 & "$env:USERPROFILE\.cargo\bin\memor.exe" --version
 opencode mcp list
@@ -62,7 +63,7 @@ resolve the repo from their own location, pick `memor` vs `memor.exe` automatica
 and use ephemeral free ports unless `$env:MEMOR_SMOKE_PORT` sets a base port.
 
 - `eval/mcp-smoke.ps1` — real JSON-RPC client over stdio: initialize, `tools/list`,
-  `search` + `status` calls, then the same in `--read-only` (8 tools, mutators rejected).
+  `search` + `status` calls, then the same in `--read-only` (9 tools, mutators rejected).
 - `eval/http-smoke.ps1` — `memor serve` over local HTTP: boot, initialize handshake,
   warm `search`, evil-Origin rejection, non-loopback bind refusal, read-only instance,
   token-auth instance.
@@ -95,14 +96,16 @@ memor status
 memor search "query" [--limit 10] [--mode fts|vector|hybrid] [--per-note 2]
 memor read <path>
 memor read-section <path> <heading>
-memor list [--deleted]
+memor list [--deleted] [--sort path|updated] [--fields path,title,updated_at] [--limit N, max 1000]
 memor backlinks <path>
-memor audit [--op create]
+memor audit [--op create] [--limit 100]
 memor create <path> --content "..."   # or pipe stdin
 memor update <path> --expected <rev|sha256> --content "..."
 memor move <from> <to>
 memor delete <path> --expected <rev|sha256> --confirm
 memor restore <path>
+memor supersede <old> --to <new> [--reason ...]   # janitor: file-canonical
+memor unsupersede <path> [--reason ...]
 memor embed [--limit 1000]             # embed build only
 memor watch [--embed]                 # auto-rescan on save (Ctrl-C to stop)
 memor serve [--port 8931]             # persistent localhost MCP service
@@ -110,18 +113,27 @@ memor doctor                          # deep consistency check
 memor rebuild
 memor validate
 memor mcp [--read-only]
+memor instructions                    # paste-ready agent guidance (no vault needed)
 ```
 
-`memor serve` and `memor mcp` accept `--read-only`: the 5 mutating tools are hidden
+Enumeration caps at 1000 (`--limit` clamps): past it, `list` silently
+truncates — `doctor` warns approaching (800+) and at/over the cap
+(`enumeration-capped`, warn-only). Recency (`--sort updated --limit 1`),
+timeline (`audit`), and search stay bounded by design.
+
+`memor serve` and `memor mcp` accept `--read-only`: the 6 mutating tools are hidden
 from `tools/list` and direct calls fail with a structured error.
 
 ## MCP tools (stdio and HTTP)
 
 ```text
-initialize_vault, scan_vault, status, list_notes, read_note, read_section,
+initialize_vault, scan_vault, status, list_notes, audit_log, read_note, read_section,
 search, get_backlinks, create_note, update_note, move_note, delete_note,
-restore_note
+restore_note, supersede_note
 ```
+
+`audit_log` is the timeline companion to `list_notes sort=updated` (retro #1).
+`list_notes` accepts `sort=path|updated` + `fields=` projection for cheap recency.
 
 Results carry citations: note ID, relative path, title, heading path, line range,
 chunk ID, method, score, snippet, hash, revision. Shaping is post-processing

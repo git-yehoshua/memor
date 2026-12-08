@@ -23,6 +23,14 @@ pub struct Note {
     /// From YAML front matter (`aliases:`); empty when absent.
     #[serde(default)]
     pub aliases: Vec<String>,
+    /// File-canonical supersede link (`superseded_by:` front matter).
+    /// `None` = current. Present = stale, superseded by target path.
+    #[serde(default)]
+    pub superseded_by: Option<String>,
+    /// Computed: `superseded_by.is_some()`. Duplicated for cheap filtering
+    /// without Option plumbing in every consumer.
+    #[serde(default)]
+    pub is_stale: bool,
 }
 
 /// Every mutation creates a revision. Updates require an expected

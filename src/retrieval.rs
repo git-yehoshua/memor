@@ -43,6 +43,23 @@ pub struct Hit {
     /// more matched"): the note may hold further matches beyond the pool.
     #[serde(default)]
     pub more_in_note: usize,
+    /// Revision recency for assembly (retro #2): note `updated_at`.
+    /// Empty when unknown (backward compatible).
+    #[serde(default)]
+    pub updated_at: String,
+    /// Backlink count for assembly (retro #2): how many live notes link here.
+    #[serde(default)]
+    pub backlink_count: usize,
+    /// File-canonical supersede target (janitor): present = stale.
+    #[serde(default)]
+    pub superseded_by: Option<String>,
+    /// Computed stale flag (janitor): `superseded_by.is_some()`.
+    #[serde(default)]
+    pub is_stale: bool,
+    /// Conflict hint for assembly (retro #2): set when top-k spans multiple
+    /// notes — fan out via backlinks/read, report both, never pick winner silently.
+    #[serde(default)]
+    pub conflict_hint: Option<String>,
 }
 
 /// Candidate pool size for a requested `limit`: legs are over-fetched so
@@ -129,7 +146,8 @@ pub fn hybrid_search(
 }
 
 /// Shape a rank-ordered candidate pool into the returned top-k:
-/// identical-chunk collapse, then per-note cap, then `take(limit)`.
+/// identical-chunk collapse, then per-note cap, then `take(limit)`,
+/// then assembly hints (conflict hint when multiple notes match).
 /// Pure post-processing: no schema change, no judgment about twins.
 pub fn shape_results(
     store: &crate::store::Store,
@@ -139,7 +157,61 @@ pub fn shape_results(
 ) -> Vec<Hit> {
     let collapsed = collapse_identical_chunks(store, hits);
     let capped = apply_per_note_cap(collapsed, per_note_cap);
-    capped.into_iter().take(limit).collect()
+    let mut out: Vec<Hit> = capped.into_iter().take(limit).collect();
+    add_conflict_hints(&mut out);
+    out
+}
+
+/// Assembly aid (retro #2c + janitor): when top-k spans multiple notes,
+/// hint fan-out. Stale hits are flagged — prefer the superseded_by target.
+/// Decision records ranked below plans are flagged — state the decision
+/// constraint, not plan language (dogfood 12-01 spike, no rank change).
+/// No verdict about which is current — just force the agent to check all.
+pub fn add_conflict_hints(hits: &mut [Hit]) {
+    use std::collections::HashSet;
+    let notes: HashSet<&str> = hits.iter().map(|h| h.note_id.as_str()).collect();
+    let stale_present = hits.iter().any(|h| h.is_stale);
+    if notes.len() >= 2 || stale_present {
+        let mut msg = if notes.len() >= 2 {
+            format!(
+                "{} notes match — fan out: backlinks + read each, report both paths, never pick winner silently",
+                notes.len()
+            )
+        } else {
+            "stale note in results — fan out via superseded_by".to_string()
+        };
+        if stale_present {
+            msg.push_str("; stale present — prefer superseded_by target");
+        }
+        if let Some(decision) = decision_below_top(hits) {
+            msg.push_str(&format!(
+                "; decision record {} ranked #{} — state the decision constraint, not plan language",
+                decision.0, decision.1
+            ));
+        }
+        for h in hits.iter_mut() {
+            h.conflict_hint = Some(msg.clone());
+        }
+    }
+}
+
+/// Spike (Phase B): first decision-like hit ranked below a non-decision
+/// top hit. Decision-like = path or title contains "decision"
+/// (covers `decisions.md`, "Decision log", ADR logs). Returns (path, rank).
+/// Pure — unit-tested. No ranking change: hint text only.
+fn decision_below_top(hits: &[Hit]) -> Option<(String, usize)> {
+    if hits.is_empty() || is_decision_like(&hits[0]) {
+        return None;
+    }
+    hits.iter()
+        .enumerate()
+        .find(|(_, h)| is_decision_like(h))
+        .map(|(i, h)| (h.path.clone(), i + 1))
+}
+
+fn is_decision_like(h: &Hit) -> bool {
+    h.path.to_ascii_lowercase().contains("decision")
+        || h.title.to_ascii_lowercase().contains("decision")
 }
 
 /// Fold byte-identical chunks into one hit.
@@ -301,6 +373,11 @@ mod tests {
             sources: vec![],
             also_in: Vec::new(),
             more_in_note: 0,
+            updated_at: String::new(),
+            backlink_count: 0,
+            superseded_by: None,
+            is_stale: false,
+            conflict_hint: None,
         }
     }
 
@@ -333,6 +410,83 @@ mod tests {
         assert_eq!(both, vec!["fts".to_string(), "vector".to_string()]);
         // Corroborated hit outranks single-source hits.
         assert!(fused[0].chunk_id == "b");
+    }
+
+    #[test]
+    fn conflict_hint_set_when_multiple_notes_match() {
+        let mut single = vec![hit("a")];
+        add_conflict_hints(&mut single);
+        assert!(single[0].conflict_hint.is_none(), "{single:?}");
+        let mut multi = vec![hit("a"), hit("b")];
+        // Distinct chunk_id but same note_id would not hint; force distinct notes.
+        multi[1].note_id = "b".to_string();
+        add_conflict_hints(&mut multi);
+        assert!(multi[0].conflict_hint.is_some() && multi[1].conflict_hint.is_some());
+    }
+
+    #[test]
+    fn decision_hint_fires_only_when_decision_ranked_below_plan() {
+        let mut plan = hit("plan");
+        plan.path = "notes/work/launch-checklist.md".to_string();
+        plan.title = "Launch checklist".to_string();
+        let mut decision = hit("dec");
+        decision.note_id = "dec".to_string();
+        decision.path = "notes/decisions.md".to_string();
+        decision.title = "Decision log".to_string();
+        // Plan on top, decision below → hint names the decision + rank.
+        let mut hits = vec![plan.clone(), decision.clone()];
+        add_conflict_hints(&mut hits);
+        let msg = hits[0].conflict_hint.clone().unwrap();
+        assert!(
+            msg.contains("decision record notes/decisions.md ranked #2"),
+            "{msg:?}"
+        );
+        assert!(msg.contains("decision constraint"), "{msg:?}");
+        // Decision already top → no decision suffix.
+        let mut top = vec![decision.clone(), plan.clone()];
+        add_conflict_hints(&mut top);
+        let msg2 = top[0].conflict_hint.clone().unwrap();
+        assert!(!msg2.contains("decision record"), "{msg2:?}");
+        // No decision notes at all → unchanged base hint.
+        let mut plain = vec![hit("a"), hit("b")];
+        plain[1].note_id = "b".to_string();
+        add_conflict_hints(&mut plain);
+        assert!(
+            !plain[0]
+                .conflict_hint
+                .clone()
+                .unwrap()
+                .contains("decision record")
+        );
+    }
+
+    #[test]
+    fn fts_hits_carry_recency_and_backlinks() {
+        let (_tmp, mut store) = shaping_store("vault-assembly");
+        store.create_note("a.md", "# A\n\napple red\n").unwrap();
+        store
+            .create_note("b.md", "# B\n\napple green\n\n[[a.md]]\n")
+            .unwrap();
+        let shaped = shape_results(
+            &store,
+            store.fts_search("apple", 10).unwrap(),
+            10,
+            MAX_HITS_PER_NOTE,
+        );
+        assert_eq!(shaped.len(), 2, "{shaped:?}");
+        // Recency populated, no empty updated_at.
+        assert!(
+            shaped.iter().all(|h| !h.updated_at.is_empty()),
+            "{shaped:?}"
+        );
+        // b links to a, so a has 1 backlink; b has 0.
+        let a = shaped.iter().find(|h| h.path == "a.md").unwrap();
+        assert_eq!(a.backlink_count, 1, "{shaped:?}");
+        // Multiple notes → conflict hint forces fan-out.
+        assert!(
+            shaped.iter().all(|h| h.conflict_hint.is_some()),
+            "{shaped:?}"
+        );
     }
 
     fn shaping_store(name: &str) -> (tempfile::TempDir, crate::store::Store) {

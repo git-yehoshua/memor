@@ -46,3 +46,18 @@ measured for behavior, not gated (see `REPORT.md` calibration).
 
 Run: `memor search "<question>"` per item, record top-5 + citations.
 Gate M4 (rerank/chunk tuning) on measured failures here — not on vibes.
+
+## Meta task-cost battery (retro #1 eval gap)
+
+`eval/questions.json` measures server accuracy + per-call ms, not agent
+task cost. `eval/meta-questions.json` + `eval/meta-run.ps1` cover meta
+queries instead: recency, timeline, enumeration, backlinks-chain, dilemma.
+
+Run: `powershell -File eval/meta-run.ps1 -Vault eval/vault` (from repo root).
+Output: `eval/meta-results.json` + table. Per task: task_type, vault
+notes/chunks/DB bytes, tool calls + params, wall ms, output chars +
+approx tokens (chars/4), correct?, ideal 1-2-call recipe.
+
+Current baseline (`eval/vault`, 29 notes): recency-01 1 call ~33 toks
+(vs 52k-token dump in retro #1), timeline/backlinks/dilemma 1 call each,
+enumeration 2 calls. Correct = checks pass AND within max_tool_calls.

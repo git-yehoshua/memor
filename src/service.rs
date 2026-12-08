@@ -20,7 +20,7 @@ pub struct ServeConfig {
     pub port: u16,
     pub token: Option<String>,
     pub allow_remote: bool,
-    /// When true, the 5 mutating MCP tools are hidden and rejected server-side.
+    /// When true, the 6 mutating MCP tools are hidden and rejected server-side.
     pub read_only: bool,
 }
 
