@@ -81,11 +81,14 @@ Per-call CLI/MCP-stdio loads the embedding model every time (~350 ms).
 
 ```sh
 cargo run -p memor --bin memor -- --vault ./vault serve
-# serving MCP at http://127.0.0.1:8931/mcp
+# serving MCP at http://127.0.0.1:8931/mcp + UI at http://127.0.0.1:8931/
 ```
 
 Loopback-only by default (non-loopback needs `--allow-remote` plus `--token`),
 Origin-header validation, optional bearer token, 1 MiB request cap, bounded outputs.
+The UI is read-only (search + read + list/backlinks/audit) and reuses the same
+`Store` calls as the CLI; JSON at `/api/search`, `/api/read`, `/api/list`,
+`/api/backlinks`, `/api/audit`, `/api/status`.
 
 ## CLI reference
 
@@ -109,7 +112,7 @@ memor unsupersede <path> [--reason ...]
 memor duplicates [--limit 20]             # janitor: merge/dedupe candidates (read-only)
 memor embed [--limit 1000]             # embed build only
 memor watch [--embed]                 # auto-rescan on save (Ctrl-C to stop)
-memor serve [--port 8931]             # persistent localhost MCP service
+memor serve [--port 8931]             # persistent localhost MCP service + read-only web UI at /
 memor doctor                          # deep consistency check
 memor rebuild
 memor validate

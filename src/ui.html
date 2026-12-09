@@ -1,0 +1,132 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>memor — local search</title>
+<style>
+:root { color-scheme: light dark; }
+body { font-family: system-ui, -apple-system, "Segoe UI", sans-serif; margin: 0 auto; max-width: 960px; padding: 16px; line-height: 1.45; }
+header { display: flex; gap: 12px; align-items: baseline; flex-wrap: wrap; }
+header h1 { font-size: 1.2rem; margin: 0; }
+#status { font-size: 0.85rem; opacity: 0.75; }
+form { display: flex; gap: 8px; margin: 12px 0; flex-wrap: wrap; }
+input[type=search] { flex: 1; min-width: 200px; padding: 8px; font-size: 1rem; }
+select, button { padding: 8px; font-size: 0.95rem; }
+main { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
+@media (max-width: 800px) { main { grid-template-columns: 1fr; } }
+.hit { border: 1px solid #ccc; border-radius: 8px; padding: 8px 10px; margin: 8px 0; cursor: pointer; }
+.hit:hover { background: rgba(127,127,127,.12); }
+.hit .meta { font-size: 0.8rem; opacity: 0.8; }
+.hit .snippet { white-space: pre-wrap; font-size: 0.9rem; }
+.badge { display: inline-block; font-size: 0.75rem; border: 1px solid #999; border-radius: 4px; padding: 0 4px; margin-right: 4px; }
+.badge.stale { border-color: #c00; color: #c00; }
+.warn { background: #fff3cd; border: 1px solid #e0c36a; padding: 6px 8px; border-radius: 6px; font-size: 0.85rem; }
+pre#reader { white-space: pre-wrap; border: 1px solid #ccc; border-radius: 8px; padding: 10px; max-height: 60vh; overflow: auto; }
+.row { display: flex; gap: 8px; flex-wrap: wrap; margin: 8px 0; }
+ul.plain { list-style: none; padding: 0; }
+ul.plain li { padding: 4px 0; border-bottom: 1px dotted #bbb; cursor: pointer; font-size: 0.9rem; }
+</style>
+</head>
+<body>
+<header>
+<h1>memor</h1>
+<span id="status">loading status…</span>
+</header>
+<form id="searchForm">
+<input id="q" type="search" placeholder="search notes…" autocomplete="off">
+<select id="mode"><option value="hybrid">hybrid</option><option value="fts">fts</option><option value="vector">vector</option></select>
+<button type="submit">Search</button>
+</form>
+<div class="row">
+<button id="listBtn">List (recent)</button>
+<button id="auditBtn">Audit</button>
+</div>
+<main>
+<div>
+<div id="results"></div>
+<div id="nav"></div>
+</div>
+<div>
+<h2 id="readTitle" style="font-size:1rem">Reader</h2>
+<div class="row"><button id="backlinksBtn" disabled>Backlinks</button></div>
+<div id="backlinks"></div>
+<pre id="reader">Pick a result to read it here.</pre>
+</div>
+</main>
+<script>
+const $ = id => document.getElementById(id);
+let currentPath = "";
+async function api(path) {
+  const r = await fetch(path);
+  if (!r.ok) throw new Error(await r.text());
+  return r.json();
+}
+async function loadStatus() {
+  try {
+    const s = await api("/api/status");
+    $("status").textContent = `${s.notes} notes · ${s.chunks} chunks · schema ${s.schema_version}`;
+  } catch (e) { $("status").textContent = "status failed: " + e.message; }
+}
+function hitHtml(h) {
+  const stale = h.is_stale ? `<span class="badge stale">STALE → ${h.superseded_by || ""}</span>` : "";
+  const also = (h.also_in || []).length ? `<div class="meta">also in: ${h.also_in.join(", ")}</div>` : "";
+  const more = h.more_in_note ? `<span class="badge">+${h.more_in_note} more in note</span>` : "";
+  const warn = h.conflict_hint ? `<div class="warn">${h.conflict_hint}</div>` : "";
+  const head = (h.heading_path || []).join(" › ");
+  return `<div class="meta"><strong>${h.path}</strong>${head ? " · " + head : ""} · lines ${h.start_line}-${h.end_line}</div>`
+    + `<div class="meta">${h.method} · ${(h.sources || []).join("+")} · ${(h.score ?? 0).toFixed(3)} ${stale} ${more}</div>`
+    + `<div class="snippet">${escapeHtml(h.snippet || "")}</div>${also}${warn}`;
+}
+function escapeHtml(s) { return s.replace(/[&<>"]/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c])); }
+async function runSearch(ev) {
+  if (ev) ev.preventDefault();
+  const q = $("q").value.trim();
+  if (!q) return;
+  $("results").innerHTML = "searching…";
+  try {
+    const hits = await api(`/api/search?q=${encodeURIComponent(q)}&mode=${$("mode").value}&limit=10`);
+    if (!hits.length) { $("results").innerHTML = "<p>No hits. Try fewer words or fts mode for identifiers.</p>"; return; }
+    $("results").innerHTML = hits.map((h, i) => `<div class="hit" data-i="${i}">${hitHtml(h)}</div>`).join("");
+    $("results").querySelectorAll(".hit").forEach(el => el.onclick = () => openNote(hits[+el.dataset.i].path));
+  } catch (e) { $("results").innerHTML = `<div class="warn">search failed: ${escapeHtml(e.message)}</div>`; }
+}
+async function openNote(path) {
+  currentPath = path;
+  $("readTitle").textContent = path;
+  $("backlinksBtn").disabled = false;
+  $("backlinks").innerHTML = "";
+  try {
+    const r = await api(`/api/read?path=${encodeURIComponent(path)}`);
+    $("reader").textContent = r.content;
+  } catch (e) { $("reader").textContent = "read failed: " + e.message; }
+}
+async function loadBacklinks() {
+  if (!currentPath) return;
+  try {
+    const bl = await api(`/api/backlinks?path=${encodeURIComponent(currentPath)}`);
+    $("backlinks").innerHTML = bl.length ? `<ul class="plain">${bl.map(p => `<li>${escapeHtml(p)}</li>`).join("")}</ul>` : "<p>No backlinks.</p>";
+    $("backlinks").querySelectorAll("li").forEach(li => li.onclick = () => openNote(li.textContent));
+  } catch (e) { $("backlinks").innerHTML = "backlinks failed: " + e.message; }
+}
+async function loadList() {
+  try {
+    const notes = await api("/api/list?limit=50&sort=updated");
+    $("nav").innerHTML = `<h3>Recent</h3><ul class="plain">${notes.map(n => `<li>${escapeHtml(n.path)}</li>`).join("")}</ul>`;
+    $("nav").querySelectorAll("li").forEach(li => li.onclick = () => openNote(li.textContent));
+  } catch (e) { $("nav").innerHTML = "list failed: " + e.message; }
+}
+async function loadAudit() {
+  try {
+    const rows = await api("/api/audit?limit=50");
+    $("nav").innerHTML = `<h3>Audit (newest first)</h3><ul class="plain">${rows.map(a => `<li>${escapeHtml(a.ts || a.timestamp || "")} · ${escapeHtml(a.op || "")} · ${escapeHtml(a.path || "")}</li>`).join("")}</ul>`;
+  } catch (e) { $("nav").innerHTML = "audit failed: " + e.message; }
+}
+$("searchForm").onsubmit = runSearch;
+$("backlinksBtn").onclick = loadBacklinks;
+$("listBtn").onclick = loadList;
+$("auditBtn").onclick = loadAudit;
+loadStatus();
+</script>
+</body>
+</html>

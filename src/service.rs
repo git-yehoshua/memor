@@ -148,6 +148,256 @@ async fn guard_middleware(
     Ok(next.run(req).await)
 }
 
+/// Local web UI (first slice: search + read + navigate, read-only).
+/// Served from the same loopback `serve` process so there is no second
+/// service to configure. The page is a single dependency-free HTML file;
+/// all data flows through the JSON endpoints below, which reuse the same
+/// `Store` calls as the CLI (no new query engine).
+const UI_HTML: &str = include_str!("ui.html");
+
+#[derive(Clone)]
+struct UiState {
+    root: std::path::PathBuf,
+}
+
+async fn ui_index() -> axum::response::Html<&'static str> {
+    axum::response::Html(UI_HTML)
+}
+
+#[derive(serde::Deserialize)]
+struct SearchParams {
+    q: String,
+    limit: Option<usize>,
+    mode: Option<String>,
+    per_note: Option<usize>,
+}
+
+#[derive(serde::Deserialize)]
+struct ReadParams {
+    path: String,
+}
+
+#[derive(serde::Deserialize)]
+struct ReadSectionParams {
+    path: String,
+    heading: String,
+}
+
+#[derive(serde::Deserialize, Default)]
+struct ListParams {
+    limit: Option<usize>,
+    sort: Option<String>,
+    deleted: Option<bool>,
+}
+
+#[derive(serde::Deserialize)]
+struct BacklinksParams {
+    path: String,
+}
+
+#[derive(serde::Deserialize, Default)]
+struct AuditParams {
+    limit: Option<usize>,
+    op: Option<String>,
+}
+
+fn ui_err<E>(err: E) -> (axum::http::StatusCode, String)
+where
+    E: Into<anyhow::Error>,
+{
+    let err = err.into();
+    let msg = format!("{err:#}");
+    if msg.contains("invalid path") || msg.contains("not found") {
+        return (axum::http::StatusCode::NOT_FOUND, msg);
+    }
+    (axum::http::StatusCode::INTERNAL_SERVER_ERROR, msg)
+}
+
+async fn api_status(
+    axum::extract::State(state): axum::extract::State<UiState>,
+) -> Result<axum::Json<serde_json::Value>, (axum::http::StatusCode, String)> {
+    let root = state.root;
+    tokio::task::spawn_blocking(move || {
+        let v = crate::vault::Vault::open_existing(&root).map_err(ui_err)?;
+        let s = crate::store::Store::open_existing(&v).map_err(ui_err)?;
+        s.status().map_err(ui_err)
+    })
+    .await
+    .map_err(ui_err)?
+    .map(|st| axum::Json(serde_json::to_value(&st).unwrap_or(serde_json::Value::Null)))
+}
+
+async fn api_search(
+    axum::extract::State(state): axum::extract::State<UiState>,
+    axum::extract::Query(p): axum::extract::Query<SearchParams>,
+) -> Result<axum::Json<serde_json::Value>, (axum::http::StatusCode, String)> {
+    if p.q.trim().is_empty() {
+        return Err((axum::http::StatusCode::BAD_REQUEST, "missing ?q=".into()));
+    }
+    let root = state.root;
+    tokio::task::spawn_blocking(move || {
+        let v = crate::vault::Vault::open_existing(&root).map_err(ui_err)?;
+        let s = crate::store::Store::open_existing(&v).map_err(ui_err)?;
+        let limit = p.limit.unwrap_or(10).min(50);
+        let per_note = p.per_note.unwrap_or(crate::retrieval::MAX_HITS_PER_NOTE);
+        let mode = p.mode.unwrap_or_else(|| "hybrid".into());
+        run_ui_search(&s, &p.q, limit, &mode, per_note).map_err(ui_err)
+    })
+    .await
+    .map_err(ui_err)?
+    .map(axum::Json)
+}
+
+#[cfg(feature = "embed")]
+fn run_ui_search(
+    s: &crate::store::Store,
+    query: &str,
+    limit: usize,
+    mode: &str,
+    per_note: usize,
+) -> anyhow::Result<serde_json::Value> {
+    use crate::embed::EmbeddingProvider;
+    let hits = if mode == "vector" {
+        if s.vec_count().unwrap_or(0) == 0 {
+            anyhow::bail!("no vectors indexed; run `memor embed` first");
+        }
+        let mut e = crate::embed::fastembed_provider::BgeSmallEmbedder::load()?;
+        let qv = e.embed_query(query)?;
+        let pool = crate::retrieval::candidate_pool(limit);
+        crate::retrieval::shape_results(s, s.vector_search_hits(&qv, pool)?, limit, per_note)
+    } else if mode == "fts" {
+        crate::retrieval::hybrid_search(s, query, None, limit, per_note)?
+    } else if s.vec_count().unwrap_or(0) > 0 {
+        match crate::embed::fastembed_provider::BgeSmallEmbedder::load() {
+            Ok(mut e) => crate::retrieval::hybrid_search(s, query, Some(&mut e), limit, per_note)?,
+            Err(_) => crate::retrieval::hybrid_search(s, query, None, limit, per_note)?,
+        }
+    } else {
+        crate::retrieval::hybrid_search(s, query, None, limit, per_note)?
+    };
+    Ok(serde_json::to_value(&hits)?)
+}
+
+#[cfg(not(feature = "embed"))]
+fn run_ui_search(
+    s: &crate::store::Store,
+    query: &str,
+    limit: usize,
+    mode: &str,
+    per_note: usize,
+) -> anyhow::Result<serde_json::Value> {
+    if mode == "vector" {
+        anyhow::bail!("vector mode needs --features embed; use fts or hybrid");
+    }
+    let hits = crate::retrieval::hybrid_search(s, query, None, limit, per_note)?;
+    Ok(serde_json::to_value(&hits)?)
+}
+
+async fn api_read(
+    axum::extract::State(state): axum::extract::State<UiState>,
+    axum::extract::Query(p): axum::extract::Query<ReadParams>,
+) -> Result<axum::Json<serde_json::Value>, (axum::http::StatusCode, String)> {
+    let root = state.root;
+    tokio::task::spawn_blocking(move || {
+        let v = crate::vault::Vault::open_existing(&root).map_err(ui_err)?;
+        v.resolve(&p.path)
+            .map_err(|e| ui_err(anyhow::anyhow!("invalid path {}: {e:#}", p.path)))?;
+        let s = crate::store::Store::open_existing(&v).map_err(ui_err)?;
+        let text = s
+            .read_note_text(&p.path)
+            .map_err(|e| ui_err(anyhow::anyhow!("not found {}: {e:#}", p.path)))?;
+        Ok::<serde_json::Value, (axum::http::StatusCode, String)>(serde_json::json!({
+            "path": p.path,
+            "content": text,
+        }))
+    })
+    .await
+    .map_err(ui_err)?
+    .map(axum::Json)
+}
+
+async fn api_read_section(
+    axum::extract::State(state): axum::extract::State<UiState>,
+    axum::extract::Query(p): axum::extract::Query<ReadSectionParams>,
+) -> Result<axum::Json<serde_json::Value>, (axum::http::StatusCode, String)> {
+    let root = state.root;
+    tokio::task::spawn_blocking(move || {
+        let v = crate::vault::Vault::open_existing(&root).map_err(ui_err)?;
+        v.resolve(&p.path)
+            .map_err(|e| ui_err(anyhow::anyhow!("invalid path {}: {e:#}", p.path)))?;
+        let s = crate::store::Store::open_existing(&v).map_err(ui_err)?;
+        match s.read_section(&p.path, &p.heading).map_err(ui_err)? {
+            Some(text) => Ok::<serde_json::Value, (axum::http::StatusCode, String)>(
+                serde_json::json!({ "path": p.path, "heading": p.heading, "content": text }),
+            ),
+            None => Err((
+                axum::http::StatusCode::NOT_FOUND,
+                "section not found".into(),
+            )),
+        }
+    })
+    .await
+    .map_err(ui_err)?
+    .map(axum::Json)
+}
+
+async fn api_list(
+    axum::extract::State(state): axum::extract::State<UiState>,
+    axum::extract::Query(p): axum::extract::Query<ListParams>,
+) -> Result<axum::Json<serde_json::Value>, (axum::http::StatusCode, String)> {
+    let root = state.root;
+    tokio::task::spawn_blocking(move || {
+        let v = crate::vault::Vault::open_existing(&root).map_err(ui_err)?;
+        let s = crate::store::Store::open_existing(&v).map_err(ui_err)?;
+        let limit = p.limit.unwrap_or(100).min(1000);
+        let out = if p.deleted.unwrap_or(false) {
+            serde_json::to_value(&s.list_deleted(limit).map_err(ui_err)?).map_err(ui_err)?
+        } else {
+            let sort = crate::store::NotesSort::parse(p.sort.as_deref()).map_err(ui_err)?;
+            serde_json::to_value(&s.list_notes_sorted(limit, sort).map_err(ui_err)?)
+                .map_err(ui_err)?
+        };
+        Ok::<serde_json::Value, (axum::http::StatusCode, String)>(out)
+    })
+    .await
+    .map_err(ui_err)?
+    .map(axum::Json)
+}
+
+async fn api_backlinks(
+    axum::extract::State(state): axum::extract::State<UiState>,
+    axum::extract::Query(p): axum::extract::Query<BacklinksParams>,
+) -> Result<axum::Json<serde_json::Value>, (axum::http::StatusCode, String)> {
+    let root = state.root;
+    tokio::task::spawn_blocking(move || {
+        let v = crate::vault::Vault::open_existing(&root).map_err(ui_err)?;
+        let s = crate::store::Store::open_existing(&v).map_err(ui_err)?;
+        let bl = s.backlinks(&p.path).map_err(ui_err)?;
+        serde_json::to_value(&bl).map_err(ui_err)
+    })
+    .await
+    .map_err(ui_err)?
+    .map(axum::Json)
+}
+
+async fn api_audit(
+    axum::extract::State(state): axum::extract::State<UiState>,
+    axum::extract::Query(p): axum::extract::Query<AuditParams>,
+) -> Result<axum::Json<serde_json::Value>, (axum::http::StatusCode, String)> {
+    let root = state.root;
+    tokio::task::spawn_blocking(move || {
+        let v = crate::vault::Vault::open_existing(&root).map_err(ui_err)?;
+        let s = crate::store::Store::open_existing(&v).map_err(ui_err)?;
+        let entries = s
+            .audit_log(p.limit.unwrap_or(100).min(1000), p.op.as_deref())
+            .map_err(ui_err)?;
+        serde_json::to_value(&entries).map_err(ui_err)
+    })
+    .await
+    .map_err(ui_err)?
+    .map(axum::Json)
+}
+
 /// Run the persistent MCP service until Ctrl-C.
 pub async fn serve_http(root: std::path::PathBuf, cfg: &ServeConfig) -> Result<()> {
     let addr = resolve_bind_addr(cfg)?;
@@ -187,11 +437,21 @@ pub async fn serve_http(root: std::path::PathBuf, cfg: &ServeConfig) -> Result<(
     let auth = Arc::new(AuthState {
         token: cfg.token.clone(),
     });
+    let ui = UiState { root: root.clone() };
     let app = axum::Router::new()
+        .route("/", axum::routing::get(ui_index))
+        .route("/api/status", axum::routing::get(api_status))
+        .route("/api/search", axum::routing::get(api_search))
+        .route("/api/read", axum::routing::get(api_read))
+        .route("/api/read-section", axum::routing::get(api_read_section))
+        .route("/api/list", axum::routing::get(api_list))
+        .route("/api/backlinks", axum::routing::get(api_backlinks))
+        .route("/api/audit", axum::routing::get(api_audit))
         .route_service("/mcp", service)
+        .with_state(ui)
         .layer(axum::middleware::from_fn_with_state(auth, guard_middleware));
 
-    tracing::info!("serving MCP at http://{addr}/mcp (Ctrl-C to stop)");
+    tracing::info!("serving MCP at http://{addr}/mcp + UI at http://{addr}/ (Ctrl-C to stop)");
     let listener = tokio::net::TcpListener::bind(addr).await?;
     axum::serve(listener, app)
         .with_graceful_shutdown(async {
