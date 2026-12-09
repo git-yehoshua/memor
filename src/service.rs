@@ -453,6 +453,9 @@ pub async fn serve_http(root: std::path::PathBuf, cfg: &ServeConfig) -> Result<(
 
     tracing::info!("serving MCP at http://{addr}/mcp + UI at http://{addr}/ (Ctrl-C to stop)");
     let listener = tokio::net::TcpListener::bind(addr).await?;
+    // Always visible: tracing::info below is hidden unless RUST_LOG is set,
+    // which leaves the terminal blank and the server looking dead.
+    eprintln!("memor serving: UI at http://{addr}/  MCP at http://{addr}/mcp  (Ctrl-C to stop)");
     axum::serve(listener, app)
         .with_graceful_shutdown(async {
             let _ = tokio::signal::ctrl_c().await;
