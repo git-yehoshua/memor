@@ -618,6 +618,7 @@ impl Store {
         let snapshot = self.snapshot_db()?;
         let mut out = self.scan_with_excludes(extra, verbose)?;
         out.rechunked = self.rechunk_drifted()?;
+        self.relink_all()?;
         self.purge_orphan_vectors()?;
         self.set_meta(CHUNKER_VERSION_KEY, CHUNKER_VERSION)?;
         self.audit(
@@ -736,6 +737,47 @@ impl Store {
         Ok(rechunked)
     }
 
+    /// Re-extract Markdown link targets for every live note and rewrite the
+    /// `links` index. Cheap (no chunk or vector work), and it makes `rebuild`
+    /// the repair path for stale link rows written by older indexers. Reads
+    /// all files first, then writes under one transaction.
+    fn relink_all(&mut self) -> Result<usize> {
+        let live: Vec<(String, String)> = self
+            .conn
+            .prepare("SELECT id, path FROM notes WHERE deleted = 0")?
+            .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?
+            .collect::<std::result::Result<Vec<_>, _>>()?;
+        let excludes = ExcludeSet::load(&self.vault_root, &[]);
+        let mut prepared: Vec<(String, Vec<String>)> = Vec::with_capacity(live.len());
+        for (id, rel) in live {
+            if excludes.matches_rel(&rel) {
+                continue;
+            }
+            let bytes = match self.read_note_bytes(&rel) {
+                Ok(b) => b,
+                Err(e) => {
+                    tracing::warn!("relink skipping {rel}: {e:#}");
+                    continue;
+                }
+            };
+            let text = String::from_utf8_lossy(&bytes).to_string();
+            let note_dir = rel.rsplit_once('/').map(|(d, _)| d).unwrap_or("");
+            prepared.push((id, crate::markdown::extract_links(note_dir, &text)));
+        }
+        let tx = self.write_tx()?;
+        for (id, links) in &prepared {
+            tx.execute("DELETE FROM links WHERE src_note = ?1", params![id])?;
+            for dest in links {
+                tx.execute(
+                    "INSERT OR IGNORE INTO links (src_note, dest_path) VALUES (?1, ?2)",
+                    params![id, dest],
+                )?;
+            }
+        }
+        tx.commit()?;
+        Ok(prepared.len())
+    }
+
     /// Delete vector rows with no live chunk (orphans from pre-fix rebuilds
     /// or drift). No-op when the vector tables don't exist. Rebuild calls
     /// this so `vec_count` reconciles with the live chunk count after the
@@ -747,6 +789,17 @@ impl Store {
             |r| r.get(0),
         )?;
         if tables != 2 {
+            return Ok(());
+        }
+        // A build without the `embed` feature cannot query the vec0 virtual
+        // table. Skip vector maintenance (never delete vectors) rather than
+        // failing a rebuild that only needs to repair non-vector data.
+        if self
+            .conn
+            .prepare("SELECT rowid FROM vec_chunks LIMIT 0")
+            .is_err()
+        {
+            tracing::warn!("skip vector purge: sqlite-vec unavailable in this build");
             return Ok(());
         }
         self.conn.execute(
@@ -2975,6 +3028,43 @@ mod tests {
             .collect::<std::result::Result<Vec<_>, _>>()
             .unwrap();
         assert!(texts.iter().any(|t| t.contains("\r\n")));
+    }
+
+    #[test]
+    fn rebuild_repairs_legacy_link_rows() {
+        let (_tmp, mut store) = test_store("vault-relink-repair");
+        store.create_note("notes/b.md", "# B\n").unwrap();
+        store
+            .create_note("notes/a.md", "# A\n\n[[notes/b.md]]\n")
+            .unwrap();
+        let a_id: String = store
+            .conn
+            .query_row("SELECT id FROM notes WHERE path = 'notes/a.md'", [], |r| {
+                r.get(0)
+            })
+            .unwrap();
+        // Simulate a row written by an older indexer.
+        store
+            .conn
+            .execute("DELETE FROM links WHERE src_note = ?1", params![a_id])
+            .unwrap();
+        store
+            .conn
+            .execute(
+                "INSERT INTO links (src_note, dest_path) VALUES (?1, ?2)",
+                params![a_id, "notes/notes/b.md"],
+            )
+            .unwrap();
+        store.rebuild().unwrap();
+        let dest: String = store
+            .conn
+            .query_row(
+                "SELECT dest_path FROM links WHERE src_note = ?1",
+                params![a_id],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(dest, "notes/b.md");
     }
 
     #[test]

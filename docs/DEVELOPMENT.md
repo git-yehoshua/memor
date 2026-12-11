@@ -133,6 +133,11 @@ memor mcp [--read-only]
 memor instructions                    # paste-ready agent guidance (no vault needed)
 ```
 
+`rebuild` regenerates chunks, FTS, tags/aliases, and the `links` index for
+every live note (so it repairs stale link rows left by older indexers), while
+preserving note IDs, revisions, and vectors for unchanged notes. A build
+without the `embed` feature skips vector maintenance instead of failing.
+
 Enumeration caps at 1000 (`--limit` clamps): past it, `list` silently
 truncates — `doctor` warns approaching (800+) and at/over the cap
 (`enumeration-capped`, warn-only). Recency (`--sort updated --limit 1`),
