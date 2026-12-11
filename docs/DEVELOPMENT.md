@@ -133,10 +133,23 @@ memor mcp [--read-only]
 memor instructions                    # paste-ready agent guidance (no vault needed)
 ```
 
-`rebuild` regenerates chunks, FTS, tags/aliases, and the `links` index for
-every live note (so it repairs stale link rows left by older indexers), while
-preserving note IDs, revisions, and vectors for unchanged notes. A build
-without the `embed` feature skips vector maintenance instead of failing.
+`rebuild` regenerates chunks, FTS, tags/aliases, the `links` index, and the
+derived graph layer for every live note (so it repairs stale rows left by
+older indexers), while preserving note IDs, revisions, and vectors for
+unchanged notes. A build without the `embed` feature skips vector maintenance
+instead of failing.
+
+### Graph layer (derived, schema v3)
+
+- `[[Note Title]]` resolves through a unique title/alias index (exact path →
+  `path.md` → title/alias); ambiguous terms are skipped, never guessed. Scans
+  re-resolve every note's links after the full note set is known.
+- `edges` + `edge_evidence` hold provenance: layer (`explicit`/`lexical`),
+  kind, method, weight/confidence, both endpoint revisions, and mention line
+  spans. Unresolved `.md` targets become ghost nodes.
+- `scan`/`rebuild` recompute the layer wholesale (incremental updates are a
+  follow-up) and `/api/graph` reads it, returning ghost nodes and
+  `layer`/`kind`/`weight`/`confidence`/`method` on each edge.
 
 Enumeration caps at 1000 (`--limit` clamps): past it, `list` silently
 truncates — `doctor` warns approaching (800+) and at/over the cap

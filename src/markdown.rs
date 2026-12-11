@@ -381,6 +381,52 @@ where
     out
 }
 
+/// 1-based line numbers where `term` appears as a case-insensitive,
+/// word-boundary match. Caller enforces any minimum length.
+pub fn find_mentions(text: &str, term: &str) -> Vec<u32> {
+    let needle = term
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+        .to_lowercase();
+    if needle.is_empty() {
+        return Vec::new();
+    }
+    let mut lines = Vec::new();
+    for (i, line) in text.split('\n').enumerate() {
+        if contains_mention(&line.to_lowercase(), &needle) {
+            lines.push((i + 1) as u32);
+        }
+    }
+    lines
+}
+
+fn contains_mention(hay: &str, needle: &str) -> bool {
+    let mut from = 0;
+    while let Some(pos) = hay[from..].find(needle) {
+        let abs = from + pos;
+        let before_ok = hay[..abs]
+            .chars()
+            .next_back()
+            .map(|c| !c.is_alphanumeric())
+            .unwrap_or(true);
+        let end = abs + needle.len();
+        let after_ok = hay[end..]
+            .chars()
+            .next()
+            .map(|c| !c.is_alphanumeric())
+            .unwrap_or(true);
+        if before_ok && after_ok {
+            return true;
+        }
+        from = abs + hay[abs..].chars().next().map(|c| c.len_utf8()).unwrap_or(1);
+        if from >= hay.len() {
+            break;
+        }
+    }
+    false
+}
+
 fn normalize_link_target(note_dir: &str, raw: &str) -> Option<String> {
     let raw = raw.trim();
     if raw.is_empty() || raw.starts_with('#') {
@@ -826,6 +872,12 @@ mod tests {
             links,
             vec!["notes/a.md".to_string(), "notes/b.md".to_string()]
         );
+    }
+
+    #[test]
+    fn finds_word_boundary_mentions_case_insensitive() {
+        let text = "Alpha\nBeta Note Long here\nxBeta Note Longy\nbeta note long\n";
+        assert_eq!(find_mentions(text, "Beta Note Long"), vec![2, 4]);
     }
 
     #[test]

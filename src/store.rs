@@ -35,7 +35,8 @@ pub const BUSY_TIMEOUT: Duration = Duration::from_secs(30);
 
 /// Current catalog schema version, recorded in `meta` for future migrations.
 /// v2 adds `notes.superseded_by` (janitor: file-canonical supersede link).
-pub const SCHEMA_VERSION: &str = "2";
+/// v3 adds `edges` + `edge_evidence` (derived, provenance-carrying graph layer).
+pub const SCHEMA_VERSION: &str = "3";
 
 /// Current chunker version, recorded in `meta` as `chunker_version`.
 /// Bump when `markdown::chunk_note` changes paragraph splitting: `doctor`
@@ -260,6 +261,31 @@ impl Store {
                 alias TEXT NOT NULL,
                 PRIMARY KEY (note_id, alias)
             );
+            CREATE TABLE IF NOT EXISTS edges (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                src_note TEXT NOT NULL,
+                dst_note TEXT NOT NULL,
+                src_path TEXT NOT NULL,
+                dst_path TEXT NOT NULL,
+                layer TEXT NOT NULL,
+                kind TEXT NOT NULL,
+                weight REAL NOT NULL DEFAULT 1,
+                confidence REAL NOT NULL DEFAULT 1,
+                method TEXT NOT NULL,
+                src_rev TEXT,
+                dst_rev TEXT,
+                status TEXT NOT NULL DEFAULT 'derived'
+            );
+            CREATE UNIQUE INDEX IF NOT EXISTS edges_key ON edges(src_note, dst_note, layer, kind);
+            CREATE INDEX IF NOT EXISTS edges_src ON edges(src_note);
+            CREATE INDEX IF NOT EXISTS edges_dst ON edges(dst_note);
+            CREATE TABLE IF NOT EXISTS edge_evidence (
+                edge_id INTEGER NOT NULL,
+                chunk_id TEXT,
+                start_line INTEGER,
+                end_line INTEGER
+            );
+            CREATE INDEX IF NOT EXISTS edge_evidence_edge ON edge_evidence(edge_id);
             "#,
         )?;
         // v2 migration: existing v1 DBs lack `notes.superseded_by`.
@@ -460,6 +486,7 @@ impl Store {
         // Re-resolve every live note's links against the now-complete note set
         // so `[[Note Title]]` targets added later in this scan still resolve.
         self.relink_all()?;
+        self.rebuild_graph_edges()?;
         let chunk_count = self.count_chunks()?;
         Ok(ScanReport {
             changed: note_count,
@@ -671,6 +698,8 @@ impl Store {
         let snapshot = self.snapshot_db()?;
         let mut out = self.scan_with_excludes(extra, verbose)?;
         out.rechunked = self.rechunk_drifted()?;
+        // Rechunking may have rewritten links for drifted notes.
+        self.rebuild_graph_edges()?;
         self.purge_orphan_vectors()?;
         self.set_meta(CHUNKER_VERSION_KEY, CHUNKER_VERSION)?;
         self.audit(
@@ -1500,6 +1529,290 @@ impl Store {
             .context("all_links")
     }
 
+    /// Derived graph layer for the read-only API: edges joined with their
+    /// evidence spans. Empty until a scan/rebuild has built the layer.
+    pub fn graph_edges(&self) -> Result<Vec<EdgeRecord>> {
+        let mut evidence: HashMap<i64, Vec<EdgeEvidence>> = HashMap::new();
+        {
+            let mut stmt = self.conn.prepare(
+                "SELECT edge_id, start_line, end_line FROM edge_evidence ORDER BY edge_id",
+            )?;
+            let rows = stmt.query_map([], |r| {
+                Ok((
+                    r.get::<_, i64>(0)?,
+                    EdgeEvidence {
+                        start_line: r.get(1)?,
+                        end_line: r.get(2)?,
+                    },
+                ))
+            })?;
+            for row in rows {
+                let (id, ev) = row?;
+                evidence.entry(id).or_default().push(ev);
+            }
+        }
+        let mut stmt = self.conn.prepare(
+            "SELECT id, src_note, dst_note, src_path, dst_path, layer, kind, weight, confidence, method, src_rev, dst_rev, status FROM edges ORDER BY id",
+        )?;
+        let rows = stmt.query_map([], |r| {
+            Ok((
+                r.get::<_, i64>(0)?,
+                EdgeRecord {
+                    src_note: r.get(1)?,
+                    dst_note: r.get(2)?,
+                    src_path: r.get(3)?,
+                    dst_path: r.get(4)?,
+                    layer: r.get(5)?,
+                    kind: r.get(6)?,
+                    weight: r.get(7)?,
+                    confidence: r.get(8)?,
+                    method: r.get(9)?,
+                    src_rev: r.get(10)?,
+                    dst_rev: r.get(11)?,
+                    status: r.get(12)?,
+                    evidence: Vec::new(),
+                },
+            ))
+        })?;
+        let mut out = Vec::new();
+        for row in rows {
+            let (id, mut edge) = row?;
+            edge.evidence = evidence.remove(&id).unwrap_or_default();
+            out.push(edge);
+        }
+        Ok(out)
+    }
+
+    /// Recompute the derived graph layer: explicit edges (resolved notes and
+    /// ghost targets) plus lexical edges from unique title/alias mentions.
+    /// One transaction; called by scan and rebuild so the layer is rebuildable.
+    pub fn rebuild_graph_edges(&mut self) -> Result<usize> {
+        #[derive(Clone)]
+        struct Draft {
+            src_id: String,
+            dst_id: String,
+            src_path: String,
+            dst_path: String,
+            layer: &'static str,
+            kind: &'static str,
+            weight: f64,
+            confidence: f64,
+            method: String,
+            src_rev: String,
+            dst_rev: Option<String>,
+            evidence: Vec<(u32, u32)>,
+        }
+
+        let notes: Vec<(String, String, String, String)> = self
+            .conn
+            .prepare(
+                "SELECT id, path, title, revision_id FROM notes WHERE deleted = 0 ORDER BY path",
+            )?
+            .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))?
+            .collect::<std::result::Result<Vec<_>, _>>()?;
+
+        let mut live_path: HashMap<String, (String, String)> = HashMap::new();
+        let mut by_id: HashMap<String, (String, String)> = HashMap::new();
+        let mut texts: Vec<(String, String, String, String)> = Vec::with_capacity(notes.len());
+        for (id, path, title, rev) in notes {
+            live_path.insert(path.clone(), (id.clone(), rev.clone()));
+            by_id.insert(id.clone(), (path.clone(), rev.clone()));
+            match self.read_note_bytes(&path) {
+                Ok(bytes) => {
+                    let text = String::from_utf8_lossy(&bytes).to_string();
+                    texts.push((id, path, title, text));
+                }
+                Err(e) => tracing::warn!("graph skipping {path}: {e:#}"),
+            }
+        }
+
+        // Unique mention terms (>= 8 chars): key -> (display, path, method).
+        let mut candidates: HashMap<String, Option<(String, String, String)>> = HashMap::new();
+        let mut add_term = |raw: &str, path: &str, method: &str| {
+            let display = raw.split_whitespace().collect::<Vec<_>>().join(" ");
+            let key = display.to_ascii_lowercase();
+            if key.chars().count() < 8 || !live_path.contains_key(path) {
+                return;
+            }
+            let value = (display, path.to_string(), method.to_string());
+            match candidates.get_mut(&key) {
+                None => {
+                    candidates.insert(key, Some(value));
+                }
+                Some(slot) => {
+                    if slot.as_ref().map(|(_, p, _)| p.as_str()) != Some(path) {
+                        *slot = None;
+                    }
+                }
+            }
+        };
+        for (_, path, title, _) in &texts {
+            add_term(title, path, "title-mention");
+        }
+        let aliases: Vec<(String, String)> = self
+            .conn
+            .prepare("SELECT n.path, a.alias FROM aliases a JOIN notes n ON n.id = a.note_id WHERE n.deleted = 0")?
+            .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?
+            .collect::<std::result::Result<Vec<_>, _>>()?;
+        for (path, alias) in &aliases {
+            add_term(alias, path, "alias-mention");
+        }
+
+        type Key = (String, String, &'static str, &'static str);
+        let mut drafts: HashMap<Key, Draft> = HashMap::new();
+        let mut explicit_pairs: HashSet<(String, String)> = HashSet::new();
+
+        let links: Vec<(String, String)> = self
+            .conn
+            .prepare("SELECT l.src_note, l.dest_path FROM links l JOIN notes s ON s.id = l.src_note WHERE s.deleted = 0")?
+            .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?
+            .collect::<std::result::Result<Vec<_>, _>>()?;
+        for (src_id, dest_path) in links {
+            let Some((src_path, src_rev)) = by_id.get(&src_id) else {
+                continue;
+            };
+            let src_dir = src_path.rsplit_once('/').map(|(d, _)| d).unwrap_or("");
+            let resolved = if live_path.contains_key(&dest_path) {
+                Some(dest_path.clone())
+            } else if !src_dir.is_empty() {
+                dest_path
+                    .strip_prefix(src_dir)
+                    .and_then(|r| r.strip_prefix('/'))
+                    .filter(|r| live_path.contains_key(*r))
+                    .map(|r| r.to_string())
+            } else {
+                None
+            };
+            let (dst_id, dst_path, dst_rev) = match resolved {
+                Some(path) => {
+                    let (id, rev) = &live_path[&path];
+                    (id.clone(), path, Some(rev.clone()))
+                }
+                None => (format!("ghost:{dest_path}"), dest_path.clone(), None),
+            };
+            let pair = if src_id <= dst_id {
+                (src_id.clone(), dst_id.clone())
+            } else {
+                (dst_id.clone(), src_id.clone())
+            };
+            explicit_pairs.insert(pair.clone());
+            drafts
+                .entry((pair.0, pair.1, "explicit", "link"))
+                .or_insert(Draft {
+                    src_id,
+                    dst_id,
+                    src_path: src_path.clone(),
+                    dst_path,
+                    layer: "explicit",
+                    kind: "link",
+                    weight: 1.0,
+                    confidence: 1.0,
+                    method: "explicit".to_string(),
+                    src_rev: src_rev.clone(),
+                    dst_rev,
+                    evidence: Vec::new(),
+                });
+        }
+
+        for (display, target_path, method) in candidates.values().filter_map(|v| v.as_ref()) {
+            let Some((target_id, target_rev)) = live_path.get(target_path) else {
+                continue;
+            };
+            let (weight, confidence) = if method == "title-mention" {
+                (0.6, 0.7)
+            } else {
+                (0.5, 0.6)
+            };
+            for (src_id, src_path, _, src_text) in &texts {
+                if src_id == target_id {
+                    continue;
+                }
+                let pair = if src_id <= target_id {
+                    (src_id.clone(), target_id.clone())
+                } else {
+                    (target_id.clone(), src_id.clone())
+                };
+                if explicit_pairs.contains(&pair) {
+                    continue;
+                }
+                let lines = crate::markdown::find_mentions(src_text, display);
+                if lines.is_empty() {
+                    continue;
+                }
+                let Some((_, src_rev)) = by_id.get(src_id) else {
+                    continue;
+                };
+                let evidence: Vec<(u32, u32)> = lines.iter().take(5).map(|l| (*l, *l)).collect();
+                let draft = Draft {
+                    src_id: src_id.clone(),
+                    dst_id: target_id.clone(),
+                    src_path: src_path.clone(),
+                    dst_path: target_path.clone(),
+                    layer: "lexical",
+                    kind: "mention",
+                    weight,
+                    confidence,
+                    method: method.clone(),
+                    src_rev: src_rev.clone(),
+                    dst_rev: Some(target_rev.clone()),
+                    evidence,
+                };
+                let dkey = (pair.0, pair.1, "lexical", "mention");
+                match drafts.get_mut(&dkey) {
+                    Some(existing) => {
+                        if method == "title-mention" && existing.method == "alias-mention" {
+                            *existing = draft;
+                        }
+                    }
+                    None => {
+                        drafts.insert(dkey, draft);
+                    }
+                }
+            }
+        }
+
+        let mut ordered: Vec<&Draft> = drafts.values().collect();
+        ordered.sort_by(|a, b| {
+            (a.layer, a.src_path.as_str(), a.dst_path.as_str()).cmp(&(
+                b.layer,
+                b.src_path.as_str(),
+                b.dst_path.as_str(),
+            ))
+        });
+
+        let tx = self.write_tx()?;
+        tx.execute("DELETE FROM edge_evidence", [])?;
+        tx.execute("DELETE FROM edges", [])?;
+        for d in &ordered {
+            tx.execute(
+                "INSERT INTO edges (src_note, dst_note, src_path, dst_path, layer, kind, weight, confidence, method, src_rev, dst_rev, status) \
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, 'derived')",
+                params![
+                    &d.src_id,
+                    &d.dst_id,
+                    &d.src_path,
+                    &d.dst_path,
+                    d.layer,
+                    d.kind,
+                    d.weight,
+                    d.confidence,
+                    &d.method,
+                    &d.src_rev,
+                    d.dst_rev.as_deref(),
+                ],
+            )?;
+            let edge_id = tx.last_insert_rowid();
+            for (start, end) in &d.evidence {
+                tx.execute(
+                    "INSERT INTO edge_evidence (edge_id, chunk_id, start_line, end_line) VALUES (?1, NULL, ?2, ?3)",
+                    params![edge_id, start, end],
+                )?;
+            }
+        }
+        tx.commit()?;
+        Ok(ordered.len())
+    }
+
     /// Janitor merge/dedupe proposal (read-only): title twins + byte-identical
     /// chunk groups across live notes. Never merges — the agent/human decides
     /// (supersede, move, or delete). Bounded by `limit` per kind.
@@ -2152,6 +2465,29 @@ impl std::error::Error for Conflict {}
 pub struct Backlink {
     pub path: String,
     pub title: String,
+}
+
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct EdgeEvidence {
+    pub start_line: Option<u32>,
+    pub end_line: Option<u32>,
+}
+
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct EdgeRecord {
+    pub src_note: String,
+    pub dst_note: String,
+    pub src_path: String,
+    pub dst_path: String,
+    pub layer: String,
+    pub kind: String,
+    pub weight: f64,
+    pub confidence: f64,
+    pub method: String,
+    pub src_rev: Option<String>,
+    pub dst_rev: Option<String>,
+    pub status: String,
+    pub evidence: Vec<EdgeEvidence>,
 }
 
 /// True when `dest` is `rel` after undoing a doubled source-directory prefix
@@ -3841,6 +4177,61 @@ mod tests {
             .create_note("notes/a.md", "# A\n\n[[Dup Title Long]]\n")
             .unwrap();
         assert!(link_dests(&store, "notes/a.md").is_empty());
+    }
+
+    #[test]
+    fn graph_edges_capture_explicit_lexical_and_ghosts() {
+        let (_tmp, mut store) = test_store("vault-graph-edges");
+        store
+            .create_note("notes/target.md", "# Distinct Target Title\n")
+            .unwrap();
+        store
+            .create_note("notes/source.md", "# Source\n\n[[notes/target.md]]\n")
+            .unwrap();
+        store
+            .create_note(
+                "notes/mentioner.md",
+                "# Mentioner\n\nWe discuss Distinct Target Title here.\n",
+            )
+            .unwrap();
+        store
+            .create_note("notes/ghosty.md", "# Ghosty\n\n[[notes/missing-page.md]]\n")
+            .unwrap();
+        store.rebuild_graph_edges().unwrap();
+        let edges = store.graph_edges().unwrap();
+
+        let explicit = edges.iter().find(|e| {
+            e.layer == "explicit"
+                && e.src_path == "notes/source.md"
+                && e.dst_path == "notes/target.md"
+        });
+        assert!(explicit.is_some(), "missing explicit edge: {edges:?}");
+
+        let lexical = edges.iter().find(|e| {
+            e.layer == "lexical"
+                && e.src_path == "notes/mentioner.md"
+                && e.dst_path == "notes/target.md"
+        });
+        assert!(lexical.is_some(), "missing lexical edge: {edges:?}");
+        assert!(
+            lexical
+                .unwrap()
+                .evidence
+                .iter()
+                .any(|ev| ev.start_line == Some(3))
+        );
+
+        let ghost = edges.iter().find(|e| {
+            e.layer == "explicit"
+                && e.dst_note.starts_with("ghost:")
+                && e.dst_path == "notes/missing-page.md"
+        });
+        assert!(ghost.is_some(), "missing ghost edge: {edges:?}");
+        assert!(ghost.unwrap().dst_rev.is_none());
+
+        let before = edges.len();
+        store.rebuild().unwrap();
+        assert_eq!(store.graph_edges().unwrap().len(), before);
     }
 
     #[test]

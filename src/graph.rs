@@ -1,13 +1,12 @@
 //! Deterministic graph layout for the local web UI (`/api/graph`).
 //!
-//! Positions are a pure function of the note/link structure. The node set is
-//! sorted by stable note id and a single-threaded force layout runs from a
-//! seeded circular start, so the same vault yields the same picture on every
-//! reload, resize, and theme change. The server caches the result keyed by
-//! `structure_hash`, so it is computed once per structure change.
+//! Positions are a pure function of the node/edge structure. The node set is
+//! sorted by stable id and a single-threaded force layout runs from a seeded
+//! circular start, so the same vault yields the same picture on every reload,
+//! resize, and theme change. Callers cache the result by a structure hash.
 
 use crate::model::Note;
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{HashMap, HashSet};
 
 #[derive(Clone, Debug, serde::Serialize)]
 pub struct GraphNode {
@@ -18,12 +17,18 @@ pub struct GraphNode {
     pub x: f64,
     pub y: f64,
     pub stale: bool,
+    pub ghost: bool,
 }
 
 #[derive(Clone, Debug, serde::Serialize)]
 pub struct GraphEdge {
     pub source: String,
     pub target: String,
+    pub layer: String,
+    pub kind: String,
+    pub weight: f64,
+    pub confidence: f64,
+    pub method: String,
 }
 
 #[derive(Clone, Debug, Default, serde::Serialize)]
@@ -32,9 +37,29 @@ pub struct Graph {
     pub edges: Vec<GraphEdge>,
 }
 
-/// Stable fingerprint of the thing that affects positions: the live note set
-/// (ids + stale flags) and the raw stored links. Sorting both sides keeps it
-/// independent of SQLite row order.
+/// Minimal node input for the layered graph (live note or ghost target).
+#[derive(Clone, Debug)]
+pub struct NodeSpec {
+    pub id: String,
+    pub path: String,
+    pub title: String,
+    pub stale: bool,
+    pub ghost: bool,
+}
+
+/// Minimal edge input carrying its layer and provenance.
+#[derive(Clone, Debug)]
+pub struct EdgeSpec {
+    pub source: String,
+    pub target: String,
+    pub layer: String,
+    pub kind: String,
+    pub weight: f64,
+    pub confidence: f64,
+    pub method: String,
+}
+
+/// Stable fingerprint of the live note set and stored links.
 pub fn structure_hash(notes: &[Note], links: &[(String, String)]) -> u64 {
     use std::hash::{Hash, Hasher};
     let mut note_keys: Vec<(String, bool)> = notes
@@ -47,6 +72,32 @@ pub fn structure_hash(notes: &[Note], links: &[(String, String)]) -> u64 {
     let mut h = std::collections::hash_map::DefaultHasher::new();
     note_keys.hash(&mut h);
     link_keys.hash(&mut h);
+    h.finish()
+}
+
+/// Stable fingerprint of the layered graph input (positions depend on it).
+pub fn layered_hash(nodes: &[NodeSpec], edges: &[EdgeSpec]) -> u64 {
+    use std::hash::{Hash, Hasher};
+    let mut node_keys: Vec<(&str, &str, bool, bool)> = nodes
+        .iter()
+        .map(|n| (n.id.as_str(), n.path.as_str(), n.stale, n.ghost))
+        .collect();
+    node_keys.sort();
+    let mut edge_keys: Vec<(&str, &str, &str, &str)> = edges
+        .iter()
+        .map(|e| {
+            (
+                e.source.as_str(),
+                e.target.as_str(),
+                e.layer.as_str(),
+                e.kind.as_str(),
+            )
+        })
+        .collect();
+    edge_keys.sort();
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    node_keys.hash(&mut h);
+    edge_keys.hash(&mut h);
     h.finish()
 }
 
@@ -70,56 +121,108 @@ const W: f64 = 1000.0;
 const H: f64 = 700.0;
 const PAD: f64 = 48.0;
 
+/// Build from explicit Markdown links only (tests and simple callers).
 pub fn build(notes: &[Note], links: &[(String, String)]) -> Graph {
-    let mut sorted: Vec<&Note> = notes.iter().collect();
-    sorted.sort_by_key(|a| a.id);
+    let specs: Vec<NodeSpec> = notes
+        .iter()
+        .map(|n| NodeSpec {
+            id: n.id.to_string(),
+            path: n.path.clone(),
+            title: n.title.clone(),
+            stale: n.is_stale,
+            ghost: false,
+        })
+        .collect();
+    let by_id: HashMap<&str, &NodeSpec> = specs.iter().map(|s| (s.id.as_str(), s)).collect();
+    let by_path: HashMap<&str, &NodeSpec> = specs.iter().map(|s| (s.path.as_str(), s)).collect();
+
+    let mut edges = Vec::new();
+    for (src_id, dest_path) in links {
+        let Some(src) = by_id.get(src_id.as_str()) else {
+            continue;
+        };
+        let src_dir = src.path.rsplit_once('/').map(|(d, _)| d).unwrap_or("");
+        let resolved = if by_path.contains_key(dest_path.as_str()) {
+            Some(dest_path.as_str())
+        } else if !src_dir.is_empty() {
+            dest_path
+                .strip_prefix(src_dir)
+                .and_then(|r| r.strip_prefix('/'))
+                .filter(|r| by_path.contains_key(*r))
+        } else {
+            None
+        };
+        let Some(dest) = resolved else { continue };
+        if dest == src.path {
+            continue;
+        }
+        edges.push(EdgeSpec {
+            source: src.id.clone(),
+            target: by_path[dest].id.clone(),
+            layer: "explicit".to_string(),
+            kind: "link".to_string(),
+            weight: 1.0,
+            confidence: 1.0,
+            method: "explicit".to_string(),
+        });
+    }
+    build_layered(&specs, &edges)
+}
+
+/// Lay out live notes plus ghosts and undirected-deduplicate edges within each
+/// layer/kind, keeping the first direction as drawn input.
+pub fn build_layered(nodes: &[NodeSpec], edges: &[EdgeSpec]) -> Graph {
+    let mut sorted: Vec<&NodeSpec> = nodes.iter().collect();
+    sorted.sort_by(|a, b| a.id.cmp(&b.id));
     let n = sorted.len();
     if n == 0 {
         return Graph::default();
     }
-
-    let ids: Vec<String> = sorted.iter().map(|x| x.id.to_string()).collect();
-    let id_to_idx: HashMap<&str, usize> = ids
+    let id_to_idx: HashMap<&str, usize> = sorted
         .iter()
         .enumerate()
-        .map(|(i, s)| (s.as_str(), i))
-        .collect();
-    let path_to_idx: HashMap<&str, usize> = sorted
-        .iter()
-        .enumerate()
-        .map(|(i, note)| (note.path.as_str(), i))
+        .map(|(i, s)| (s.id.as_str(), i))
         .collect();
 
-    // Undirected, deduplicated edges between two live notes.
-    let mut edge_set: BTreeSet<(usize, usize)> = BTreeSet::new();
-    for (src_id, dest_path) in links {
-        let Some(&a) = id_to_idx.get(src_id.as_str()) else {
+    let mut seen: HashSet<(usize, usize, &str, &str)> = HashSet::new();
+    let mut pairs: Vec<(usize, usize)> = Vec::new();
+    let mut out_edges: Vec<GraphEdge> = Vec::new();
+    for e in edges {
+        let (Some(&a), Some(&b)) = (
+            id_to_idx.get(e.source.as_str()),
+            id_to_idx.get(e.target.as_str()),
+        ) else {
             continue;
         };
-        let src_dir = sorted[a]
-            .path
-            .rsplit_once('/')
-            .map(|(d, _)| d)
-            .unwrap_or("");
-        let Some(b) = resolve_dest(dest_path, src_dir, &path_to_idx) else {
+        if a == b {
             continue;
-        };
-        if a != b {
-            edge_set.insert(if a < b { (a, b) } else { (b, a) });
         }
+        let (lo, hi) = if a < b { (a, b) } else { (b, a) };
+        if !seen.insert((lo, hi, e.layer.as_str(), e.kind.as_str())) {
+            continue;
+        }
+        pairs.push((lo, hi));
+        out_edges.push(GraphEdge {
+            source: e.source.clone(),
+            target: e.target.clone(),
+            layer: e.layer.clone(),
+            kind: e.kind.clone(),
+            weight: e.weight,
+            confidence: e.confidence,
+            method: e.method.clone(),
+        });
     }
-    let edge_pairs: Vec<(usize, usize)> = edge_set.into_iter().collect();
 
+    let ids: Vec<&str> = sorted.iter().map(|s| s.id.as_str()).collect();
     let mut pos: Vec<(f64, f64)> = (0..n)
         .map(|i| {
             let angle = std::f64::consts::TAU * (i as f64) / (n as f64);
-            let r = 0.35 + 0.05 * unit(&ids[i]);
+            let r = 0.35 + 0.05 * unit(ids[i]);
             (r * angle.cos(), r * angle.sin())
         })
         .collect();
-
     if n > 1 {
-        layout(&mut pos, &edge_pairs);
+        layout(&mut pos, &pairs);
     }
 
     let (mut minx, mut maxx) = (f64::INFINITY, f64::NEG_INFINITY);
@@ -141,54 +244,33 @@ pub fn build(notes: &[Note], links: &[(String, String)]) -> Graph {
         ((W - span_x * s) / 2.0, (H - span_y * s) / 2.0, s)
     };
 
-    let nodes = sorted
+    let nodes_out = sorted
         .iter()
         .enumerate()
-        .map(|(i, note)| {
+        .map(|(i, spec)| {
             let x = ox + (pos[i].0 - minx) * scale;
             let y = oy + (pos[i].1 - miny) * scale;
             GraphNode {
-                id: ids[i].clone(),
-                path: note.path.clone(),
-                title: note.title.clone(),
-                folder: folder_of(&note.path),
+                id: spec.id.clone(),
+                path: spec.path.clone(),
+                title: spec.title.clone(),
+                folder: folder_of(&spec.path),
                 x: (x * 100.0).round() / 100.0,
                 y: (y * 100.0).round() / 100.0,
-                stale: note.is_stale,
+                stale: spec.stale,
+                ghost: spec.ghost,
             }
         })
         .collect();
 
-    let edges = edge_pairs
-        .iter()
-        .map(|&(a, b)| GraphEdge {
-            source: ids[a].clone(),
-            target: ids[b].clone(),
-        })
-        .collect();
-
-    Graph { nodes, edges }
-}
-
-/// Resolve a stored `dest_path` to a live note index. Exact match first, then
-/// undo a doubled source-directory prefix left by older indexers that read
-/// `[[notes/x.md]]` from inside `notes/` as `notes/notes/x.md`.
-fn resolve_dest(dest: &str, src_dir: &str, path_to_idx: &HashMap<&str, usize>) -> Option<usize> {
-    if let Some(&i) = path_to_idx.get(dest) {
-        return Some(i);
+    Graph {
+        nodes: nodes_out,
+        edges: out_edges,
     }
-    if !src_dir.is_empty() {
-        if let Some(rest) = dest.strip_prefix(src_dir).and_then(|r| r.strip_prefix('/')) {
-            if let Some(&i) = path_to_idx.get(rest) {
-                return Some(i);
-            }
-        }
-    }
-    None
 }
 
 /// Fruchterman–Reingold on the normalized unit area, deterministic because the
-/// start positions are seeded from note ids and node/edge order is sorted.
+/// start positions are seeded from node ids and node/edge order is sorted.
 fn layout(pos: &mut [(f64, f64)], edges: &[(usize, usize)]) {
     let n = pos.len();
     let k = (1.0 / n as f64).sqrt();
@@ -260,6 +342,28 @@ mod tests {
             aliases: vec![],
             superseded_by: None,
             is_stale: false,
+        }
+    }
+
+    fn spec(id: &str, path: &str, ghost: bool) -> NodeSpec {
+        NodeSpec {
+            id: id.to_string(),
+            path: path.to_string(),
+            title: path.to_string(),
+            stale: false,
+            ghost,
+        }
+    }
+
+    fn edge(src: &str, dst: &str, layer: &str, kind: &str) -> EdgeSpec {
+        EdgeSpec {
+            source: src.to_string(),
+            target: dst.to_string(),
+            layer: layer.to_string(),
+            kind: kind.to_string(),
+            weight: 1.0,
+            confidence: 1.0,
+            method: layer.to_string(),
         }
     }
 
@@ -348,6 +452,20 @@ mod tests {
             assert!(node.x >= 0.0 && node.x <= W);
             assert!(node.y >= 0.0 && node.y <= H);
         }
+    }
+
+    #[test]
+    fn layered_graph_keeps_ghosts_and_layers() {
+        let nodes = vec![spec("a", "a.md", false), spec("ghost:x", "x.md", true)];
+        let edges = vec![
+            edge("a", "ghost:x", "explicit", "link"),
+            edge("a", "ghost:x", "lexical", "mention"),
+        ];
+        let g = build_layered(&nodes, &edges);
+        assert_eq!(g.nodes.len(), 2);
+        assert!(g.nodes.iter().any(|n| n.ghost));
+        assert_eq!(g.edges.len(), 2);
+        assert!(g.edges.iter().any(|e| e.layer == "lexical"));
     }
 
     #[test]

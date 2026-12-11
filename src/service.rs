@@ -413,8 +413,56 @@ async fn api_graph(
         let notes = s
             .list_notes_sorted(100_000, crate::store::NotesSort::Path)
             .map_err(ui_err)?;
-        let links = s.all_links().map_err(ui_err)?;
-        let hash = crate::graph::structure_hash(&notes, &links);
+        let records = s.graph_edges().map_err(ui_err)?;
+        use std::collections::{HashMap, HashSet};
+        let mut specs: Vec<crate::graph::NodeSpec> = notes
+            .iter()
+            .map(|n| crate::graph::NodeSpec {
+                id: n.id.to_string(),
+                path: n.path.clone(),
+                title: n.title.clone(),
+                stale: n.is_stale,
+                ghost: false,
+            })
+            .collect();
+        let live_paths: HashSet<&str> = notes.iter().map(|n| n.path.as_str()).collect();
+        let mut ghosts: HashMap<String, String> = HashMap::new();
+        for e in &records {
+            if !live_paths.contains(e.src_path.as_str()) {
+                ghosts
+                    .entry(e.src_note.clone())
+                    .or_insert_with(|| e.src_path.clone());
+            }
+            if !live_paths.contains(e.dst_path.as_str()) {
+                ghosts
+                    .entry(e.dst_note.clone())
+                    .or_insert_with(|| e.dst_path.clone());
+            }
+        }
+        for (id, path) in ghosts {
+            let name = path.rsplit('/').next().unwrap_or(path.as_str());
+            let title = name.strip_suffix(".md").unwrap_or(name).to_string();
+            specs.push(crate::graph::NodeSpec {
+                id,
+                path,
+                title,
+                stale: false,
+                ghost: true,
+            });
+        }
+        let edges: Vec<crate::graph::EdgeSpec> = records
+            .iter()
+            .map(|e| crate::graph::EdgeSpec {
+                source: e.src_note.clone(),
+                target: e.dst_note.clone(),
+                layer: e.layer.clone(),
+                kind: e.kind.clone(),
+                weight: e.weight,
+                confidence: e.confidence,
+                method: e.method.clone(),
+            })
+            .collect();
+        let hash = crate::graph::layered_hash(&specs, &edges);
         if let Ok(guard) = cache.lock() {
             if let Some((cached_hash, graph)) = guard.as_ref() {
                 if *cached_hash == hash {
@@ -422,7 +470,7 @@ async fn api_graph(
                 }
             }
         }
-        let graph = crate::graph::build(&notes, &links);
+        let graph = crate::graph::build_layered(&specs, &edges);
         if let Ok(mut guard) = cache.lock() {
             *guard = Some((hash, graph.clone()));
         }

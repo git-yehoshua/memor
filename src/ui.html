@@ -222,6 +222,8 @@ button { cursor: pointer; }
   animation-delay: var(--d, 0s);
 }
 .gedge.nb { stroke: #5a6572; }
+.gedge.lex { stroke: #4d5560; stroke-width: 1.1; opacity: .85; }
+.gedge.lex.hit { stroke: rgba(184,134,11,.55); }
 .gedge.hit { stroke: rgba(184,134,11,.9); stroke-width: 2; }
 .gedge.sel { stroke: #f2f2ef; stroke-width: 2; stroke-dashoffset: 0; animation: none; }
 .gedge.dim { stroke: #2a3038; }
@@ -248,6 +250,7 @@ button { cursor: pointer; }
 .gnode:focus { outline: none; }
 .gnode:focus-visible .dot { stroke: var(--gold); stroke-width: 2.5; }
 .gnode.dim { opacity: .2; }
+.gnode.ghost .dot { fill: var(--stage-bg); stroke: var(--stage-muted); stroke-dasharray: 2 2; }
 .gnode.hit .dot { stroke: var(--gold); stroke-width: 2.5; }
 .gnode.sel .dot { stroke: #f2f2ef; stroke-width: 2.5; }
 .gnode.focus .dot { stroke: #f2f2ef; stroke-width: 2; }
@@ -636,15 +639,16 @@ function buildGraphSvg() {
     const cy = (a.y + b.y) / 2 + ny * bend;
     const d = `M ${a.x.toFixed(1)} ${a.y.toFixed(1)} Q ${cx.toFixed(1)} ${cy.toFixed(1)} ${b.x.toFixed(1)} ${b.y.toFixed(1)}`;
     const delay = Math.min(1.4, i * 0.045).toFixed(2);
-    edgeSvg += `<path class="gedge" data-a="${escapeHtml(a.id)}" data-b="${escapeHtml(b.id)}" d="${d}" pathLength="1" style="--d:${delay}s"></path>`;
+    const lex = e.layer === "lexical";
+    edgeSvg += `<path class="gedge${lex ? " lex" : ""}" data-a="${escapeHtml(a.id)}" data-b="${escapeHtml(b.id)}" data-layer="${escapeHtml(e.layer || "explicit")}" d="${d}" pathLength="1" style="--d:${delay}s"></path>`;
   });
 
   let nodeSvg = "";
   g.nodes.forEach((n, i) => {
     const label = n.title || n.path;
     const fill = multiFolder ? folderColorStrong(n.folder) : `hsl(${hashHue(n.path)} 62% 60%)`;
-    nodeSvg += `<g class="gnode" data-id="${escapeHtml(n.id)}" data-path="${escapeHtml(n.path)}" ` +
-      `transform="translate(${n.x} ${n.y})" tabindex="${i === 0 ? "0" : "-1"}" role="button" aria-label="${escapeHtml(label)}">` +
+    nodeSvg += `<g class="gnode${n.ghost ? " ghost" : ""}" data-id="${escapeHtml(n.id)}" data-path="${escapeHtml(n.path)}" data-ghost="${n.ghost ? "1" : "0"}" ` +
+      `transform="translate(${n.x} ${n.y})" tabindex="${i === 0 ? "0" : "-1"}" role="button" aria-label="${escapeHtml(label)}${n.ghost ? " (missing note)" : ""}">` +
       `<circle class="hitarea" r="14"></circle>` +
       `<circle class="dot" r="5" fill="${fill}"></circle>` +
       `<text x="8" y="3">${escapeHtml(label)}</text></g>`;
@@ -662,6 +666,7 @@ function buildGraphSvg() {
   svg.querySelectorAll(".gnode").forEach(el => {
     nodeEls.set(el.dataset.id, el);
     const openIt = () => {
+      if (el.dataset.ghost === "1") return;
       const note = state.notes.find(x => x.path === el.dataset.path);
       openNote(el.dataset.path, note);
     };
@@ -691,7 +696,7 @@ function buildGraphSvg() {
     degree.set(e.target, (degree.get(e.target) || 0) + 1);
   }
   staticEdges = [...svg.querySelectorAll(".gedge")].map(el => ({
-    a: el.dataset.a, b: el.dataset.b, el,
+    a: el.dataset.a, b: el.dataset.b, layer: el.dataset.layer, el,
   }));
   state.graphEls = { svg, nodeEls, pos, degree };
   renderFireflies();
