@@ -213,39 +213,45 @@ button { cursor: pointer; }
 .stage.dark .stage-head h2 { color: var(--stage-ink); }
 .gedge {
   fill: none;
-  stroke: var(--stage-line);
+  stroke: #454e59;
   stroke-width: 1.4;
+  stroke-linecap: round;
   stroke-dasharray: 1;
   stroke-dashoffset: 1;
-  animation: gdraw .9s ease forwards;
+  animation: gdraw 1.1s ease forwards;
   animation-delay: var(--d, 0s);
 }
-.gedge.nb { stroke: #3a4048; }
-.gedge.hit { stroke: rgba(184,134,11,.8); stroke-width: 1.9; }
+.gedge.nb { stroke: #5a6572; }
+.gedge.hit { stroke: rgba(184,134,11,.9); stroke-width: 2; }
 .gedge.sel { stroke: #f2f2ef; stroke-width: 2; stroke-dashoffset: 0; animation: none; }
-.gedge.dim { stroke: #23262c; }
+.gedge.dim { stroke: #2a3038; }
 .gedge.extra { stroke: var(--gold); stroke-width: 1.2; stroke-dasharray: 5 5; stroke-dashoffset: 0; animation: none; opacity: .5; }
 @keyframes gdraw { to { stroke-dashoffset: 0; } }
+#graphSvg { cursor: grab; touch-action: none; }
+#graphSvg.panning { cursor: grabbing; }
 .gnode { cursor: pointer; }
-.gnode circle { stroke: transparent; stroke-width: 1.5; transition: opacity .15s ease; }
+.gnode .hitarea { fill: transparent; stroke: none; }
+.gnode .dot { stroke: transparent; stroke-width: 1.5; transition: opacity .15s ease; }
 .gnode text {
   font-size: 10px;
   fill: var(--stage-ink);
-  opacity: 0;
+  opacity: var(--label-a, 0);
   pointer-events: none;
   paint-order: stroke;
   stroke: var(--stage-bg);
   stroke-width: 3px;
+  transition: opacity .15s ease;
 }
+#graphSvg.zoomed .gnode text { --label-a: .55; }
 .gnode:hover text, .gnode.sel text, .gnode.hit text, .gnode.flt text,
 .gnode:focus-visible text { opacity: 1; }
 .gnode:focus { outline: none; }
-.gnode:focus-visible circle { stroke: var(--gold); stroke-width: 2.5; }
+.gnode:focus-visible .dot { stroke: var(--gold); stroke-width: 2.5; }
 .gnode.dim { opacity: .2; }
-.gnode.hit circle { stroke: var(--gold); stroke-width: 2.5; }
-.gnode.sel circle { stroke: #f2f2ef; stroke-width: 2.5; }
-.gnode.focus circle { stroke: #f2f2ef; stroke-width: 2; }
-.gnode.hit.focus circle { stroke: var(--gold); }
+.gnode.hit .dot { stroke: var(--gold); stroke-width: 2.5; }
+.gnode.sel .dot { stroke: #f2f2ef; stroke-width: 2.5; }
+.gnode.focus .dot { stroke: #f2f2ef; stroke-width: 2; }
+.gnode.hit.focus .dot { stroke: var(--gold); }
 svg.hovering .gnode:not(.focus) { opacity: .18; }
 svg.hovering .gnode.focus { opacity: 1; }
 svg.hovering .gnode.focus text { opacity: 1; }
@@ -294,6 +300,16 @@ table.grid tbody tr:hover { background: rgba(0,0,0,.04); }
   flex-direction: column;
 }
 .drawer.open { display: flex; }
+.drawer-resize {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: -3px;
+  width: 6px;
+  cursor: col-resize;
+  z-index: 41;
+}
+.drawer-resize:hover, .drawer-resize.active { background: rgba(184,134,11,.28); }
 .drawer-head {
   display: flex;
   align-items: center;
@@ -345,6 +361,7 @@ table.grid tbody tr:hover { background: rgba(0,0,0,.04); }
   .vault-count, .folders, .side-status { display: none; }
   .views button { padding: 6px 4px; }
   .drawer { width: 100vw; }
+  .drawer-resize { display: none; }
 }
 </style>
 </head>
@@ -379,6 +396,7 @@ table.grid tbody tr:hover { background: rgba(0,0,0,.04); }
 </div>
 
 <aside class="drawer" id="drawer" aria-label="Note detail">
+  <div class="drawer-resize" id="drawerResize" aria-hidden="true" title="Drag to resize"></div>
   <div class="drawer-head">
     <div class="tabs" id="tabs" role="tablist" aria-label="Note detail">
       <button role="tab" id="tab-evidence" data-tab="evidence" aria-controls="drawerBody">Evidence</button>
@@ -414,6 +432,8 @@ const state = {
   dd: { items: [], active: -1 },
 };
 let staticEdges = [];
+let cam = { x: 0, y: 0, w: 1000, h: 700 };
+const FIT = { w: 1000, h: 700 };
 
 function escapeHtml(s) {
   return String(s ?? "").replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
@@ -602,30 +622,31 @@ function edgeSeed(a, b) {
 function buildGraphSvg() {
   const g = state.graph;
   const pos = new Map(g.nodes.map(n => [n.id, n]));
-  const folderOrder = [...new Set(g.nodes.map(n => n.folder))].sort();
-  const folderDelay = new Map(folderOrder.map((f, i) => [f, (i * 0.14).toFixed(2)]));
+  const multiFolder = new Set(g.nodes.map(n => n.folder)).size > 1;
 
   let edgeSvg = "";
-  for (const e of g.edges) {
+  g.edges.forEach((e, i) => {
     const a = pos.get(e.source), b = pos.get(e.target);
-    if (!a || !b) continue;
+    if (!a || !b) return;
     const dx = b.x - a.x, dy = b.y - a.y;
     const len = Math.hypot(dx, dy) || 1;
     const nx = -dy / len, ny = dx / len;
-    const bend = (edgeSeed(e.source, e.target) * 2 - 1) * 0.22 * len;
+    const bend = (edgeSeed(e.source, e.target) * 2 - 1) * 0.3 * len;
     const cx = (a.x + b.x) / 2 + nx * bend;
     const cy = (a.y + b.y) / 2 + ny * bend;
     const d = `M ${a.x.toFixed(1)} ${a.y.toFixed(1)} Q ${cx.toFixed(1)} ${cy.toFixed(1)} ${b.x.toFixed(1)} ${b.y.toFixed(1)}`;
-    const delay = folderDelay.get(a.folder) ?? "0";
+    const delay = Math.min(1.4, i * 0.045).toFixed(2);
     edgeSvg += `<path class="gedge" data-a="${escapeHtml(a.id)}" data-b="${escapeHtml(b.id)}" d="${d}" pathLength="1" style="--d:${delay}s"></path>`;
-  }
+  });
 
   let nodeSvg = "";
   g.nodes.forEach((n, i) => {
     const label = n.title || n.path;
+    const fill = multiFolder ? folderColorStrong(n.folder) : `hsl(${hashHue(n.path)} 62% 60%)`;
     nodeSvg += `<g class="gnode" data-id="${escapeHtml(n.id)}" data-path="${escapeHtml(n.path)}" ` +
       `transform="translate(${n.x} ${n.y})" tabindex="${i === 0 ? "0" : "-1"}" role="button" aria-label="${escapeHtml(label)}">` +
-      `<circle r="5" fill="${folderColorStrong(n.folder)}"></circle>` +
+      `<circle class="hitarea" r="14"></circle>` +
+      `<circle class="dot" r="5" fill="${fill}"></circle>` +
       `<text x="8" y="3">${escapeHtml(label)}</text></g>`;
   });
 
@@ -635,6 +656,8 @@ function buildGraphSvg() {
     `<g class="nodes">${nodeSvg}</g></svg>`;
 
   const svg = $("graphSvg");
+  cam = { x: 0, y: 0, w: FIT.w, h: FIT.h };
+  installCamera(svg);
   const nodeEls = new Map();
   svg.querySelectorAll(".gnode").forEach(el => {
     nodeEls.set(el.dataset.id, el);
@@ -672,6 +695,50 @@ function buildGraphSvg() {
   }));
   state.graphEls = { svg, nodeEls, pos, degree };
   renderFireflies();
+}
+
+function installCamera(svg) {
+  const apply = () => {
+    svg.setAttribute("viewBox", `${cam.x} ${cam.y} ${cam.w} ${cam.h}`);
+    svg.classList.toggle("zoomed", cam.w < 620);
+  };
+  apply();
+  let panning = false, px = 0, py = 0;
+  const endPan = () => { panning = false; svg.classList.remove("panning"); };
+  svg.addEventListener("pointerdown", e => {
+    if (e.button !== 0) return;
+    if (e.target.closest && e.target.closest(".gnode")) return;
+    panning = true; px = e.clientX; py = e.clientY;
+    svg.classList.add("panning");
+    try { svg.setPointerCapture(e.pointerId); } catch {}
+  });
+  svg.addEventListener("pointermove", e => {
+    if (!panning) return;
+    const r = svg.getBoundingClientRect();
+    cam.x -= (e.clientX - px) * (cam.w / Math.max(r.width, 1));
+    cam.y -= (e.clientY - py) * (cam.h / Math.max(r.height, 1));
+    px = e.clientX; py = e.clientY;
+    apply();
+  });
+  svg.addEventListener("pointerup", endPan);
+  svg.addEventListener("pointercancel", endPan);
+  svg.addEventListener("wheel", e => {
+    e.preventDefault();
+    const r = svg.getBoundingClientRect();
+    const mx = (e.clientX - r.left) / Math.max(r.width, 1);
+    const my = (e.clientY - r.top) / Math.max(r.height, 1);
+    const nw = Math.min(FIT.w, Math.max(160, cam.w * Math.exp(e.deltaY * 0.0015)));
+    const nh = nw * (FIT.h / FIT.w);
+    cam.x += (cam.w - nw) * mx;
+    cam.y += (cam.h - nh) * my;
+    cam.w = nw; cam.h = nh;
+    apply();
+  }, { passive: false });
+  svg.addEventListener("dblclick", e => {
+    if (e.target.closest && e.target.closest(".gnode")) return;
+    cam = { x: 0, y: 0, w: FIT.w, h: FIT.h };
+    apply();
+  });
 }
 
 function setFocus(id, on) {
@@ -786,11 +853,16 @@ function renderFireflies() {
   grp.innerHTML = "";
   if (!state.hits.length) return;
   if (window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
-  const hits = state.hits.slice(0, 8);
+  const compact = !!(window.matchMedia &&
+    (window.matchMedia("(max-width: 767px)").matches ||
+      window.matchMedia("(hover: none)").matches));
+  const maxHits = 6;
+  const perHit = compact ? 1 : 2;
+  const hits = state.hits.slice(0, maxHits);
   hits.forEach((h, i) => {
     const n = els.pos.get(h.note_id);
     if (!n) return;
-    for (let k = 0; k < 2; k++) {
+    for (let k = 0; k < perHit; k++) {
       const c = document.createElementNS("http://www.w3.org/2000/svg", "circle");
       c.setAttribute("class", "firefly");
       c.setAttribute("cx", n.x.toFixed(1));
@@ -1113,6 +1185,57 @@ $("modeToggle").addEventListener("click", () => {
   setMode(order[(order.indexOf(state.mode) + 1) % order.length]);
 });
 $("drawerClose").addEventListener("click", closeDrawer);
+
+/* Resizable drawer width: drag the left edge, persisted per browser */
+(function initDrawerResize() {
+  const root = document.documentElement;
+  try {
+    const saved = localStorage.getItem("memor.drawerW");
+    if (saved && /^\d+px$/.test(saved)) root.style.setProperty("--drawer-w", saved);
+  } catch {}
+  const handle = $("drawerResize");
+  if (!handle) return;
+  let dragging = false, startX = 0, startW = 0;
+  handle.addEventListener("pointerdown", e => {
+    e.preventDefault();
+    dragging = true;
+    startX = e.clientX;
+    startW = $("drawer").getBoundingClientRect().width;
+    handle.classList.add("active");
+    try { handle.setPointerCapture(e.pointerId); } catch {}
+  });
+  handle.addEventListener("pointermove", e => {
+    if (!dragging) return;
+    const w = Math.max(300, Math.min(window.innerWidth * 0.8, startW + (startX - e.clientX)));
+    root.style.setProperty("--drawer-w", `${Math.round(w)}px`);
+  });
+  const end = () => {
+    if (!dragging) return;
+    dragging = false;
+    handle.classList.remove("active");
+    try { localStorage.setItem("memor.drawerW", getComputedStyle(root).getPropertyValue("--drawer-w").trim()); } catch {}
+  };
+  handle.addEventListener("pointerup", end);
+  handle.addEventListener("pointercancel", end);
+})();
+
+/* Refresh the graph when notes/links change so new nodes grow in */
+function graphSignature(g) {
+  return g ? `${g.nodes.length}:${g.edges.length}:` + g.nodes.map(n => n.id).join("|") : "";
+}
+async function refreshGraphIfChanged() {
+  if (state.view !== "graph" || document.hidden || !state.graph) return;
+  try {
+    const g = await api("/api/graph");
+    if (graphSignature(g) === graphSignature(state.graph)) return;
+    state.graph = g;
+    const wrap = $("graphWrap");
+    if (wrap) wrap.remove();
+    renderGraphStage();
+  } catch {}
+}
+setInterval(refreshGraphIfChanged, 15000);
+
 document.querySelectorAll("#tabs button").forEach(b =>
   b.addEventListener("click", () => { state.drawerTab = b.dataset.tab; renderDrawer(); }));
 $("tabs").addEventListener("keydown", e => {
