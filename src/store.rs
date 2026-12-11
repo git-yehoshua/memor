@@ -6,12 +6,13 @@
 //! needs no system SQLite.
 
 use crate::exclude::{ExcludeSet, SkippedCounts, walk_vault};
-use crate::markdown::{chunk_note, extract_links};
+use crate::markdown::{chunk_note, extract_links_with};
 use crate::model::{Chunk, Note, RevisionOrigin, Tombstone, sha256_hex};
 use crate::vault::Vault;
 use anyhow::{Context, Result, anyhow, bail};
 use chrono::Utc;
 use rusqlite::{Connection, params};
+use std::collections::{HashMap, HashSet};
 use std::fmt;
 use std::path::Path;
 use std::time::Duration;
@@ -64,6 +65,54 @@ impl NotesSort {
 
 /// `meta` key holding [`CHUNKER_VERSION`] for the chunks in this DB.
 pub const CHUNKER_VERSION_KEY: &str = "chunker_version";
+
+/// Unique title/alias → note path index for resolving `[[Note Title]]` wiki
+/// links. Ambiguous terms are dropped rather than guessed.
+struct TitleAliasIndex {
+    term_to_path: HashMap<String, String>,
+    paths: HashSet<String>,
+}
+
+impl TitleAliasIndex {
+    fn normalize(raw: &str) -> String {
+        raw.split_whitespace()
+            .collect::<Vec<_>>()
+            .join(" ")
+            .to_ascii_lowercase()
+    }
+
+    fn resolve(&self, raw: &str) -> Option<String> {
+        let raw = raw.split('#').next().unwrap_or("").trim();
+        if raw.is_empty() {
+            return None;
+        }
+        if self.paths.contains(raw) {
+            return Some(raw.to_string());
+        }
+        let with_md = format!("{raw}.md");
+        if self.paths.contains(&with_md) {
+            return Some(with_md);
+        }
+        self.term_to_path.get(&Self::normalize(raw)).cloned()
+    }
+
+    fn add_term(map: &mut HashMap<String, Option<String>>, raw: &str, path: &str) {
+        let term = Self::normalize(raw);
+        if term.is_empty() {
+            return;
+        }
+        match map.get_mut(&term) {
+            None => {
+                map.insert(term, Some(path.to_string()));
+            }
+            Some(slot) => {
+                if slot.as_deref() != Some(path) {
+                    *slot = None; // ambiguous: never guess
+                }
+            }
+        }
+    }
+}
 
 impl Store {
     pub fn open(vault: &Vault) -> Result<Self> {
@@ -408,6 +457,9 @@ impl Store {
         // above completed (or scan already bailed), so this never runs on an
         // incomplete enumeration.
         let excluded_purged = self.purge_excluded(&excludes)?;
+        // Re-resolve every live note's links against the now-complete note set
+        // so `[[Note Title]]` targets added later in this scan still resolve.
+        self.relink_all()?;
         let chunk_count = self.count_chunks()?;
         Ok(ScanReport {
             changed: note_count,
@@ -535,7 +587,8 @@ impl Store {
     ) -> Result<()> {
         let chunks: Vec<Chunk> = chunk_note(*note_id, *rev_id, text, 1200);
         let note_dir = rel.rsplit_once('/').map(|(d, _)| d).unwrap_or("");
-        let links = extract_links(note_dir, text);
+        let index = self.title_alias_index()?;
+        let links = extract_links_with(note_dir, text, &|raw| index.resolve(raw));
         let tx = self.write_tx()?;
         // Drop stale vectors before their chunk rows disappear (no-op without embed).
         Self::remove_note_vectors_tx(&tx, &note_id.to_string())?;
@@ -618,7 +671,6 @@ impl Store {
         let snapshot = self.snapshot_db()?;
         let mut out = self.scan_with_excludes(extra, verbose)?;
         out.rechunked = self.rechunk_drifted()?;
-        self.relink_all()?;
         self.purge_orphan_vectors()?;
         self.set_meta(CHUNKER_VERSION_KEY, CHUNKER_VERSION)?;
         self.audit(
@@ -748,6 +800,7 @@ impl Store {
             .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?
             .collect::<std::result::Result<Vec<_>, _>>()?;
         let excludes = ExcludeSet::load(&self.vault_root, &[]);
+        let index = self.title_alias_index()?;
         let mut prepared: Vec<(String, Vec<String>)> = Vec::with_capacity(live.len());
         for (id, rel) in live {
             if excludes.matches_rel(&rel) {
@@ -762,7 +815,10 @@ impl Store {
             };
             let text = String::from_utf8_lossy(&bytes).to_string();
             let note_dir = rel.rsplit_once('/').map(|(d, _)| d).unwrap_or("");
-            prepared.push((id, crate::markdown::extract_links(note_dir, &text)));
+            prepared.push((
+                id,
+                extract_links_with(note_dir, &text, &|raw| index.resolve(raw)),
+            ));
         }
         let tx = self.write_tx()?;
         for (id, links) in &prepared {
@@ -776,6 +832,39 @@ impl Store {
         }
         tx.commit()?;
         Ok(prepared.len())
+    }
+
+    /// Build the unique title/alias resolution index from live notes.
+    fn title_alias_index(&self) -> Result<TitleAliasIndex> {
+        let notes: Vec<(String, String)> = self
+            .conn
+            .prepare("SELECT path, title FROM notes WHERE deleted = 0")?
+            .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?
+            .collect::<std::result::Result<Vec<_>, _>>()?;
+        let mut paths = HashSet::with_capacity(notes.len());
+        let mut candidates: HashMap<String, Option<String>> = HashMap::new();
+        for (path, title) in &notes {
+            paths.insert(path.clone());
+            TitleAliasIndex::add_term(&mut candidates, title, path);
+        }
+        let aliases: Vec<(String, String)> = self
+            .conn
+            .prepare(
+                "SELECT n.path, a.alias FROM aliases a JOIN notes n ON n.id = a.note_id WHERE n.deleted = 0",
+            )?
+            .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?
+            .collect::<std::result::Result<Vec<_>, _>>()?;
+        for (path, alias) in &aliases {
+            TitleAliasIndex::add_term(&mut candidates, alias, path);
+        }
+        let term_to_path = candidates
+            .into_iter()
+            .filter_map(|(term, slot)| slot.map(|path| (term, path)))
+            .collect();
+        Ok(TitleAliasIndex {
+            term_to_path,
+            paths,
+        })
     }
 
     /// Delete vector rows with no live chunk (orphans from pre-fix rebuilds
@@ -3706,6 +3795,66 @@ mod tests {
         let bl = store.backlinks("b.md").unwrap();
         assert_eq!(bl.len(), 1);
         assert_eq!(bl[0].path, "a.md");
+    }
+
+    fn link_dests(store: &Store, src_path: &str) -> Vec<String> {
+        store
+            .conn
+            .prepare(
+                "SELECT l.dest_path FROM links l JOIN notes n ON n.id = l.src_note WHERE n.path = ?1 ORDER BY l.dest_path",
+            )
+            .unwrap()
+            .query_map(params![src_path], |r| r.get(0))
+            .unwrap()
+            .collect::<std::result::Result<Vec<_>, _>>()
+            .unwrap()
+    }
+
+    #[test]
+    fn wiki_links_resolve_by_unique_title_and_alias() {
+        let (_tmp, mut store) = test_store("vault-wiki-title");
+        store
+            .create_note(
+                "notes/b.md",
+                "---\naliases: [Beta Alias]\n---\n\n# Beta Note Long\n",
+            )
+            .unwrap();
+        store
+            .create_note(
+                "notes/a.md",
+                "# A\n\n[[Beta Note Long]] and [[Beta Alias]]\n",
+            )
+            .unwrap();
+        assert_eq!(link_dests(&store, "notes/a.md"), vec!["notes/b.md"]);
+    }
+
+    #[test]
+    fn ambiguous_wiki_title_is_not_guessed() {
+        let (_tmp, mut store) = test_store("vault-wiki-ambiguous");
+        store
+            .create_note("notes/b1.md", "# Dup Title Long\n")
+            .unwrap();
+        store
+            .create_note("notes/b2.md", "# Dup Title Long\n")
+            .unwrap();
+        store
+            .create_note("notes/a.md", "# A\n\n[[Dup Title Long]]\n")
+            .unwrap();
+        assert!(link_dests(&store, "notes/a.md").is_empty());
+    }
+
+    #[test]
+    fn scan_relinks_when_title_target_appears_later() {
+        let (_tmp, mut store) = test_store("vault-wiki-later");
+        store
+            .create_note("notes/a.md", "# A\n\n[[Later Note Long]]\n")
+            .unwrap();
+        assert!(link_dests(&store, "notes/a.md").is_empty());
+        store
+            .create_note("notes/later.md", "# Later Note Long\n")
+            .unwrap();
+        store.scan().unwrap();
+        assert_eq!(link_dests(&store, "notes/a.md"), vec!["notes/later.md"]);
     }
 
     #[test]

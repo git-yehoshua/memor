@@ -328,6 +328,17 @@ pub fn chunk_note(note_id: Uuid, revision_id: Uuid, text: &str, max_chars: usize
 /// `[[target]]` wiki-style links. Returns paths normalized to vault-relative
 /// posix form, resolved against `note_dir` (the containing directory, "" for root).
 pub fn extract_links(note_dir: &str, text: &str) -> Vec<String> {
+    extract_links_with(note_dir, text, &|_| None)
+}
+
+/// Like [`extract_links`], but unresolved wiki targets (e.g. `[[Note Title]]`)
+/// are passed to `resolve`, which returns a vault-relative path or `None`.
+/// Markdown links must still point at a `.md` file: non-note assets are never
+/// resolved as notes.
+pub fn extract_links_with<F>(note_dir: &str, text: &str, resolve: &F) -> Vec<String>
+where
+    F: Fn(&str) -> Option<String>,
+{
     let mut out: Vec<String> = Vec::new();
 
     let mut options = Options::empty();
@@ -353,6 +364,8 @@ pub fn extract_links(note_dir: &str, text: &str) -> Vec<String> {
                 let inner = text[i + 2..i + 2 + end].trim();
                 let target = inner.split('|').next().unwrap_or("").trim();
                 if let Some(p) = normalize_link_target(note_dir, target) {
+                    out.push(p);
+                } else if let Some(p) = resolve(target) {
                     out.push(p);
                 }
                 i += 2 + end + 2;
@@ -813,6 +826,23 @@ mod tests {
             links,
             vec!["notes/a.md".to_string(), "notes/b.md".to_string()]
         );
+    }
+
+    #[test]
+    fn resolves_wiki_titles_via_resolver() {
+        let links = extract_links_with("notes", "[[Beta Note]] and [x](asset.png)", &|raw| {
+            if raw.eq_ignore_ascii_case("Beta Note") {
+                Some("notes/beta.md".to_string())
+            } else {
+                None
+            }
+        });
+        assert_eq!(links, vec!["notes/beta.md".to_string()]);
+    }
+
+    #[test]
+    fn wiki_titles_are_ignored_without_resolver() {
+        assert!(extract_links("notes", "[[Beta Note]]").is_empty());
     }
 
     #[test]
