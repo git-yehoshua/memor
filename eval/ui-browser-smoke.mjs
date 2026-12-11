@@ -67,6 +67,17 @@ async function main() {
   check("graph renders nodes", initial.hasSvg && initial.nodes > 0, JSON.stringify(initial));
   check("sidebar status populated", /\d+ notes/.test(initial.status || ""), initial.status);
 
+  await send("Emulation.setDeviceMetricsOverride", { width: 1280, height: 800, deviceScaleFactor: 1, mobile: false });
+  await sleep(300);
+  const wide = await evalJs("({sidebar:getComputedStyle(document.querySelector('.sidebar')).width,folders:getComputedStyle(document.getElementById('folders')).display})");
+  check("desktop sidebar is wide", parseFloat(wide.sidebar) >= 200 && wide.folders !== "none", JSON.stringify(wide));
+  await send("Emulation.setDeviceMetricsOverride", { width: 700, height: 800, deviceScaleFactor: 1, mobile: false });
+  await sleep(300);
+  const narrow = await evalJs("({sidebar:getComputedStyle(document.querySelector('.sidebar')).width,folders:getComputedStyle(document.getElementById('folders')).display})");
+  check("narrow layout collapses to rail", parseFloat(narrow.sidebar) <= 70 && narrow.folders === "none", JSON.stringify(narrow));
+  await send("Emulation.setDeviceMetricsOverride", { width: 1280, height: 800, deviceScaleFactor: 1, mobile: false });
+  await sleep(200);
+
   const a11y = await evalJs("({tabRoles:document.querySelectorAll('#tabs [role=\"tab\"]').length,roving:document.querySelectorAll('.gnode[tabindex=\"0\"]').length,nodes:document.querySelectorAll('.gnode').length})");
   check("drawer exposes tab roles", a11y.tabRoles === 4, JSON.stringify(a11y));
   check("graph uses one roving tab stop", a11y.roving === 1 && a11y.nodes > 1, JSON.stringify(a11y));
