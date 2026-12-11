@@ -237,7 +237,10 @@ button { cursor: pointer; }
   stroke: var(--stage-bg);
   stroke-width: 3px;
 }
-.gnode:hover text, .gnode.sel text, .gnode.hit text, .gnode.flt text { opacity: 1; }
+.gnode:hover text, .gnode.sel text, .gnode.hit text, .gnode.flt text,
+.gnode:focus-visible text { opacity: 1; }
+.gnode:focus { outline: none; }
+.gnode:focus-visible circle { stroke: var(--gold); stroke-width: 2.5; }
 .gnode.dim { opacity: .2; }
 .gnode.hit circle { stroke: var(--gold); stroke-width: 2.5; }
 .gnode.sel circle { stroke: #f2f2ef; stroke-width: 2.5; }
@@ -375,17 +378,17 @@ table.grid tbody tr:hover { background: rgba(0,0,0,.04); }
   <main class="stage" id="stage"></main>
 </div>
 
-<aside class="drawer" id="drawer" aria-label="Detail">
+<aside class="drawer" id="drawer" aria-label="Note detail">
   <div class="drawer-head">
-    <div class="tabs" id="tabs">
-      <button data-tab="evidence">Evidence</button>
-      <button data-tab="note">Note</button>
-      <button data-tab="links">Links</button>
-      <button data-tab="info">Info</button>
+    <div class="tabs" id="tabs" role="tablist" aria-label="Note detail">
+      <button role="tab" id="tab-evidence" data-tab="evidence" aria-controls="drawerBody">Evidence</button>
+      <button role="tab" id="tab-note" data-tab="note" aria-controls="drawerBody">Note</button>
+      <button role="tab" id="tab-links" data-tab="links" aria-controls="drawerBody">Links</button>
+      <button role="tab" id="tab-info" data-tab="info" aria-controls="drawerBody">Info</button>
     </div>
-    <button class="drawer-close" id="drawerClose" aria-label="Close">&times;</button>
+    <button class="drawer-close" id="drawerClose" aria-label="Close note detail">&times;</button>
   </div>
-  <div class="drawer-body" id="drawerBody"></div>
+  <div class="drawer-body" id="drawerBody" role="tabpanel" tabindex="0"></div>
 </aside>
 
 <script>
@@ -407,6 +410,7 @@ const state = {
   scope: "both",
   filters: { folder: null, orphan: false, stale: false, conflict: false },
   searchError: "",
+  lastFocus: null,
   dd: { items: [], active: -1 },
 };
 let staticEdges = [];
@@ -617,13 +621,13 @@ function buildGraphSvg() {
   }
 
   let nodeSvg = "";
-  for (const n of g.nodes) {
+  g.nodes.forEach((n, i) => {
     const label = n.title || n.path;
     nodeSvg += `<g class="gnode" data-id="${escapeHtml(n.id)}" data-path="${escapeHtml(n.path)}" ` +
-      `transform="translate(${n.x} ${n.y})" tabindex="0" role="button" aria-label="${escapeHtml(label)}">` +
+      `transform="translate(${n.x} ${n.y})" tabindex="${i === 0 ? "0" : "-1"}" role="button" aria-label="${escapeHtml(label)}">` +
       `<circle r="5" fill="${folderColorStrong(n.folder)}"></circle>` +
       `<text x="8" y="3">${escapeHtml(label)}</text></g>`;
-  }
+  });
 
   $("graphWrap").innerHTML =
     `<svg id="graphSvg" viewBox="0 0 1000 700" preserveAspectRatio="xMidYMid meet">` +
@@ -640,7 +644,19 @@ function buildGraphSvg() {
     };
     el.addEventListener("click", openIt);
     el.addEventListener("keydown", ev => {
-      if (ev.key === "Enter" || ev.key === " ") { ev.preventDefault(); openIt(); }
+      if (ev.key === "Enter" || ev.key === " ") { ev.preventDefault(); openIt(); return; }
+      const dir = ev.key === "ArrowRight" || ev.key === "ArrowDown" ? 1
+        : ev.key === "ArrowLeft" || ev.key === "ArrowUp" ? -1 : 0;
+      if (!dir && ev.key !== "Home" && ev.key !== "End") return;
+      ev.preventDefault();
+      const list = [...svg.querySelectorAll(".gnode")];
+      const idx = list.indexOf(el);
+      const ni = ev.key === "Home" ? 0
+        : ev.key === "End" ? list.length - 1
+        : (idx + dir + list.length) % list.length;
+      list.forEach(n => n.setAttribute("tabindex", "-1"));
+      list[ni].setAttribute("tabindex", "0");
+      list[ni].focus();
     });
     el.addEventListener("mouseenter", () => setFocus(el.dataset.id, true));
     el.addEventListener("mouseleave", () => setFocus(el.dataset.id, false));
@@ -690,6 +706,9 @@ function applyGraphState() {
   let selId = null;
   if (selPath) {
     for (const n of state.graph.nodes) if (n.path === selPath) { selId = n.id; break; }
+  }
+  if (selId) {
+    for (const [id, el] of els.nodeEls) el.setAttribute("tabindex", id === selId ? "0" : "-1");
   }
   let visible = null;
   if (hits.size && state.scope !== "all") {
@@ -855,13 +874,30 @@ function renderHealthView() {
 /* Drawer */
 function openDrawer(tab) {
   if (tab) state.drawerTab = tab;
-  $("drawer").classList.add("open");
+  const drawer = $("drawer");
+  if (!drawer.classList.contains("open")) state.lastFocus = document.activeElement;
+  drawer.classList.add("open");
   renderDrawer();
+  const active = document.querySelector('#tabs [aria-selected="true"]');
+  if (active) active.focus();
 }
-function closeDrawer() { $("drawer").classList.remove("open"); }
+function closeDrawer() {
+  $("drawer").classList.remove("open");
+  if (state.lastFocus && typeof state.lastFocus.focus === "function") {
+    try { state.lastFocus.focus(); } catch {}
+  }
+  state.lastFocus = null;
+}
 function renderDrawer() {
-  document.querySelectorAll("#tabs button").forEach(b =>
-    b.classList.toggle("active", b.dataset.tab === state.drawerTab));
+  const tabs = [...document.querySelectorAll("#tabs button")];
+  tabs.forEach(b => {
+    const active = b.dataset.tab === state.drawerTab;
+    b.classList.toggle("active", active);
+    b.setAttribute("aria-selected", active ? "true" : "false");
+    b.tabIndex = active ? 0 : -1;
+  });
+  const activeTab = tabs.find(b => b.dataset.tab === state.drawerTab);
+  if (activeTab) $("drawerBody").setAttribute("aria-labelledby", activeTab.id);
   const body = $("drawerBody");
   if (state.drawerTab === "evidence") return renderEvidence(body);
   if (state.drawerTab === "note") return renderNote(body);
@@ -1079,6 +1115,29 @@ $("modeToggle").addEventListener("click", () => {
 $("drawerClose").addEventListener("click", closeDrawer);
 document.querySelectorAll("#tabs button").forEach(b =>
   b.addEventListener("click", () => { state.drawerTab = b.dataset.tab; renderDrawer(); }));
+$("tabs").addEventListener("keydown", e => {
+  const tabs = [...document.querySelectorAll("#tabs button")];
+  const idx = tabs.findIndex(b => b.dataset.tab === state.drawerTab);
+  let ni;
+  if (e.key === "ArrowRight") ni = (idx + 1) % tabs.length;
+  else if (e.key === "ArrowLeft") ni = (idx - 1 + tabs.length) % tabs.length;
+  else if (e.key === "Home") ni = 0;
+  else if (e.key === "End") ni = tabs.length - 1;
+  else return;
+  e.preventDefault();
+  state.drawerTab = tabs[ni].dataset.tab;
+  renderDrawer();
+  document.querySelector('#tabs [aria-selected="true"]').focus();
+});
+$("drawer").addEventListener("keydown", e => {
+  if (e.key !== "Tab") return;
+  const focusables = [...$("drawer").querySelectorAll('button:not([tabindex="-1"]), [tabindex]:not([tabindex="-1"])')]
+    .filter(el => el.getClientRects().length > 0);
+  if (!focusables.length) return;
+  const first = focusables[0], last = focusables[focusables.length - 1];
+  if (e.shiftKey && document.activeElement === first) { e.preventDefault(); last.focus(); }
+  else if (!e.shiftKey && document.activeElement === last) { e.preventDefault(); first.focus(); }
+});
 document.querySelectorAll("#views button").forEach(b =>
   b.addEventListener("click", () => setView(b.dataset.view)));
 

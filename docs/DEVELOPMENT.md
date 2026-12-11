@@ -97,8 +97,11 @@ Rust from the note/link structure (sorted by note id, cached by a structure
 hash), so positions are stable across reloads and resizes; link curves are
 seeded per note pair. Graph filters: click a sidebar folder to restrict the
 graph, and toggle Orphans/Stale/Conflicts in the stage head; filters combine
-with the search scope. No canvas/WebGL. Editing stays in the CLI / guarded
-MCP tools.
+with the search scope. No canvas/WebGL. Accessibility: drawer tabs are a
+`tablist` with arrow-key navigation and one selected tab, the drawer traps
+Tab and restores focus on close, and graph nodes use a single roving tab
+stop navigable with arrow keys / Home / End. Editing stays in the CLI /
+guarded MCP tools.
 
 ## CLI reference
 

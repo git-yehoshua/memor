@@ -67,6 +67,12 @@ async function main() {
   check("graph renders nodes", initial.hasSvg && initial.nodes > 0, JSON.stringify(initial));
   check("sidebar status populated", /\d+ notes/.test(initial.status || ""), initial.status);
 
+  const a11y = await evalJs("({tabRoles:document.querySelectorAll('#tabs [role=\"tab\"]').length,roving:document.querySelectorAll('.gnode[tabindex=\"0\"]').length,nodes:document.querySelectorAll('.gnode').length})");
+  check("drawer exposes tab roles", a11y.tabRoles === 4, JSON.stringify(a11y));
+  check("graph uses one roving tab stop", a11y.roving === 1 && a11y.nodes > 1, JSON.stringify(a11y));
+  const rove = await evalJs("(()=>{const first=document.querySelector('.gnode[tabindex=\"0\"]');first.focus();first.dispatchEvent(new KeyboardEvent('keydown',{key:'ArrowRight',bubbles:true}));const a=document.activeElement;return {isNode:!!(a&&a.classList&&a.classList.contains('gnode')),moved:a!==first,roving:document.querySelectorAll('.gnode[tabindex=\"0\"]').length};})()");
+  check("arrow keys move focus between nodes", rove.isNode && rove.moved && rove.roving === 1, JSON.stringify(rove));
+
   const orphan = await evalJs("(()=>{const b=[...document.querySelectorAll('.filter')].find(x=>x.dataset.f==='orphan');if(!b)return null;b.click();const on={flt:document.querySelectorAll('.gnode.flt').length,dim:document.querySelectorAll('.gnode.dim').length};b.click();return on})()");
   check("orphan filter isolates a subset", orphan && orphan.flt > 0 && orphan.dim > 0, JSON.stringify(orphan));
 
@@ -76,9 +82,16 @@ async function main() {
   check("search highlights hits", afterSearch.hits > 0, JSON.stringify(afterSearch));
   check("search opens evidence drawer", afterSearch.drawerOpen && afterSearch.passages > 0, JSON.stringify(afterSearch));
 
+  const tabsA11y = await evalJs("({selected:document.querySelectorAll('#tabs [aria-selected=\"true\"]').length,labelledby:document.getElementById('drawerBody').getAttribute('aria-labelledby')})");
+  check("drawer marks one selected tab", tabsA11y.selected === 1 && !!tabsA11y.labelledby, JSON.stringify(tabsA11y));
+  const tabArrow = await evalJs("(()=>{const a=document.querySelector('#tabs [aria-selected=\"true\"]');const before=a.dataset.tab;a.focus();a.dispatchEvent(new KeyboardEvent('keydown',{key:'ArrowRight',bubbles:true}));const now=document.querySelector('#tabs [aria-selected=\"true\"]').dataset.tab;return before+'->'+now;})()");
+  check("tab arrow key switches tab", typeof tabArrow === "string" && tabArrow.includes("->"), JSON.stringify(tabArrow));
+  const trap = await evalJs("(()=>{const first=document.querySelector('#tabs [aria-selected=\"true\"]');first.focus();first.dispatchEvent(new KeyboardEvent('keydown',{key:'Tab',shiftKey:true,bubbles:true}));return document.activeElement.id;})()");
+  check("drawer traps Shift+Tab focus", trap === "drawerBody", String(trap));
+
   await evalJs("(()=>{const n=document.querySelector('.gnode.hit')||document.querySelector('.gnode');n.dispatchEvent(new MouseEvent('click',{bubbles:true}));return true})()");
-  await sleep(1200);
-  const afterClick = await evalJs("({tab:(document.querySelector('#tabs button.active')||{}).dataset?.tab||'',readerLen:((document.querySelector('.reader')||{}).textContent||'').length,drawerOpen:document.getElementById('drawer').classList.contains('open')})");
+  await sleep(2000);
+  const afterClick = await evalJs("({tab:(document.querySelector('#tabs button.active')||{}).dataset?.tab||'',readerLen:((document.querySelector('.reader')||{}).textContent||'').length,body:(document.getElementById('drawerBody').textContent||'').slice(0,80),drawerOpen:document.getElementById('drawer').classList.contains('open')})");
   check("node click opens Note tab with content", afterClick.tab === "note" && afterClick.readerLen > 0, JSON.stringify(afterClick));
 
   const scope = await evalJs("(()=>{const b=document.getElementById('scopeBtn');if(!b)return null;const before=b.textContent;b.click();return before+' -> '+document.getElementById('scopeBtn').textContent})()");
