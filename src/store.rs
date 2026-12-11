@@ -1320,19 +1320,42 @@ impl Store {
         Ok(note)
     }
 
-    /// Notes linking to `rel` (backlinks), live notes only.
+    /// Notes linking to `rel` (backlinks), live notes only. Tolerates rows
+    /// written by older indexers that resolved `[[notes/x.md]]` from inside
+    /// `notes/` as `notes/notes/x.md` (see `graph::resolve_dest`).
     pub fn backlinks(&self, rel: &str) -> Result<Vec<Backlink>> {
         let mut stmt = self.conn.prepare(
-            "SELECT n.path, n.title FROM links l JOIN notes n ON n.id = l.src_note WHERE l.dest_path = ?1 AND n.deleted = 0 ORDER BY n.path",
+            "SELECT n.path, n.title, l.dest_path FROM links l JOIN notes n ON n.id = l.src_note WHERE n.deleted = 0 ORDER BY n.path",
         )?;
-        let rows = stmt.query_map(params![rel], |r| {
-            Ok(Backlink {
-                path: r.get(0)?,
-                title: r.get(1)?,
-            })
+        let rows = stmt.query_map([], |r| {
+            Ok((
+                r.get::<_, String>(0)?,
+                r.get::<_, String>(1)?,
+                r.get::<_, String>(2)?,
+            ))
         })?;
+        let mut out: Vec<Backlink> = Vec::new();
+        for row in rows {
+            let (path, title, dest) = row?;
+            if dest == rel || legacy_dest_matches(&path, &dest, rel) {
+                out.push(Backlink { path, title });
+            }
+        }
+        out.sort_by(|a, b| a.path.cmp(&b.path));
+        out.dedup_by(|a, b| a.path == b.path);
+        Ok(out)
+    }
+
+    /// All link edges from live source notes: `(src_note_id, dest_path)`.
+    /// The read-only graph view resolves `dest_path` against live note paths
+    /// and drops dangling targets. No new storage — reads the `links` table.
+    pub fn all_links(&self) -> Result<Vec<(String, String)>> {
+        let mut stmt = self.conn.prepare(
+            "SELECT l.src_note, l.dest_path FROM links l JOIN notes s ON s.id = l.src_note WHERE s.deleted = 0",
+        )?;
+        let rows = stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?;
         rows.collect::<std::result::Result<Vec<_>, _>>()
-            .context("backlinks")
+            .context("all_links")
     }
 
     /// Janitor merge/dedupe proposal (read-only): title twins + byte-identical
@@ -1987,6 +2010,18 @@ impl std::error::Error for Conflict {}
 pub struct Backlink {
     pub path: String,
     pub title: String,
+}
+
+/// True when `dest` is `rel` after undoing a doubled source-directory prefix
+/// (legacy index output). Kept in sync with `graph::resolve_dest`.
+fn legacy_dest_matches(src_path: &str, dest: &str, rel: &str) -> bool {
+    let src_dir = src_path.rsplit_once('/').map(|(d, _)| d).unwrap_or("");
+    if src_dir.is_empty() {
+        return false;
+    }
+    dest.strip_prefix(src_dir)
+        .and_then(|r| r.strip_prefix('/'))
+        .is_some_and(|rest| rest == rel)
 }
 
 #[derive(Debug, Clone, serde::Serialize)]
@@ -3581,6 +3616,29 @@ mod tests {
         let bl = store.backlinks("b.md").unwrap();
         assert_eq!(bl.len(), 1);
         assert_eq!(bl[0].path, "a.md");
+    }
+
+    #[test]
+    fn backlinks_tolerate_legacy_double_prefix() {
+        let (_tmp, mut store) = test_store("vault_legacy_links");
+        store.create_note("notes/b.md", "# B\n").unwrap();
+        store.create_note("notes/a.md", "# A\n").unwrap();
+        let a_id: String = store
+            .conn
+            .query_row("SELECT id FROM notes WHERE path = 'notes/a.md'", [], |r| {
+                r.get(0)
+            })
+            .unwrap();
+        store
+            .conn
+            .execute(
+                "INSERT INTO links (src_note, dest_path) VALUES (?1, ?2)",
+                params![a_id, "notes/notes/b.md"],
+            )
+            .unwrap();
+        let bl = store.backlinks("notes/b.md").unwrap();
+        assert_eq!(bl.len(), 1);
+        assert_eq!(bl[0].path, "notes/a.md");
     }
 
     #[cfg(feature = "embed")]

@@ -58,6 +58,17 @@ Output: `eval/meta-results.json` + table. Per task: task_type, vault
 notes/chunks/DB bytes, tool calls + params, wall ms, output chars +
 approx tokens (chars/4), correct?, ideal 1-2-call recipe.
 
+## Web UI smokes
+
+- `eval/http-smoke.ps1` (CI) also asserts the read-only UI shell, the
+  `/api/graph` node/edge shape, in-viewbox positions, stability across calls,
+  and that the status note count matches graph nodes.
+- `eval/ui-browser-smoke.ps1` (opt-in, Windows) drives real headless
+  Chrome/Edge over the DevTools Protocol: graph render, orphan filter, search
+  highlighting + Evidence drawer, node -> Note tab, scope cycle, Escape, and
+  zero console errors. It skips cleanly (exit 0) when Chrome/Edge, Node, or a
+  built/scanned fixture are unavailable.
+
 Current baseline (`eval/vault`, 29 notes): recency-01 1 call ~33 toks
 (vs 52k-token dump in retro #1), timeline/backlinks/dilemma 1 call each,
 enumeration 2 calls. Correct = checks pass AND within max_tool_calls.

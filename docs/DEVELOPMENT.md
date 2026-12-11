@@ -86,9 +86,19 @@ cargo run -p memor --bin memor -- --vault ./vault serve
 
 Loopback-only by default (non-loopback needs `--allow-remote` plus `--token`),
 Origin-header validation, optional bearer token, 1 MiB request cap, bounded outputs.
-The UI is read-only (search + read + list/backlinks/audit) and reuses the same
-`Store` calls as the CLI; JSON at `/api/search`, `/api/read`, `/api/list`,
-`/api/backlinks`, `/api/audit`, `/api/status`.
+The UI is read-only and reuses the same `Store` calls as the CLI; JSON at
+`/api/search`, `/api/read`, `/api/read-section`, `/api/list`,
+`/api/backlinks`, `/api/audit`, `/api/status`, `/api/graph`. It is a single
+dependency-free `src/ui.html`: left sidebar (Graph/Notes/Audit/Health),
+centered search with a suggestion dropdown (`Ctrl K` or `/`), a right
+overlay drawer (Evidence, Note, Links, Info), and a dark SVG + CSS graph
+stage. `/api/graph` computes a deterministic Fruchterman–Reingold layout in
+Rust from the note/link structure (sorted by note id, cached by a structure
+hash), so positions are stable across reloads and resizes; link curves are
+seeded per note pair. Graph filters: click a sidebar folder to restrict the
+graph, and toggle Orphans/Stale/Conflicts in the stage head; filters combine
+with the search scope. No canvas/WebGL. Editing stays in the CLI / guarded
+MCP tools.
 
 ## CLI reference
 

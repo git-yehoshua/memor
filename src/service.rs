@@ -158,6 +158,10 @@ const UI_HTML: &str = include_str!("ui.html");
 #[derive(Clone)]
 struct UiState {
     root: std::path::PathBuf,
+    /// Layout cache keyed by `graph::structure_hash`; recomputed only when the
+    /// note set or link structure changes. Deterministic, so a cold cache
+    /// reproduces the same positions.
+    graph_cache: std::sync::Arc<std::sync::Mutex<Option<(u64, crate::graph::Graph)>>>,
 }
 
 async fn ui_index() -> axum::response::Html<&'static str> {
@@ -398,6 +402,37 @@ async fn api_audit(
     .map(axum::Json)
 }
 
+async fn api_graph(
+    axum::extract::State(state): axum::extract::State<UiState>,
+) -> Result<axum::Json<serde_json::Value>, (axum::http::StatusCode, String)> {
+    let root = state.root;
+    let cache = state.graph_cache;
+    tokio::task::spawn_blocking(move || {
+        let v = crate::vault::Vault::open_existing(&root).map_err(ui_err)?;
+        let s = crate::store::Store::open_existing(&v).map_err(ui_err)?;
+        let notes = s
+            .list_notes_sorted(100_000, crate::store::NotesSort::Path)
+            .map_err(ui_err)?;
+        let links = s.all_links().map_err(ui_err)?;
+        let hash = crate::graph::structure_hash(&notes, &links);
+        if let Ok(guard) = cache.lock() {
+            if let Some((cached_hash, graph)) = guard.as_ref() {
+                if *cached_hash == hash {
+                    return serde_json::to_value(graph).map_err(ui_err);
+                }
+            }
+        }
+        let graph = crate::graph::build(&notes, &links);
+        if let Ok(mut guard) = cache.lock() {
+            *guard = Some((hash, graph.clone()));
+        }
+        serde_json::to_value(&graph).map_err(ui_err)
+    })
+    .await
+    .map_err(ui_err)?
+    .map(axum::Json)
+}
+
 /// Run the persistent MCP service until Ctrl-C.
 pub async fn serve_http(root: std::path::PathBuf, cfg: &ServeConfig) -> Result<()> {
     let addr = resolve_bind_addr(cfg)?;
@@ -437,7 +472,10 @@ pub async fn serve_http(root: std::path::PathBuf, cfg: &ServeConfig) -> Result<(
     let auth = Arc::new(AuthState {
         token: cfg.token.clone(),
     });
-    let ui = UiState { root: root.clone() };
+    let ui = UiState {
+        root: root.clone(),
+        graph_cache: Default::default(),
+    };
     let app = axum::Router::new()
         .route("/", axum::routing::get(ui_index))
         .route("/api/status", axum::routing::get(api_status))
@@ -447,6 +485,7 @@ pub async fn serve_http(root: std::path::PathBuf, cfg: &ServeConfig) -> Result<(
         .route("/api/list", axum::routing::get(api_list))
         .route("/api/backlinks", axum::routing::get(api_backlinks))
         .route("/api/audit", axum::routing::get(api_audit))
+        .route("/api/graph", axum::routing::get(api_graph))
         .route_service("/mcp", service)
         .with_state(ui)
         .layer(axum::middleware::from_fn_with_state(auth, guard_middleware));

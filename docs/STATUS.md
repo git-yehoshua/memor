@@ -13,8 +13,9 @@ through guarded tools that cannot silently destroy anything. Everything
 below has been executed and verified, not just written.
 
 What it is **not** yet: a polished product. No installer (needs a Rust
-build environment — already set up on this PC), no graphical interface, no
-sync story of its own, tested by hand on Windows only.
+build environment — already set up on this PC), only a read-only web UI
+(no in-app editing), no sync story of its own, tested by hand on Windows
+only.
 
 ## What you can do today
 
@@ -64,6 +65,13 @@ background (auto re-index + incremental embed on every save).
 
 - `memor read <path>`, `memor read-section <path> <heading>`, `memor list`,
   `memor list --deleted`, `memor backlinks <path>`.
+- `memor serve` also serves a read-only local web UI at
+  `http://127.0.0.1:8931/`: sidebar (Graph/Notes/Audit/Health), a dark
+  SVG graph stage (deterministic layout, draw-on edges, search-hit
+  highlighting and fireflies, folder/orphan/stale/conflict filters),
+  centered search with a suggestion dropdown, and a right overlay drawer
+  (Evidence, Note, Links, Info). It reuses the same `Store` calls through
+  `/api/*` and adds no second service.
 - 13 MCP tools expose the same surface to AI agents over stdio
   (`memor mcp`) or HTTP (`memor serve` → `http://127.0.0.1:8931/mcp`).
   Both transports accept `--read-only`: the 6 mutating tools disappear
@@ -109,9 +117,13 @@ background (auto re-index + incremental embed on every save).
   vault; `eval/run.ps1` replays FTS vs vector vs hybrid and checks
   citations and headings.
 - `eval/mcp-smoke.ps1` and `eval/http-smoke.ps1` prove both transports
-  end-to-end against real servers (20 + 19 asserts, all passing —
-  including read-only blocks: 9-tool list, mutators hidden, direct
-  mutator calls rejected with a structured error on each transport).
+  end-to-end against real servers (including read-only blocks: 9-tool list,
+  mutators hidden, direct mutator calls rejected with a structured error on
+  each transport). `http-smoke` also asserts the web UI shell, `/api/graph`
+  node/edge shape, in-viewbox positions, and position stability.
+- `eval/ui-browser-smoke.ps1` is an opt-in headless Chrome/Edge test that
+  drives the real UI (graph render, filters, search highlighting, drawer,
+  scope, Escape, zero console errors); it skips when Chrome/Node are absent.
 - `eval/meta-run.ps1` covers meta task cost (recency/timeline/enumeration/
   backlinks/dilemma): tool calls, output bytes, wall ms per task.
 - `eval/dogfood-log.md` is the running miss log for the next 2–4 weeks.
@@ -124,8 +136,9 @@ background (auto re-index + incremental embed on every save).
 1. **No installer.** Using it on another machine means installing Rust +
    C++ build tools and compiling. (Packaging is designed, on hold per
    your embargo on releases.)
-2. **Terminal + agent only.** No windowed app, no mobile, no web UI.
-   Interaction is `memor ...` commands or talking to OpenCode.
+2. **No editing UI, no windowed app, no mobile.** `memor serve` now offers
+   a read-only local web UI (graph, search, notes, audit, health, reader);
+   all writes stay in the CLI or the guarded MCP tools.
 3. **Single user, one vault at a time.** No logins, sharing, or sync.
    The vault has local git history (your decision: no second copy, no
    cloud) — whole-disk loss is the one unprotected scenario.
@@ -155,7 +168,8 @@ background (auto re-index + incremental embed on every save).
 - Reranking, Tantivy, LanceDB/Qdrant, multilingual embeddings — measured
   triggers not met (current retrieval already scores 34/34).
 - Multi-user auth, SSO, remote hosting — no second user exists.
-- GUI — see "branding and interface" below.
+- Editing GUI / windowed app / mobile — the read-only web UI exists; see
+  "branding and interface" below.
 
 ## Branding and interface: when?
 
@@ -166,15 +180,18 @@ Nothing technical blocks it, and doing it early is good — it forces the
 "what is this for" sentence to be sharp before an interface bakes in
 assumptions.
 
-**Interface should wait for 2–4 weeks of dogfooding.** The interface you
-need depends on how you actually use the vault, which neither of us knows
-yet. The architecture already supports every plausible frontend (CLI +
-MCP + local HTTP API all exist and are tested), so no code will be wasted
-whichever you pick. Candidate directions when the time comes:
+**Update (2026-12-10): the local web UI is the chosen direction; the
+read-only shell and graph are live.** Shipped on top of `memor serve`:
+search, read, list, backlinks, audit, health, and a dark SVG + CSS graph
+stage (deterministic Rust layout via `/api/graph`, seeded curved edges,
+draw-on, search highlighting, fireflies; no canvas/WebGL). Layout v2 is
+locked — left sidebar, centered search, right overlay drawer, light shell
+with a dark graph stage. No in-app editing. The other directions remain
+the longer-term menu:
 
-1. **Local web UI on top of `memor serve`** (recommended when ready) —
-   richest interactions, cross-platform for free, reuses the tested HTTP
-   API. Best if daily use centers on searching/reading/curating.
+1. **Local web UI on top of `memor serve`** (chosen) — richest
+   interactions, cross-platform for free, reuses the tested HTTP API.
+   Read-only slice + graph live.
 2. **Terminal UI in Rust** (e.g. ratatui) — fastest to build, matches the
    CLI's spirit, zero new dependencies for users. Best if you live in
    the terminal.

@@ -388,10 +388,18 @@ fn normalize_link_target(note_dir: &str, raw: &str) -> Option<String> {
     if !no_frag.to_ascii_lowercase().ends_with(".md") {
         return None;
     }
-    // Vault-root-absolute ("/notes/x.md") vs note-relative.
+    // Vault-root-absolute ("/notes/x.md") vs note-relative. A target that
+    // already begins with the note's own directory (`notes/` note linking
+    // `[[notes/x.md]]`) is treated as vault-relative instead of being
+    // prefixed twice.
+    let starts_with_own_dir = !note_dir.is_empty()
+        && no_frag
+            .strip_prefix(note_dir)
+            .and_then(|rest| rest.strip_prefix('/'))
+            .is_some();
     let joined = if let Some(stripped) = no_frag.strip_prefix('/') {
         stripped.to_string()
-    } else if note_dir.is_empty() {
+    } else if note_dir.is_empty() || starts_with_own_dir {
         no_frag.to_string()
     } else {
         format!("{note_dir}/{no_frag}")
@@ -795,6 +803,15 @@ mod tests {
                 "notes/sub/sib.md".to_string(),
                 "notes/top.md".to_string(),
             ]
+        );
+    }
+
+    #[test]
+    fn does_not_double_prefix_own_folder() {
+        let links = extract_links("notes", "[[notes/a.md]] and [[b.md]]");
+        assert_eq!(
+            links,
+            vec!["notes/a.md".to_string(), "notes/b.md".to_string()]
         );
     }
 

@@ -2,7 +2,8 @@
 #
 # Usage: pwsh ./eval/http-smoke.ps1   (from the repo root)
 # Checks: loopback serve boots, initialize handshake (session id), tools/call
-# search returns evidence, evil Origin rejected, non-loopback bind refused.
+# search returns evidence, evil Origin rejected, non-loopback bind refused,
+# and the read-only web UI + /api/graph render valid nodes/edges.
 
 $ErrorActionPreference = "Stop"
 # Repo root resolves from this script's location so the script works
@@ -108,6 +109,33 @@ try {
     $listMsg = RpcData $rList
     $names = @($listMsg.result.tools | ForEach-Object { $_.name })
     Check "normal mode lists 15 tools" ($names.Count -eq 15)
+
+    # 6. Read-only local web UI + deterministic graph endpoint (same process).
+    $uiUrl = "http://127.0.0.1:$port/"
+    $ui = Invoke-WebRequest -Uri $uiUrl -UseBasicParsing
+    Check "UI / serves HTML shell" ($ui.StatusCode -eq 200 -and $ui.Content -match 'id="drawer"' -and $ui.Content -match 'graphSvg')
+    Check "UI has graph filters" ($ui.Content -match 'data-f="orphan"')
+    $g = Invoke-WebRequest -Uri ("${uiUrl}api/graph") -UseBasicParsing
+    $graph = $g.Content | ConvertFrom-Json
+    $nodes = @($graph.nodes)
+    Check "graph returns nodes" ($nodes.Count -ge 20)
+    $badPos = @($nodes | Where-Object { $_.x -lt 0 -or $_.x -gt 1000 -or $_.y -lt 0 -or $_.y -gt 700 })
+    Check "graph positions inside viewbox" ($badPos.Count -eq 0)
+    $ids = @{}
+    foreach ($n in $nodes) { $ids[[string]$n.id] = $true }
+    $badEdge = @($graph.edges | Where-Object { -not $ids.ContainsKey([string]$_.source) -or -not $ids.ContainsKey([string]$_.target) })
+    Check "graph edges resolve to nodes" ($badEdge.Count -eq 0)
+    $g2 = (Invoke-WebRequest -Uri ("${uiUrl}api/graph") -UseBasicParsing).Content | ConvertFrom-Json
+    $nodes2 = @($g2.nodes)
+    $stable = $true
+    for ($i = 0; $i -lt $nodes.Count; $i++) {
+        if ($nodes[$i].id -ne $nodes2[$i].id -or $nodes[$i].x -ne $nodes2[$i].x -or $nodes[$i].y -ne $nodes2[$i].y) {
+            $stable = $false; break
+        }
+    }
+    Check "graph positions stable across calls" $stable
+    $st = (Invoke-WebRequest -Uri ("${uiUrl}api/status") -UseBasicParsing).Content | ConvertFrom-Json
+    Check "UI status note count matches graph" ($st.notes -eq $nodes.Count)
 } finally {
     Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue
 }
