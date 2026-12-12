@@ -144,12 +144,19 @@ instead of failing.
 - `[[Note Title]]` resolves through a unique title/alias index (exact path →
   `path.md` → title/alias); ambiguous terms are skipped, never guessed. Scans
   re-resolve every note's links after the full note set is known.
-- `edges` + `edge_evidence` hold provenance: layer (`explicit`/`lexical`),
-  kind, method, weight/confidence, both endpoint revisions, and mention line
-  spans. Unresolved `.md` targets become ghost nodes.
-- `scan`/`rebuild` recompute the layer wholesale (incremental updates are a
-  follow-up) and `/api/graph` reads it, returning ghost nodes and
-  `layer`/`kind`/`weight`/`confidence`/`method` on each edge.
+- `edges` + `edge_evidence` hold provenance: layer (`explicit`/`lexical`/
+  `semantic`), kind, method, weight/confidence, both endpoint revisions, and
+  mention/evidence spans. Unresolved `.md` targets become ghost nodes.
+- Semantic (embed builds): chunk-level kNN over stored vectors, aggregated to
+  note pairs; CSLS hubness correction; strong = mutual note top-5, weak =
+  one-sided top-3; the best chunk pair is stored as evidence. The model id is
+  recorded in `method` (`semantic-knn:<model>`).
+- `memor graph build` recomputes explicit/lexical (and semantic when built
+  with `--features embed` and vectors exist); `memor graph status` prints
+  per-layer counts. `scan`/`rebuild` recompute the non-semantic layer
+  wholesale; `rebuild` also rebuilds semantic when vectors are present.
+  `/api/graph` reads it and returns ghost nodes plus
+  `layer`/`kind`/`weight`/`confidence`/`method` per edge.
 
 Enumeration caps at 1000 (`--limit` clamps): past it, `list` silently
 truncates — `doctor` warns approaching (800+) and at/over the cap

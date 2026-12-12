@@ -73,9 +73,11 @@ background (auto re-index + incremental embed on every save).
   (Evidence, Note, Links, Info). It reuses the same `Store` calls through
   `/api/*` and adds no second service.
 - The graph is layered (schema v3): explicit links (including
-  `[[Note Title]]` resolved via unique title/alias) and lexical title/alias
-  mentions, stored with provenance in SQLite. Unresolved targets appear as
+  `[[Note Title]]` resolved via unique title/alias), lexical title/alias
+  mentions, and — on embed builds — semantic chunk-kNN edges with CSLS
+  correction, stored with provenance in SQLite. Unresolved targets appear as
   dashed ghost nodes; `/api/graph` returns each edge's layer and confidence.
+  `memor graph build | status` rebuilds/inspects the layer.
 - 13 MCP tools expose the same surface to AI agents over stdio
   (`memor mcp`) or HTTP (`memor serve` → `http://127.0.0.1:8931/mcp`).
   Both transports accept `--read-only`: the 6 mutating tools disappear

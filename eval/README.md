@@ -71,11 +71,24 @@ Run the harness (read-only; needs a schema-3 vault):
 python eval/graph_eval.py --vault "C:\Users\Admin\Documents\Notes"
 ```
 
-It reports `explicit+lexical` and `lexical-only` precision/recall/F1 on
-`related` vs `unrelated`, plus near-duplicate recall (5-gram Jaccard ≥ 0.5).
-No semantic code is involved: this is the bar Step 4 must beat. Current live
-baseline: explicit+lexical 0.00/0.00, lexical-only 0.00/0.00 (none of the
-latent related pairs share a title/alias mention), near-duplicate 9/9.
+It reports `explicit+lexical`, `lexical-only`, `semantic-only`, and
+`semantic+lexical` precision/recall/F1 on `related` vs `unrelated`, plus
+near-duplicate recall (5-gram Jaccard ≥ 0.5).
+
+Build the semantic layer first with an embed build:
+
+```
+memor --vault <vault> graph build
+```
+
+Current live results:
+- explicit+lexical 0.00/0.00, lexical-only 0.00/0.00 (no shared title/alias
+  mentions on the latent pairs)
+- **semantic-only 0.83 precision / 0.50 recall / 0.62 F1** (5 tp, 1 fp, 5 fn)
+- near-duplicate 9/9
+
+Semantic clearly beats lexical-only, so the Step 4 gate passes. Labels remain
+proposed and owner-confirmable.
 
 ## Web UI smokes
 

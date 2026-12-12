@@ -224,6 +224,8 @@ button { cursor: pointer; }
 .gedge.nb { stroke: #5a6572; }
 .gedge.lex { stroke: #4d5560; stroke-width: 1.1; opacity: .85; }
 .gedge.lex.hit { stroke: rgba(184,134,11,.55); }
+.gedge.sem { stroke: #7f8b99; stroke-dasharray: 4 4; stroke-dashoffset: 0; animation: none; opacity: .9; }
+.gedge.sem.hit { stroke: rgba(184,134,11,.5); }
 .gedge.hit { stroke: rgba(184,134,11,.9); stroke-width: 2; }
 .gedge.sel { stroke: #f2f2ef; stroke-width: 2; stroke-dashoffset: 0; animation: none; }
 .gedge.dim { stroke: #2a3038; }
@@ -640,7 +642,9 @@ function buildGraphSvg() {
     const d = `M ${a.x.toFixed(1)} ${a.y.toFixed(1)} Q ${cx.toFixed(1)} ${cy.toFixed(1)} ${b.x.toFixed(1)} ${b.y.toFixed(1)}`;
     const delay = Math.min(1.4, i * 0.045).toFixed(2);
     const lex = e.layer === "lexical";
-    edgeSvg += `<path class="gedge${lex ? " lex" : ""}" data-a="${escapeHtml(a.id)}" data-b="${escapeHtml(b.id)}" data-layer="${escapeHtml(e.layer || "explicit")}" d="${d}" pathLength="1" style="--d:${delay}s"></path>`;
+    const sem = e.layer === "semantic";
+    const pl = sem ? "" : ` pathLength="1"`;
+    edgeSvg += `<path class="gedge${lex ? " lex" : ""}${sem ? " sem" : ""}" data-a="${escapeHtml(a.id)}" data-b="${escapeHtml(b.id)}" data-layer="${escapeHtml(e.layer || "explicit")}" d="${d}"${pl} style="--d:${delay}s"></path>`;
   });
 
   let nodeSvg = "";

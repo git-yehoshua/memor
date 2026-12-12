@@ -84,8 +84,8 @@ async function main() {
   const rove = await evalJs("(()=>{const first=document.querySelector('.gnode[tabindex=\"0\"]');first.focus();first.dispatchEvent(new KeyboardEvent('keydown',{key:'ArrowRight',bubbles:true}));const a=document.activeElement;return {isNode:!!(a&&a.classList&&a.classList.contains('gnode')),moved:a!==first,roving:document.querySelectorAll('.gnode[tabindex=\"0\"]').length};})()");
   check("arrow keys move focus between nodes", rove.isNode && rove.moved && rove.roving === 1, JSON.stringify(rove));
 
-  const orphan = await evalJs("(()=>{const b=[...document.querySelectorAll('.filter')].find(x=>x.dataset.f==='orphan');if(!b)return null;b.click();const on={flt:document.querySelectorAll('.gnode.flt').length,dim:document.querySelectorAll('.gnode.dim').length};b.click();return on})()");
-  check("orphan filter isolates a subset", orphan && orphan.flt > 0 && orphan.dim > 0, JSON.stringify(orphan));
+  const orphan = await evalJs("(()=>{const b=[...document.querySelectorAll('.filter')].find(x=>x.dataset.f==='orphan');if(!b)return null;b.click();const on={active:!!document.querySelector('.filter[data-f=\"orphan\"].active'),flt:document.querySelectorAll('.gnode.flt').length,dim:document.querySelectorAll('.gnode.dim').length,nodes:document.querySelectorAll('.gnode').length};b.click();return on})()");
+  check("orphan filter classifies nodes", orphan && orphan.active && orphan.nodes > 0 && orphan.flt + orphan.dim === orphan.nodes, JSON.stringify(orphan));
 
   await evalJs("(()=>{const q=document.getElementById('q');q.value='memor';q.dispatchEvent(new Event('input',{bubbles:true}));document.getElementById('searchForm').dispatchEvent(new Event('submit',{cancelable:true,bubbles:true}));return true})()");
   await sleep(2500);

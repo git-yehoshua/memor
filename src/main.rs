@@ -201,6 +201,11 @@ enum Cmd {
         #[arg(long, default_value_t = 20)]
         limit: usize,
     },
+    /// Derived graph layer: build edges or show per-layer counts.
+    Graph {
+        #[command(subcommand)]
+        cmd: GraphCmd,
+    },
     /// Run the MCP server over stdio.
     Mcp {
         /// Hide + reject the 6 mutating MCP tools server-side.
@@ -209,6 +214,15 @@ enum Cmd {
     },
     /// Print the paste-ready agent guidance block (no vault needed).
     Instructions,
+}
+
+#[derive(Subcommand)]
+enum GraphCmd {
+    /// Recompute explicit/lexical edges; add semantic edges when built with
+    /// `--features embed` and vectors exist.
+    Build,
+    /// Print edge counts by layer.
+    Status,
 }
 
 fn vault_root(cli_vault: Option<PathBuf>) -> Result<PathBuf> {
@@ -416,6 +430,30 @@ async fn main() -> Result<()> {
                 println!("snapshot: {}", snap.display());
             }
             print_skipped(&report, false);
+        }
+        Cmd::Graph { cmd } => {
+            let v = Vault::open_existing(&root)?;
+            let mut s = Store::open_existing(&v)?;
+            match cmd {
+                GraphCmd::Build => {
+                    let structural = s.rebuild_graph_edges()?;
+                    #[cfg(feature = "embed")]
+                    let semantic = s.rebuild_semantic_edges()?;
+                    #[cfg(not(feature = "embed"))]
+                    let semantic = {
+                        println!("semantic layer skipped: rebuild with --features embed");
+                        0usize
+                    };
+                    println!(
+                        "graph build: {structural} explicit/lexical edges, {semantic} semantic edges"
+                    );
+                }
+                GraphCmd::Status => {
+                    for (layer, count) in s.graph_layer_counts()? {
+                        println!("{layer}\t{count}");
+                    }
+                }
+            }
         }
         Cmd::Validate => {
             // Errors-only view of `doctor` (severity == "error" fails).

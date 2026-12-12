@@ -62,6 +62,11 @@ def load(vault):
             "WHERE layer = 'explicit' AND dst_note NOT LIKE 'ghost:%'"):
         if src in notes and dst in notes and src != dst:
             explicit.add(tuple(sorted((src, dst))))
+    semantic = set()
+    for src, dst in conn.execute(
+            "SELECT src_path, dst_path FROM edges WHERE layer = 'semantic'"):
+        if src in notes and dst in notes and src != dst:
+            semantic.add(tuple(sorted((src, dst))))
     texts = {}
     for path in notes:
         try:
@@ -69,7 +74,7 @@ def load(vault):
                 texts[path] = f.read()
         except OSError:
             pass
-    return notes, aliases, explicit, texts
+    return notes, aliases, explicit, semantic, texts
 
 
 def main():
@@ -80,11 +85,14 @@ def main():
 
     with open(args.pairs, encoding="utf-8") as f:
         pairs = json.load(f)
-    notes, aliases, explicit, texts = load(args.vault)
+    notes, aliases, explicit, semantic, texts = load(args.vault)
     jac = {p: grams(t) for p, t in texts.items()}
 
     def is_explicit(a, b):
         return tuple(sorted((a, b))) in explicit
+
+    def is_semantic(a, b):
+        return tuple(sorted((a, b))) in semantic
 
     def terms(path):
         out = [notes.get(path, "")]
@@ -110,6 +118,7 @@ def main():
             "a": a, "b": b, "label": label,
             "explicit": is_explicit(a, b),
             "mention": mentions(a, b),
+            "semantic": is_semantic(a, b),
             "jaccard": round(jaccard(a, b), 3),
         })
 
@@ -133,13 +142,20 @@ def main():
 
     explicit_lexical = metrics(lambda r: r["explicit"] or r["mention"])
     lexical_only = metrics(lambda r: r["mention"])
+    semantic_only = metrics(lambda r: r["semantic"])
+    semantic_lexical = metrics(lambda r: r["semantic"] or r["mention"])
 
     print(f"pairs: {len(rows)}  "
           f"(related {sum(r['label'] == 'related' for r in rows)}, "
           f"unrelated {sum(r['label'] == 'unrelated' for r in rows)}, "
           f"near-duplicate {sum(r['label'] == 'near-duplicate' for r in rows)})")
     print()
-    for name, m in (("explicit+lexical", explicit_lexical), ("lexical-only", lexical_only)):
+    for name, m in (
+        ("explicit+lexical", explicit_lexical),
+        ("lexical-only", lexical_only),
+        ("semantic-only", semantic_only),
+        ("semantic+lexical", semantic_lexical),
+    ):
         p, r, f1, tp, fp, fn = m
         print(f"{name:16} precision {p:.2f}  recall {r:.2f}  F1 {f1:.2f}  "
               f"(tp {tp}, fp {fp}, fn {fn})")
@@ -149,10 +165,11 @@ def main():
     print(f"near-duplicate recall (Jaccard>=0.5): {hits}/{len(near)}")
 
     print()
-    print("label           explicit mention jaccard  pair")
+    print("label           explicit mention semantic jaccard  pair")
     for r in rows:
         print(f"{r['label']:15} {str(r['explicit']):8} {str(r['mention']):7} "
-              f"{r['jaccard']:7}  {os.path.basename(r['a'])} <-> {os.path.basename(r['b'])}")
+              f"{str(r['semantic']):8} {r['jaccard']:7}  "
+              f"{os.path.basename(r['a'])} <-> {os.path.basename(r['b'])}")
 
 
 if __name__ == "__main__":

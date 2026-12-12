@@ -700,6 +700,10 @@ impl Store {
         out.rechunked = self.rechunk_drifted()?;
         // Rechunking may have rewritten links for drifted notes.
         self.rebuild_graph_edges()?;
+        #[cfg(feature = "embed")]
+        if self.vec_count().unwrap_or(0) > 0 {
+            self.rebuild_semantic_edges()?;
+        }
         self.purge_orphan_vectors()?;
         self.set_meta(CHUNKER_VERSION_KEY, CHUNKER_VERSION)?;
         self.audit(
@@ -1813,6 +1817,237 @@ impl Store {
         Ok(ordered.len())
     }
 
+    /// Edge counts by layer, for `memor graph status`.
+    pub fn graph_layer_counts(&self) -> Result<Vec<(String, usize)>> {
+        let mut stmt = self
+            .conn
+            .prepare("SELECT layer, COUNT(*) FROM edges GROUP BY layer ORDER BY layer")?;
+        let rows = stmt.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?)))?;
+        let mut out = Vec::new();
+        for row in rows {
+            let (layer, count) = row?;
+            out.push((layer, count as usize));
+        }
+        Ok(out)
+    }
+
+    /// Recompute semantic edges from stored chunk vectors (embed build only).
+    /// Strong = mutual note-level top-5; weak = one-sided top-3. Scores are
+    /// CSLS-corrected; the best chunk pair is stored as evidence.
+    #[cfg(feature = "embed")]
+    pub fn rebuild_semantic_edges(&mut self) -> Result<usize> {
+        use rusqlite::types::Value;
+
+        struct Cv {
+            chunk_id: String,
+            note_id: String,
+            start: u32,
+            end: u32,
+            v: Vec<f32>,
+        }
+
+        let notes: Vec<(String, String, String)> = self
+            .conn
+            .prepare("SELECT id, path, revision_id FROM notes WHERE deleted = 0")?
+            .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?
+            .collect::<std::result::Result<Vec<_>, _>>()?;
+        let meta: HashMap<String, (String, String)> = notes
+            .iter()
+            .map(|(id, path, rev)| (id.clone(), (path.clone(), rev.clone())))
+            .collect();
+
+        let rows: Vec<(i64, String, String, u32, u32)> = self
+            .conn
+            .prepare(
+                "SELECT m.rowid, m.chunk_id, c.note_id, c.start_line, c.end_line
+                 FROM vec_map m JOIN chunks c ON c.id = m.chunk_id
+                 JOIN notes n ON n.id = c.note_id
+                 WHERE n.deleted = 0 ORDER BY m.rowid",
+            )?
+            .query_map([], |r| {
+                Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?))
+            })?
+            .collect::<std::result::Result<Vec<_>, _>>()?;
+
+        let mut cvs: Vec<Cv> = Vec::with_capacity(rows.len());
+        for (rowid, chunk_id, note_id, start, end) in rows {
+            let value: Value = match self.conn.query_row(
+                "SELECT embedding FROM vec_chunks WHERE rowid = ?1",
+                params![rowid],
+                |r| r.get(0),
+            ) {
+                Ok(v) => v,
+                Err(e) => {
+                    tracing::warn!("semantic skipping rowid {rowid}: {e}");
+                    continue;
+                }
+            };
+            let Some(mut v) = decode_embedding(&value) else {
+                continue;
+            };
+            if v.len() != 384 {
+                continue;
+            }
+            let norm = v.iter().map(|x| x * x).sum::<f32>().sqrt().max(1e-9);
+            for x in &mut v {
+                *x /= norm;
+            }
+            cvs.push(Cv {
+                chunk_id,
+                note_id,
+                start,
+                end,
+                v,
+            });
+        }
+
+        // Explicit pairs are known; the semantic layer adds discovery only.
+        let mut explicit: HashSet<(String, String)> = HashSet::new();
+        let pairs: Vec<(String, String)> = self
+            .conn
+            .prepare("SELECT src_note, dst_note FROM edges WHERE layer = 'explicit'")?
+            .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?
+            .collect::<std::result::Result<Vec<_>, _>>()?;
+        for (a, b) in pairs {
+            let key = if a <= b { (a, b) } else { (b, a) };
+            explicit.insert(key);
+        }
+
+        // Best chunk pair per unordered note pair.
+        let mut best: HashMap<(String, String), (f64, usize, usize)> = HashMap::new();
+        for i in 0..cvs.len() {
+            for j in (i + 1)..cvs.len() {
+                if cvs[i].note_id == cvs[j].note_id {
+                    continue;
+                }
+                let mut dot = 0f32;
+                for (a, b) in cvs[i].v.iter().zip(cvs[j].v.iter()) {
+                    dot += a * b;
+                }
+                let s = dot as f64;
+                let key = if cvs[i].note_id <= cvs[j].note_id {
+                    (cvs[i].note_id.clone(), cvs[j].note_id.clone())
+                } else {
+                    (cvs[j].note_id.clone(), cvs[i].note_id.clone())
+                };
+                let entry = best.entry(key).or_insert((f64::NEG_INFINITY, i, j));
+                if s > entry.0 {
+                    *entry = (s, i, j);
+                }
+            }
+        }
+
+        // CSLS: r(note) = mean similarity to its nearest neighbours.
+        let mut neigh: HashMap<String, Vec<(f64, String)>> = HashMap::new();
+        for ((a, b), (s, _, _)) in &best {
+            neigh.entry(a.clone()).or_default().push((*s, b.clone()));
+            neigh.entry(b.clone()).or_default().push((*s, a.clone()));
+        }
+        let mut rstat: HashMap<String, f64> = HashMap::new();
+        for (note, list) in &mut neigh {
+            list.sort_by(|x, y| y.0.partial_cmp(&x.0).unwrap_or(std::cmp::Ordering::Equal));
+            let top = list.iter().take(10);
+            let (sum, count) = top.fold((0.0, 0usize), |(s, c), (v, _)| (s + v, c + 1));
+            rstat.insert(
+                note.clone(),
+                if count > 0 { sum / count as f64 } else { 0.0 },
+            );
+        }
+
+        // Rank neighbours by CSLS-adjusted score.
+        let mut ranked: HashMap<String, Vec<(f64, String)>> = HashMap::new();
+        for ((a, b), (s, _, _)) in &best {
+            let adj = 2.0 * s
+                - rstat.get(a).copied().unwrap_or(0.0)
+                - rstat.get(b).copied().unwrap_or(0.0);
+            ranked.entry(a.clone()).or_default().push((adj, b.clone()));
+            ranked.entry(b.clone()).or_default().push((adj, a.clone()));
+        }
+        let mut top5: HashMap<String, HashSet<String>> = HashMap::new();
+        let mut top3: HashMap<String, HashSet<String>> = HashMap::new();
+        for (note, list) in &mut ranked {
+            list.sort_by(|x, y| y.0.partial_cmp(&x.0).unwrap_or(std::cmp::Ordering::Equal));
+            top5.insert(
+                note.clone(),
+                list.iter().take(5).map(|(_, n)| n.clone()).collect(),
+            );
+            top3.insert(
+                note.clone(),
+                list.iter().take(3).map(|(_, n)| n.clone()).collect(),
+            );
+        }
+
+        // (a, b, kind, confidence, weight)
+        let mut drafts: Vec<(String, String, &'static str, f64, f64)> = Vec::new();
+        for ((a, b), (s, _, _)) in &best {
+            if explicit.contains(&(a.clone(), b.clone())) {
+                continue;
+            }
+            let mutual = top5.get(a).is_some_and(|t| t.contains(b))
+                && top5.get(b).is_some_and(|t| t.contains(a));
+            let one = top3.get(a).is_some_and(|t| t.contains(b))
+                || top3.get(b).is_some_and(|t| t.contains(a));
+            if mutual {
+                drafts.push((a.clone(), b.clone(), "strong", 0.8, *s));
+            } else if one {
+                drafts.push((a.clone(), b.clone(), "weak", 0.5, *s));
+            }
+        }
+        drafts.sort_by(|x, y| (x.0.as_str(), x.1.as_str()).cmp(&(y.0.as_str(), y.1.as_str())));
+
+        let model = self
+            .get_meta("embedding_model")?
+            .unwrap_or_else(|| "unknown".to_string());
+        let method = format!("semantic-knn:{model}");
+        let tx = self.write_tx()?;
+        tx.execute(
+            "DELETE FROM edge_evidence WHERE edge_id IN (SELECT id FROM edges WHERE layer = 'semantic')",
+            [],
+        )?;
+        tx.execute("DELETE FROM edges WHERE layer = 'semantic'", [])?;
+        let mut written = 0usize;
+        for (a, b, kind, confidence, weight) in &drafts {
+            let (Some((a_path, a_rev)), Some((b_path, b_rev))) = (meta.get(a), meta.get(b)) else {
+                continue;
+            };
+            tx.execute(
+                "INSERT INTO edges (src_note, dst_note, src_path, dst_path, layer, kind, weight, confidence, method, src_rev, dst_rev, status) \
+                 VALUES (?1, ?2, ?3, ?4, 'semantic', ?5, ?6, ?7, ?8, ?9, ?10, 'derived')",
+                params![
+                    a,
+                    b,
+                    a_path,
+                    b_path,
+                    *kind,
+                    *weight,
+                    *confidence,
+                    method,
+                    a_rev,
+                    b_rev
+                ],
+            )?;
+            let edge_id = tx.last_insert_rowid();
+            if let Some((_s, ci, cj)) = best.get(&(a.clone(), b.clone())) {
+                let (x, y) = if cvs[*ci].note_id == *a {
+                    (*ci, *cj)
+                } else {
+                    (*cj, *ci)
+                };
+                tx.execute(
+                    "INSERT INTO edge_evidence (edge_id, chunk_id, start_line, end_line) VALUES (?1, ?2, ?3, ?4)",
+                    params![edge_id, cvs[x].chunk_id, cvs[x].start, cvs[x].end],
+                )?;
+                tx.execute(
+                    "INSERT INTO edge_evidence (edge_id, chunk_id, start_line, end_line) VALUES (?1, ?2, ?3, ?4)",
+                    params![edge_id, cvs[y].chunk_id, cvs[y].start, cvs[y].end],
+                )?;
+            }
+            written += 1;
+        }
+        tx.commit()?;
+        Ok(written)
+    }
+
     /// Janitor merge/dedupe proposal (read-only): title twins + byte-identical
     /// chunk groups across live notes. Never merges — the agent/human decides
     /// (supersede, move, or delete). Bounded by `limit` per kind.
@@ -2095,6 +2330,7 @@ impl Store {
             .collect::<std::result::Result<Vec<_>, _>>()?;
         let mut hits = Vec::new();
         for (rowid, distance) in rows {
+            #[allow(clippy::type_complexity)]
             let row: Option<(
                 String,
                 String,
@@ -2488,6 +2724,22 @@ pub struct EdgeRecord {
     pub dst_rev: Option<String>,
     pub status: String,
     pub evidence: Vec<EdgeEvidence>,
+}
+
+/// Decode a stored vec0 value into f32s. Handles raw little-endian blobs and
+/// the JSON-array text form some sqlite-vec versions return.
+#[cfg(feature = "embed")]
+fn decode_embedding(value: &rusqlite::types::Value) -> Option<Vec<f32>> {
+    use rusqlite::types::Value;
+    match value {
+        Value::Blob(b) if b.len() % 4 == 0 => Some(
+            b.chunks_exact(4)
+                .map(|c| f32::from_le_bytes([c[0], c[1], c[2], c[3]]))
+                .collect(),
+        ),
+        Value::Text(s) => serde_json::from_str::<Vec<f32>>(s).ok(),
+        _ => None,
+    }
 }
 
 /// True when `dest` is `rel` after undoing a doubled source-directory prefix
@@ -4177,6 +4429,33 @@ mod tests {
             .create_note("notes/a.md", "# A\n\n[[Dup Title Long]]\n")
             .unwrap();
         assert!(link_dests(&store, "notes/a.md").is_empty());
+    }
+
+    #[cfg(feature = "embed")]
+    #[test]
+    fn semantic_edges_build_from_stub_vectors() {
+        use crate::embed::StubEmbedder;
+        let (_tmp, mut store) = test_store("vault-semantic");
+        store
+            .create_note("notes/a.md", "# Alpha Long Note\n\nalpha content here\n")
+            .unwrap();
+        store
+            .create_note("notes/b.md", "# Beta Long Note\n\nbeta content here\n")
+            .unwrap();
+        store
+            .create_note("notes/c.md", "# Gamma Long Note\n\ngamma content here\n")
+            .unwrap();
+        let mut stub = StubEmbedder;
+        store.embed_pending(&mut stub, 100).unwrap();
+        let n = store.rebuild_semantic_edges().unwrap();
+        assert!(n >= 1, "expected semantic edges, got {n}");
+        let counts = store.graph_layer_counts().unwrap();
+        assert!(
+            counts
+                .iter()
+                .any(|(layer, c)| layer == "semantic" && *c > 0),
+            "no semantic rows: {counts:?}"
+        );
     }
 
     #[test]
