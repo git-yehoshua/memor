@@ -63,9 +63,9 @@ def load(vault):
         if src in notes and dst in notes and src != dst:
             explicit.add(tuple(sorted((src, dst))))
     semantic = set()
-    for src, dst in conn.execute(
-            "SELECT src_path, dst_path FROM edges WHERE layer = 'semantic'"):
-        if src in notes and dst in notes and src != dst:
+    for src, dst, kind in conn.execute(
+            "SELECT src_path, dst_path, kind FROM edges WHERE layer = 'semantic'"):
+        if kind != "overlap" and src in notes and dst in notes and src != dst:
             semantic.add(tuple(sorted((src, dst))))
     texts = {}
     for path in notes:

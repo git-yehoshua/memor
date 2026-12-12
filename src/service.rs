@@ -420,14 +420,23 @@ async fn api_graph(
             .filter(|e| e.status != "rejected")
             .collect();
         use std::collections::{HashMap, HashSet};
+        let communities = s.note_communities().map_err(ui_err)?;
         let mut specs: Vec<crate::graph::NodeSpec> = notes
             .iter()
-            .map(|n| crate::graph::NodeSpec {
-                id: n.id.to_string(),
-                path: n.path.clone(),
-                title: n.title.clone(),
-                stale: n.is_stale,
-                ghost: false,
+            .map(|n| {
+                let (community, community_label) = communities
+                    .get(&n.id.to_string())
+                    .map(|(c, l)| (Some(c.clone()), Some(l.clone())))
+                    .unwrap_or((None, None));
+                crate::graph::NodeSpec {
+                    id: n.id.to_string(),
+                    path: n.path.clone(),
+                    title: n.title.clone(),
+                    stale: n.is_stale,
+                    ghost: false,
+                    community,
+                    community_label,
+                }
             })
             .collect();
         let live_paths: HashSet<&str> = notes.iter().map(|n| n.path.as_str()).collect();
@@ -453,6 +462,8 @@ async fn api_graph(
                 title,
                 stale: false,
                 ghost: true,
+                community: None,
+                community_label: None,
             });
         }
         let edges: Vec<crate::graph::EdgeSpec> = records

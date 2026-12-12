@@ -8,17 +8,31 @@
 <style>
 :root {
   color-scheme: light;
-  --bg: #f6f6f3;
+  --bg: #fafafa;
   --panel: #ffffff;
-  --ink: #1c1c1a;
-  --muted: #6b6b66;
-  --line: #e2e2dd;
+  --panel-2: #f4f4f5;
+  --ink: #18181b;
+  --ink-2: #27272a;
+  --muted: #71717a;
+  --faint: #a1a1aa;
+  --line: #e4e4e7;
+  --line-2: #d4d4d8;
   --gold: #b8860b;
+  --gold-soft: rgba(184, 134, 11, .14);
   --danger: #b3261e;
-  --stage-bg: #14161a;
-  --stage-ink: #e9e9e4;
-  --stage-muted: #9aa0a6;
-  --stage-line: #2b2f36;
+  --danger-soft: rgba(179, 38, 30, .08);
+  --stage-bg: #0b0c0e;
+  --stage-panel: rgba(24, 24, 27, .88);
+  --stage-ink: #fafafa;
+  --stage-muted: #a1a1aa;
+  --stage-line: #27272a;
+  --stage-edge: #3f3f46;
+  --radius: 10px;
+  --radius-sm: 8px;
+  --radius-lg: 12px;
+  --shadow-sm: 0 1px 2px rgba(16, 24, 40, .06);
+  --shadow-md: 0 8px 24px rgba(16, 24, 40, .14);
+  --ease: cubic-bezier(.2, .8, .25, 1);
   --sidebar-w: 220px;
   --drawer-w: 400px;
   --top-h: 56px;
@@ -27,6 +41,8 @@
 body {
   margin: 0;
   font-family: system-ui, -apple-system, "Segoe UI", sans-serif;
+  font-size: 14px;
+  -webkit-font-smoothing: antialiased;
   background: var(--bg);
   color: var(--ink);
   line-height: 1.45;
@@ -48,29 +64,36 @@ button { cursor: pointer; }
   grid-row: 1 / 3;
   background: var(--panel);
   border-right: 1px solid var(--line);
-  padding: 14px 12px;
+  padding: 16px 12px;
   display: flex;
   flex-direction: column;
   gap: 14px;
   overflow: hidden;
 }
-.vault-name { font-weight: 650; font-size: 1rem; }
-.vault-count { font-size: 0.78rem; color: var(--muted); }
+.vault-name { font-weight: 650; font-size: 1rem; letter-spacing: -0.01em; }
+.vault-count { font-size: 0.78rem; color: var(--muted); font-variant-numeric: tabular-nums; }
 .views { display: flex; flex-direction: column; gap: 2px; }
 .views button {
   text-align: left;
   background: none;
   border: 0;
-  padding: 6px 8px;
-  border-radius: 6px;
+  padding: 7px 10px;
+  border-radius: var(--radius-sm);
   font-size: 0.9rem;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--ink-2);
+  transition: background .15s var(--ease), color .15s var(--ease);
 }
-.views button:hover { background: rgba(0,0,0,.05); }
-.views button.active { background: rgba(0,0,0,.08); font-weight: 600; }
-.folders { display: flex; flex-direction: column; gap: 4px; font-size: 0.82rem; color: var(--muted); }
+.views button svg { width: 16px; height: 16px; flex: none; }
+.views button svg { width: 16px; height: 16px; flex: none; }
+.views button:hover { background: var(--panel-2); }
+.views button.active { background: #e4e4e7; color: var(--ink); font-weight: 600; box-shadow: inset 2px 0 0 var(--ink); }
+.folders { display: flex; flex-direction: column; gap: 4px; font-size: 0.82rem; color: var(--muted); overflow-y: auto; min-height: 0; scrollbar-width: thin; }
 .folder {
   display: flex;
   align-items: center;
@@ -110,11 +133,13 @@ button { cursor: pointer; }
   align-items: center;
   gap: 6px;
   border: 1px solid var(--line);
-  border-radius: 8px;
+  border-radius: var(--radius);
   padding: 6px 8px;
   background: var(--bg);
+  box-shadow: var(--shadow-sm);
+  transition: border-color .15s var(--ease), box-shadow .15s var(--ease);
 }
-.search form:focus-within { border-color: var(--gold); }
+.search form:focus-within { border-color: var(--ink-2); box-shadow: 0 0 0 3px var(--gold-soft); }
 .search input {
   flex: 1;
   min-width: 60px;
@@ -125,14 +150,15 @@ button { cursor: pointer; }
   outline: none;
 }
 .search .mode {
-  background: none;
-  border: 0;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 999px;
   color: var(--muted);
-  font-size: 0.82rem;
-  padding: 2px 6px;
-  border-left: 1px solid var(--line);
+  font-size: 0.8rem;
+  padding: 3px 10px;
+  min-height: 28px;
 }
-.search .mode:hover { color: var(--ink); }
+.search .mode:hover { color: var(--ink); border-color: var(--line-2); }
 .dropdown {
   position: absolute;
   left: 0;
@@ -156,9 +182,9 @@ button { cursor: pointer; }
 /* Stage */
 .stage { grid-column: 2; grid-row: 2; overflow: auto; padding: 18px 22px; }
 .stage.dark { background: var(--stage-bg); color: var(--stage-ink); }
-.stage-head { display: flex; align-items: baseline; gap: 10px; margin-bottom: 12px; }
-.stage-head h2 { font-size: 0.95rem; margin: 0; font-weight: 600; }
-.stage-head .sub { font-size: 0.78rem; color: var(--stage-muted); }
+.stage-head { display: flex; align-items: center; gap: 12px; margin-bottom: 12px; flex-wrap: wrap; }
+.stage-head h2 { font-size: 0.95rem; margin: 0; font-weight: 650; letter-spacing: -0.01em; }
+.stage-head .sub { font-size: 0.78rem; color: var(--stage-muted); font-variant-numeric: tabular-nums; }
 .stage:not(.dark) .stage-head .sub { color: var(--muted); }
 
 .result {
@@ -191,25 +217,30 @@ button { cursor: pointer; }
 .graphwrap svg { width: 100%; height: 100%; display: block; }
 .scope {
   margin-left: auto;
-  background: none;
-  border: 1px solid var(--stage-line);
-  color: var(--stage-muted);
-  border-radius: 6px;
-  padding: 3px 8px;
-  font-size: 0.76rem;
+  background: var(--panel);
+  border: 1px solid var(--line-2);
+  color: var(--ink-2);
+  border-radius: 999px;
+  padding: 5px 12px;
+  font-size: 0.8rem;
+  min-height: 30px;
+  box-shadow: var(--shadow-sm);
+  transition: background .15s var(--ease), border-color .15s var(--ease);
 }
-.scope:hover { color: var(--stage-ink); border-color: var(--stage-muted); }
-.filters { display: inline-flex; gap: 10px; margin-left: 6px; }
+.scope:hover { background: var(--panel-2); border-color: var(--faint); }
+.filters { display: inline-flex; gap: 6px; margin-left: 2px; }
 .filter {
   background: none;
-  border: 0;
-  border-bottom: 1px solid transparent;
-  padding: 2px 0;
-  font-size: 0.76rem;
+  border: 1px solid transparent;
+  border-radius: 999px;
+  padding: 4px 10px;
+  font-size: 0.78rem;
+  min-height: 28px;
   color: var(--stage-muted);
+  transition: background .15s var(--ease), color .15s var(--ease), border-color .15s var(--ease);
 }
-.filter:hover { color: var(--stage-ink); }
-.filter.active { color: var(--stage-ink); border-bottom-color: var(--gold); font-weight: 600; }
+.filter:hover { color: var(--stage-ink); background: rgba(255,255,255,.06); }
+.filter.active { color: var(--stage-ink); background: rgba(255,255,255,.10); border-color: var(--stage-line); font-weight: 600; }
 .stage.dark .stage-head h2 { color: var(--stage-ink); }
 .gedge {
   fill: none;
@@ -220,6 +251,7 @@ button { cursor: pointer; }
   stroke-dashoffset: 1;
   animation: gdraw 1.1s ease forwards;
   animation-delay: var(--d, 0s);
+  transition: opacity .18s var(--ease);
 }
 .gedge.nb { stroke: #5a6572; }
 .gedge.lex { stroke: #4d5560; stroke-width: 1.1; opacity: .85; }
@@ -235,7 +267,8 @@ button { cursor: pointer; }
 #graphSvg.panning { cursor: grabbing; }
 .gnode { cursor: pointer; }
 .gnode .hitarea { fill: transparent; stroke: none; }
-.gnode .dot { stroke: transparent; stroke-width: 1.5; transition: opacity .15s ease; }
+.gnode .dot { stroke: transparent; stroke-width: 1.5; transition: opacity .15s ease, transform .12s var(--ease); transform-box: fill-box; transform-origin: center; }
+.gnode:hover .dot { transform: scale(1.18); }
 .gnode text {
   font-size: 10px;
   fill: var(--stage-ink);
@@ -246,8 +279,7 @@ button { cursor: pointer; }
   stroke-width: 3px;
   transition: opacity .15s ease;
 }
-#graphSvg.zoomed .gnode text { --label-a: .55; }
-.gnode:hover text, .gnode.sel text, .gnode.hit text, .gnode.flt text,
+.gnode.show text,
 .gnode:focus-visible text { opacity: 1; }
 .gnode:focus { outline: none; }
 .gnode:focus-visible .dot { stroke: var(--gold); stroke-width: 2.5; }
@@ -259,7 +291,6 @@ button { cursor: pointer; }
 .gnode.hit.focus .dot { stroke: var(--gold); }
 svg.hovering .gnode:not(.focus) { opacity: .18; }
 svg.hovering .gnode.focus { opacity: 1; }
-svg.hovering .gnode.focus text { opacity: 1; }
 svg.hovering .gedge:not(.focus) { opacity: .15; }
 .gedge.focus { stroke: #aeb4bb; }
 .firefly {
@@ -277,6 +308,9 @@ svg.hovering .gedge:not(.focus) { opacity: .15; }
   .gedge { animation: none; stroke-dashoffset: 0; }
   .firefly { animation: none; opacity: .5; }
   .gnode circle { transition: none; }
+  .drawer.open { animation: none; }
+  .tabs button::after { transition: none; }
+  .hud button { transition: none; }
 }
 
 /* Tables (light) */
@@ -347,6 +381,7 @@ table.grid tbody tr:hover { background: rgba(0,0,0,.04); }
 .reader .h { font-family: system-ui, sans-serif; font-weight: 700; }
 .reader .h1 { font-size: 1.05rem; } .reader .h2 { font-size: 0.98rem; }
 .reader .h3 { font-size: 0.92rem; } .reader .h4, .reader .h5, .reader .h6 { font-size: 0.86rem; }
+.reader .cited { background: var(--gold-soft); box-shadow: inset 2px 0 0 var(--gold); }
 .outline { list-style: none; padding: 0; margin: 0 0 10px; font-size: 0.8rem; }
 .outline li { padding: 2px 0; color: var(--muted); cursor: pointer; }
 .outline li:hover { color: var(--ink); }
@@ -361,9 +396,46 @@ table.grid tbody tr:hover { background: rgba(0,0,0,.04); }
 .links-list li:hover { color: var(--gold); }
 
 :focus-visible { outline: 2px solid var(--gold); outline-offset: 2px; }
+.hud {
+  position: absolute; right: 12px; bottom: 12px; z-index: 5;
+  display: flex; gap: 8px; align-items: center; flex-wrap: wrap; justify-content: flex-end;
+  pointer-events: none;
+}
+.hud button {
+  pointer-events: auto; height: 30px; padding: 0 10px; border-radius: 999px;
+  border: 1px solid var(--stage-line); background: var(--stage-panel); color: var(--stage-muted);
+  font-size: .76rem; box-shadow: var(--shadow-sm); backdrop-filter: blur(6px);
+  transition: background .15s var(--ease), color .15s var(--ease), border-color .15s var(--ease), transform .1s var(--ease);
+}
+.hud button:hover { color: var(--stage-ink); border-color: var(--faint); }
+.hud button:active { transform: scale(.97); }
+.hud button.on { background: #fafafa; color: #18181b; border-color: #fafafa; font-weight: 600; }
+.hudcount { font-variant-numeric: tabular-nums; opacity: .7; margin-left: 4px; }
+.hudseg { display: inline-flex; gap: 2px; padding: 2px; border-radius: 999px; border: 1px solid var(--stage-line); background: var(--stage-panel); }
+.hudseg button { border-color: transparent; box-shadow: none; background: transparent; backdrop-filter: none; }
+.hudseg button.on { background: #3f3f46; color: #fafafa; border-color: transparent; }
+.hudzoom { color: var(--stage-muted); font-size: .74rem; font-variant-numeric: tabular-nums; min-width: 38px; text-align: center; }
+.side-seg { display: flex; gap: 2px; padding: 2px; border: 1px solid var(--line); border-radius: 999px; background: var(--panel-2); }
+.side-seg button { flex: 1; border: 0; background: transparent; border-radius: 999px; padding: 4px 8px; font-size: .78rem; color: var(--muted); min-height: 28px; transition: background .15s var(--ease), color .15s var(--ease); }
+.side-seg button.on { background: var(--panel); color: var(--ink); font-weight: 600; box-shadow: var(--shadow-sm); }
+.drawer.open { animation: drawerIn .22s var(--ease); }
+@keyframes drawerIn { from { transform: translateX(10px); opacity: .6; } }
+.tabs button { position: relative; transition: color .15s var(--ease); }
+.tabs button::after { content: ""; position: absolute; left: 2px; right: 2px; bottom: -1px; height: 2px; background: var(--ink); transform: scaleX(0); transform-origin: left; transition: transform .18s var(--ease); }
+.tabs button.active { border-bottom-color: transparent; }
+.tabs button.active::after { transform: scaleX(1); }
+#toast {
+  position: fixed; left: 50%; bottom: 22px; transform: translate(-50%, 8px);
+  background: var(--ink); color: #fff; padding: 8px 14px; border-radius: 999px;
+  font-size: .82rem; box-shadow: var(--shadow-md); opacity: 0; pointer-events: none;
+  transition: opacity .18s var(--ease), transform .18s var(--ease); z-index: 60;
+}
+#toast.show { opacity: 1; transform: translate(-50%, 0); }
+.app.collapsed .views button { justify-content: center; padding-left: 0; padding-right: 0; }
+.app.collapsed .vlabel { display: none; }
 @media (max-width: 900px) {
   .app { --sidebar-w: 58px; }
-  .vault-count, .folders, .side-status { display: none; }
+  .vault-count, .folders, .side-status, .side-seg { display: none; }
   .views button { padding: 6px 4px; }
   .drawer { width: 100vw; }
   .drawer-resize { display: none; }
@@ -378,11 +450,15 @@ table.grid tbody tr:hover { background: rgba(0,0,0,.04); }
       <div class="vault-count" id="vaultCount">&hellip;</div>
     </div>
     <nav class="views" id="views">
-      <button data-view="graph" data-label="Graph" data-short="G">Graph</button>
-      <button data-view="notes" data-label="Notes" data-short="N">Notes</button>
-      <button data-view="audit" data-label="Audit" data-short="A">Audit</button>
-      <button data-view="health" data-label="Health" data-short="H">Health</button>
+      <button data-view="graph" data-label="Graph" data-short="G"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><circle cx="6" cy="6" r="2.5"/><circle cx="18" cy="8" r="2.5"/><circle cx="9" cy="18" r="2.5"/><path d="M8.2 7l7.3.8M7.3 8.3l1 7M16.4 10.2l-5.4 5.9"/></svg><span class="vlabel">Graph</span></button>
+      <button data-view="notes" data-label="Notes" data-short="N"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M6 3h8l4 4v14H6z"/><path d="M14 3v4h4M9 12h6M9 16h6"/></svg><span class="vlabel">Notes</span></button>
+      <button data-view="audit" data-label="Audit" data-short="A"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M8 6h13M8 12h13M8 18h13M3.5 6h.01M3.5 12h.01M3.5 18h.01"/></svg><span class="vlabel">Audit</span></button>
+      <button data-view="health" data-label="Health" data-short="H"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M3 12h4l2-5 4 10 2-5h6"/></svg><span class="vlabel">Health</span></button>
     </nav>
+    <div class="side-seg" role="group" aria-label="Colour graph by">
+      <button type="button" data-colormode="folder" class="on">Folder</button>
+      <button type="button" data-colormode="community">Community</button>
+    </div>
     <div class="folders" id="folders"></div>
     <div class="side-status" id="sideStatus">Index &hellip;</div>
   </aside>
@@ -414,6 +490,7 @@ table.grid tbody tr:hover { background: rgba(0,0,0,.04); }
   <div class="drawer-body" id="drawerBody" role="tabpanel" tabindex="0"></div>
 </aside>
 
+<div id="toast" role="status" aria-live="polite"></div>
 <script>
 const $ = id => document.getElementById(id);
 const MODES = { hybrid: "Hybrid", fts: "Keyword", vector: "Meaning" };
@@ -431,7 +508,12 @@ const state = {
   graph: null,
   graphEls: null,
   scope: "both",
-  filters: { folder: null, orphan: false, stale: false, conflict: false },
+  layers: { explicit: true, lexical: true, semantic: true, weak: false, ghost: true },
+  labelsMode: "auto",
+  colorMode: "folder",
+  colorInit: false,
+  ego: false,
+  filters: { folder: null, community: null, orphan: false, stale: false, conflict: false },
   searchError: "",
   lastFocus: null,
   dd: { items: [], active: -1 },
@@ -439,6 +521,7 @@ const state = {
 let staticEdges = [];
 let cam = { x: 0, y: 0, w: 1000, h: 700 };
 const FIT = { w: 1000, h: 700 };
+let hoverId = null, hoverOffTimer = null, focusId = null, camAnim = null, labelRaf = null, toastTimer = null;
 
 function escapeHtml(s) {
   return String(s ?? "").replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
@@ -466,6 +549,27 @@ function hashHue(s) {
 }
 function folderColor(f) { return `hsl(${hashHue(f)} 52% 45%)`; }
 function folderColorStrong(f) { return `hsl(${hashHue(f)} 62% 62%)`; }
+function communityColor(id) { return `hsl(${hashHue(id)} 45% 62%)`; }
+function truncate(s, n = 26) {
+  const t = String(s || "");
+  return t.length > n ? t.slice(0, n - 1).trimEnd() + "\u2026" : t;
+}
+function toast(msg) {
+  const el = $("toast");
+  if (!el) return;
+  el.textContent = msg;
+  el.classList.add("show");
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => el.classList.remove("show"), 2200);
+}
+function selectionId() {
+  if (!state.selected || !state.graph) return null;
+  const n = state.graph.nodes.find(x => x.path === state.selected.path);
+  return n ? n.id : null;
+}
+function degreeOf(id) {
+  return state.graphEls ? (state.graphEls.degree.get(id) || 0) : 0;
+}
 
 async function api(path) {
   const r = await fetch(path);
@@ -491,6 +595,23 @@ async function loadNotes() {
   } catch (e) {
     state.notes = [];
   }
+  let recolor = false;
+  if (!state.colorInit) {
+    state.colorInit = true;
+    let saved = null;
+    try { saved = localStorage.getItem("memor.colorMode"); } catch {}
+    if (saved === "folder" || saved === "community") {
+      state.colorMode = saved;
+    } else {
+      const folders = new Set(state.notes.map(n => folderOf(n.path)));
+      state.colorMode = folders.size <= 1 ? "community" : "folder";
+      recolor = state.colorMode === "community";
+    }
+  }
+  if (recolor) {
+    const wrap0 = $("graphWrap");
+    if (wrap0) wrap0.remove();
+  }
   renderFolders();
   if (state.view === "graph") renderStage();
   if (state.view === "notes") renderStage();
@@ -499,27 +620,50 @@ async function loadNotes() {
 async function loadGraph() {
   try { state.graph = await api("/api/graph"); }
   catch (e) { state.graph = null; }
+  renderFolders();
   if (state.view === "graph") renderStage();
 }
 
 function renderFolders() {
-  const counts = new Map();
-  for (const n of state.notes) {
-    const f = folderOf(n.path);
-    counts.set(f, (counts.get(f) || 0) + 1);
+  const wrap = $("folders");
+  if (state.colorMode === "community") {
+    const counts = new Map();
+    for (const n of state.graph?.nodes || []) {
+      if (n.ghost || !n.community) continue;
+      const cur = counts.get(n.community) || { label: n.community_label || n.community, count: 0 };
+      cur.count++;
+      counts.set(n.community, cur);
+    }
+    const rows = [...counts.entries()].sort((a, b) => a[0].localeCompare(b[0]));
+    wrap.innerHTML = rows.map(([k, v]) =>
+      `<button class="folder${state.filters.community === k ? " active" : ""}" data-fkind="community" data-fkey="${escapeHtml(k)}" title="Filter graph by ${escapeHtml(v.label)}">` +
+      `<span class="dot" style="background:${communityColor(k)}"></span>` +
+      `<span class="fname">${escapeHtml(v.label)}</span><span class="fcount">${v.count}</span></button>`
+    ).join("");
+  } else {
+    const counts = new Map();
+    for (const n of state.notes) {
+      const f = folderOf(n.path);
+      counts.set(f, (counts.get(f) || 0) + 1);
+    }
+    const rows = [...counts.entries()].sort((a, b) => a[0].localeCompare(b[0]));
+    wrap.innerHTML = rows.map(([f, c]) =>
+      `<button class="folder${state.filters.folder === f ? " active" : ""}" data-fkind="folder" data-fkey="${escapeHtml(f)}" title="Filter graph by ${escapeHtml(f)}">` +
+      `<span class="dot" style="background:${folderColor(f)}"></span>` +
+      `<span class="fname">${escapeHtml(f)}</span><span class="fcount">${c}</span></button>`
+    ).join("");
   }
-  const rows = [...counts.entries()].sort((a, b) => a[0].localeCompare(b[0]));
-  $("folders").innerHTML = rows.map(([f, c]) =>
-    `<button class="folder${state.filters.folder === f ? " active" : ""}" data-folder="${escapeHtml(f)}" title="Filter graph by ${escapeHtml(f)}">` +
-    `<span class="dot" style="background:${folderColor(f)}"></span>` +
-    `<span class="fname">${escapeHtml(f)}</span><span class="fcount">${c}</span></button>`
-  ).join("");
-  $("folders").querySelectorAll(".folder").forEach(b => b.onclick = () => {
-    const f = b.dataset.folder;
-    state.filters.folder = state.filters.folder === f ? null : f;
+  wrap.querySelectorAll(".folder").forEach(b => b.onclick = () => {
+    if (b.dataset.fkind === "community") {
+      state.filters.community = state.filters.community === b.dataset.fkey ? null : b.dataset.fkey;
+    } else {
+      state.filters.folder = state.filters.folder === b.dataset.fkey ? null : b.dataset.fkey;
+    }
     if (state.view !== "graph") { state.view = "graph"; renderViews(); renderStage(); }
     else { renderFolders(); applyGraphState(); }
   });
+  document.querySelectorAll("[data-colormode]").forEach(b =>
+    b.classList.toggle("on", b.dataset.colormode === state.colorMode));
 }
 
 function setView(view) {
@@ -627,7 +771,6 @@ function edgeSeed(a, b) {
 function buildGraphSvg() {
   const g = state.graph;
   const pos = new Map(g.nodes.map(n => [n.id, n]));
-  const multiFolder = new Set(g.nodes.map(n => n.folder)).size > 1;
 
   let edgeSvg = "";
   g.edges.forEach((e, i) => {
@@ -644,24 +787,59 @@ function buildGraphSvg() {
     const lex = e.layer === "lexical";
     const sem = e.layer === "semantic";
     const pl = sem ? "" : ` pathLength="1"`;
-    edgeSvg += `<path class="gedge${lex ? " lex" : ""}${sem ? " sem" : ""}" data-a="${escapeHtml(a.id)}" data-b="${escapeHtml(b.id)}" data-layer="${escapeHtml(e.layer || "explicit")}" d="${d}"${pl} style="--d:${delay}s"></path>`;
+    edgeSvg += `<path class="gedge${lex ? " lex" : ""}${sem ? " sem" : ""}" data-a="${escapeHtml(a.id)}" data-b="${escapeHtml(b.id)}" data-layer="${escapeHtml(e.layer || "explicit")}" data-kind="${escapeHtml(e.kind || "")}" d="${d}"${pl} style="--d:${delay}s"></path>`;
   });
 
   let nodeSvg = "";
   g.nodes.forEach((n, i) => {
     const label = n.title || n.path;
-    const fill = multiFolder ? folderColorStrong(n.folder) : `hsl(${hashHue(n.path)} 62% 60%)`;
+    const fill = n.ghost ? "transparent"
+      : (state.colorMode === "community" && n.community
+          ? communityColor(n.community)
+          : folderColorStrong(n.folder));
     nodeSvg += `<g class="gnode${n.ghost ? " ghost" : ""}" data-id="${escapeHtml(n.id)}" data-path="${escapeHtml(n.path)}" data-ghost="${n.ghost ? "1" : "0"}" ` +
       `transform="translate(${n.x} ${n.y})" tabindex="${i === 0 ? "0" : "-1"}" role="button" aria-label="${escapeHtml(label)}${n.ghost ? " (missing note)" : ""}">` +
       `<circle class="hitarea" r="14"></circle>` +
       `<circle class="dot" r="5" fill="${fill}"></circle>` +
-      `<text x="8" y="3">${escapeHtml(label)}</text></g>`;
+      `<text x="8" y="3">${escapeHtml(truncate(label))}</text></g>`;
   });
+
+  const layerCounts = { explicit: 0, lexical: 0, semantic: 0, weak: 0 };
+  for (const e of g.edges) {
+    if (e.layer === "semantic") {
+      if (e.kind === "weak") layerCounts.weak++;
+      else layerCounts.semantic++;
+    } else if (layerCounts[e.layer] !== undefined) layerCounts[e.layer]++;
+  }
+  const ghostCount = g.nodes.filter(n => n.ghost).length;
+  const hudBtn = (key, label, count) =>
+    `<button type="button" class="hudbtn" data-layer="${key}" aria-pressed="true" title="${label} edges">${label}<span class="hudcount">${count}</span></button>`;
+  const hud =
+    `<div class="hud" role="group" aria-label="Graph controls">` +
+    `<span class="hudseg" role="group" aria-label="Edge layers">` +
+    hudBtn("explicit", "Explicit", layerCounts.explicit) +
+    hudBtn("lexical", "Lexical", layerCounts.lexical) +
+    hudBtn("semantic", "Semantic", layerCounts.semantic) +
+    hudBtn("weak", "Weak", layerCounts.weak) +
+    hudBtn("ghost", "Ghosts", ghostCount) +
+    `</span>` +
+    `<span class="hudseg" role="group" aria-label="Labels">` +
+    `<button type="button" class="hudbtn" data-labels="auto">Labels auto</button>` +
+    `<button type="button" class="hudbtn" data-labels="off">Off</button>` +
+    `<button type="button" class="hudbtn" data-labels="all">All</button>` +
+    `</span>` +
+    `<button type="button" class="hudbtn" id="egoBtn" aria-pressed="false" title="Focus first-hop neighbourhood of the selected note">Ego</button>` +
+    `<span class="hudseg" role="group" aria-label="Zoom">` +
+    `<button type="button" class="hudbtn" id="zoomOut" aria-label="Zoom out">\u2212</button>` +
+    `<span class="hudzoom" id="zoomPct">100%</span>` +
+    `<button type="button" class="hudbtn" id="zoomIn" aria-label="Zoom in">+</button>` +
+    `<button type="button" class="hudbtn" id="fitBtn">Fit</button>` +
+    `</span></div>`;
 
   $("graphWrap").innerHTML =
     `<svg id="graphSvg" viewBox="0 0 1000 700" preserveAspectRatio="xMidYMid meet">` +
     `<g class="edges">${edgeSvg}</g><g class="extra"></g><g class="fireflies"></g>` +
-    `<g class="nodes">${nodeSvg}</g></svg>`;
+    `<g class="nodes">${nodeSvg}</g></svg>` + hud;
 
   const svg = $("graphSvg");
   cam = { x: 0, y: 0, w: FIT.w, h: FIT.h };
@@ -690,8 +868,13 @@ function buildGraphSvg() {
       list[ni].setAttribute("tabindex", "0");
       list[ni].focus();
     });
-    el.addEventListener("mouseenter", () => setFocus(el.dataset.id, true));
-    el.addEventListener("mouseleave", () => setFocus(el.dataset.id, false));
+    el.addEventListener("mouseenter", () => setHover(el.dataset.id, true));
+    el.addEventListener("mouseleave", () => setHover(el.dataset.id, false));
+    el.addEventListener("focus", () => { focusId = el.dataset.id; scheduleLabels(); });
+    el.addEventListener("blur", () => {
+      if (focusId === el.dataset.id) focusId = null;
+      scheduleLabels();
+    });
   });
 
   const degree = new Map(g.nodes.map(n => [n.id, 0]));
@@ -700,21 +883,105 @@ function buildGraphSvg() {
     degree.set(e.target, (degree.get(e.target) || 0) + 1);
   }
   staticEdges = [...svg.querySelectorAll(".gedge")].map(el => ({
-    a: el.dataset.a, b: el.dataset.b, layer: el.dataset.layer, el,
+    a: el.dataset.a, b: el.dataset.b, layer: el.dataset.layer, kind: el.dataset.kind, el,
   }));
   state.graphEls = { svg, nodeEls, pos, degree };
+  $("graphWrap").querySelectorAll("[data-layer]").forEach(b => b.onclick = () => {
+    const k = b.dataset.layer;
+    state.layers[k] = !state.layers[k];
+    syncHud();
+    applyGraphState();
+  });
+  $("graphWrap").querySelectorAll("[data-labels]").forEach(b => b.onclick = () => {
+    state.labelsMode = b.dataset.labels;
+    syncHud();
+    scheduleLabels();
+  });
+  const egoBtn = $("egoBtn");
+  if (egoBtn) egoBtn.onclick = () => { state.ego = !state.ego; syncHud(); applyGraphState(); };
+  const zoomIn = $("zoomIn"), zoomOut = $("zoomOut"), fitBtn = $("fitBtn");
+  if (zoomIn) zoomIn.onclick = () => zoomCenter(1 / 1.3);
+  if (zoomOut) zoomOut.onclick = () => zoomCenter(1.3);
+  if (fitBtn) fitBtn.onclick = () => fitCamera();
+  syncHud();
   renderFireflies();
+  applyLabelLayout();
+}
+
+function reducedMotion() {
+  return !!(window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches);
+}
+function applyCam() {
+  const svg = $("graphSvg");
+  if (!svg) return;
+  svg.setAttribute("viewBox", `${cam.x} ${cam.y} ${cam.w} ${cam.h}`);
+  const pct = $("zoomPct");
+  if (pct) pct.textContent = `${Math.round((1000 / cam.w) * 100)}%`;
+  scheduleLabels();
+}
+function animateCam(to, dur = 220) {
+  cancelAnimationFrame(camAnim);
+  if (reducedMotion()) { cam = { ...to }; applyCam(); return; }
+  const from = { ...cam };
+  const t0 = performance.now();
+  const step = (now) => {
+    const p = Math.min(1, (now - t0) / dur);
+    const e = 1 - Math.pow(1 - p, 3);
+    cam = {
+      x: from.x + (to.x - from.x) * e,
+      y: from.y + (to.y - from.y) * e,
+      w: from.w + (to.w - from.w) * e,
+      h: from.h + (to.h - from.h) * e,
+    };
+    applyCam();
+    camAnim = p < 1 ? requestAnimationFrame(step) : null;
+  };
+  camAnim = requestAnimationFrame(step);
+}
+function zoomAt(clientX, clientY, factor, dur = 150) {
+  const svg = $("graphSvg");
+  if (!svg) return;
+  const r = svg.getBoundingClientRect();
+  const fx = (clientX - r.left) / Math.max(r.width, 1);
+  const fy = (clientY - r.top) / Math.max(r.height, 1);
+  const nw = Math.min(FIT.w, Math.max(160, cam.w * factor));
+  const nh = cam.h * (nw / cam.w);
+  animateCam({ x: cam.x + (cam.w - nw) * fx, y: cam.y + (cam.h - nh) * fy, w: nw, h: nh }, dur);
+}
+function zoomCenter(factor) {
+  const svg = $("graphSvg");
+  if (!svg) return;
+  const r = svg.getBoundingClientRect();
+  const dw = $("drawer").classList.contains("open") ? $("drawer").getBoundingClientRect().width : 0;
+  zoomAt(r.left + (r.width - dw) / 2, r.top + r.height / 2, factor, 180);
+}
+function fitCamera() {
+  animateCam({ x: 0, y: 0, w: FIT.w, h: FIT.h }, 220);
+}
+function ensureNodeVisible(x, y) {
+  const svg = $("graphSvg");
+  if (!svg) return;
+  const r = svg.getBoundingClientRect();
+  if (!r.width) return;
+  const dw = $("drawer").classList.contains("open") ? $("drawer").getBoundingClientRect().width : 0;
+  const sx = ((x - cam.x) / cam.w) * r.width;
+  const sy = ((y - cam.y) / cam.h) * r.height;
+  const maxX = r.width - dw - 48;
+  let dx = 0, dy = 0;
+  if (sx < 48) dx = ((sx - 48) / r.width) * cam.w;
+  else if (sx > maxX) dx = ((sx - maxX) / r.width) * cam.w;
+  if (sy < 48) dy = ((sy - 48) / r.height) * cam.h;
+  else if (sy > r.height - 48) dy = ((sy - (r.height - 48)) / r.height) * cam.h;
+  if (dx || dy) animateCam({ ...cam, x: cam.x + dx, y: cam.y + dy }, 180);
 }
 
 function installCamera(svg) {
-  const apply = () => {
-    svg.setAttribute("viewBox", `${cam.x} ${cam.y} ${cam.w} ${cam.h}`);
-    svg.classList.toggle("zoomed", cam.w < 620);
-  };
-  apply();
+  applyCam();
   let panning = false, px = 0, py = 0;
   const endPan = () => { panning = false; svg.classList.remove("panning"); };
   svg.addEventListener("pointerdown", e => {
+    cancelAnimationFrame(camAnim);
+    camAnim = null;
     if (e.button !== 0) return;
     if (e.target.closest && e.target.closest(".gnode")) return;
     panning = true; px = e.clientX; py = e.clientY;
@@ -727,35 +994,121 @@ function installCamera(svg) {
     cam.x -= (e.clientX - px) * (cam.w / Math.max(r.width, 1));
     cam.y -= (e.clientY - py) * (cam.h / Math.max(r.height, 1));
     px = e.clientX; py = e.clientY;
-    apply();
+    applyCam();
   });
   svg.addEventListener("pointerup", endPan);
   svg.addEventListener("pointercancel", endPan);
   svg.addEventListener("wheel", e => {
     e.preventDefault();
-    const r = svg.getBoundingClientRect();
-    const mx = (e.clientX - r.left) / Math.max(r.width, 1);
-    const my = (e.clientY - r.top) / Math.max(r.height, 1);
-    const nw = Math.min(FIT.w, Math.max(160, cam.w * Math.exp(e.deltaY * 0.0015)));
-    const nh = nw * (FIT.h / FIT.w);
-    cam.x += (cam.w - nw) * mx;
-    cam.y += (cam.h - nh) * my;
-    cam.w = nw; cam.h = nh;
-    apply();
+    zoomAt(e.clientX, e.clientY, Math.exp(e.deltaY * 0.0015), 140);
   }, { passive: false });
   svg.addEventListener("dblclick", e => {
     if (e.target.closest && e.target.closest(".gnode")) return;
-    cam = { x: 0, y: 0, w: FIT.w, h: FIT.h };
-    apply();
+    fitCamera();
   });
 }
+
+function layerVisible(e) {
+  if (e.layer === "explicit") return state.layers.explicit;
+  if (e.layer === "lexical") return state.layers.lexical;
+  if (e.layer === "semantic") return e.kind === "weak" ? state.layers.weak : state.layers.semantic;
+  return true;
+}
+function setPressed(b, on) {
+  b.classList.toggle("on", on);
+  b.setAttribute("aria-pressed", on ? "true" : "false");
+}
+function syncHud() {
+  document.querySelectorAll("[data-layer]").forEach(b =>
+    setPressed(b, !!state.layers[b.dataset.layer]));
+  document.querySelectorAll("[data-labels]").forEach(b =>
+    setPressed(b, state.labelsMode === b.dataset.labels));
+  const ego = $("egoBtn");
+  if (ego) setPressed(ego, !!state.ego);
+}
+
+function scheduleLabels() {
+  if (labelRaf) return;
+  labelRaf = requestAnimationFrame(() => { labelRaf = null; applyLabelLayout(); });
+}
+function applyLabelLayout() {
+  const els = state.graphEls;
+  if (!els || !state.graph) return;
+  const svg = els.svg;
+  const rect = svg.getBoundingClientRect();
+  if (!rect.width) return;
+  const k = cam.w / Math.max(rect.width, 1);
+  const fontPx = 11;
+  els.nodeEls.forEach((el) => {
+    const text = el.querySelector("text");
+    const dot = el.querySelector(".dot");
+    const hit = el.querySelector(".hitarea");
+    if (text) {
+      text.style.fontSize = `${(fontPx * k).toFixed(2)}px`;
+      text.style.strokeWidth = `${(3 * k).toFixed(2)}px`;
+      text.setAttribute("x", (10 * k).toFixed(1));
+    }
+    if (dot) dot.setAttribute("r", (5 * k).toFixed(2));
+    if (hit) hit.setAttribute("r", (14 * k).toFixed(1));
+    el.classList.remove("show");
+  });
+
+  const selId = selectionId();
+  const cand = new Map();
+  const add = (id, prio) => {
+    const prev = cand.get(id);
+    if (prev === undefined || prio > prev) cand.set(id, prio);
+  };
+  if (selId) add(selId, 1000);
+  if (hoverId) add(hoverId, 900);
+  if (focusId) add(focusId, 850);
+  const mode = state.labelsMode || "auto";
+  if (mode !== "off") {
+    if (mode === "all") {
+      for (const n of state.graph.nodes) if (!n.ghost) add(n.id, 100 + degreeOf(n.id));
+    } else {
+      const hitIds = new Set(state.hits.map(h => h.note_id));
+      for (const id of hitIds) if (els.pos.has(id)) add(id, 800);
+      const byDeg = state.graph.nodes
+        .filter(n => !n.ghost)
+        .sort((a, b) => (degreeOf(b.id) - degreeOf(a.id)) || a.id.localeCompare(b.id));
+      const cap = cam.w > 800 ? 8 : cam.w > 420 ? 14 : cam.w > 220 ? 36 : byDeg.length;
+      for (const n of byDeg.slice(0, cap)) add(n.id, 100 + degreeOf(n.id));
+    }
+  }
+  if (!cand.size) return;
+  const ordered = [...cand.entries()].sort((a, b) => (b[1] - a[1]) || a[0].localeCompare(b[0]));
+  const placed = [];
+  const overlaps = (x, y, w, h) =>
+    placed.some(p => !(x > p.x + p.w + 8 || x + w + 8 < p.x || y > p.y + p.h + 8 || y + h + 8 < p.y));
+  for (const [id, prio] of ordered) {
+    const el = els.nodeEls.get(id);
+    const text = el && el.querySelector("text");
+    const node = els.pos.get(id);
+    if (!el || !text || !node) continue;
+    const sx = ((node.x - cam.x) / cam.w) * rect.width;
+    const sy = ((node.y - cam.y) / cam.h) * rect.height;
+    const w = Math.max(18, (text.textContent || "").length * (fontPx * 0.72));
+    const h = 15;
+    let bx = sx + 11, by = sy - 7, below = false;
+    if (prio < 850 && overlaps(bx, by, w, h)) {
+      const bx2 = sx + 11, by2 = sy + 10;
+      if (!overlaps(bx2, by2, w, h)) { bx = bx2; by = by2; below = true; }
+      else continue;
+    }
+    text.setAttribute("y", (below ? 15 * k : 3.5 * k).toFixed(1));
+    placed.push({ x: bx, y: by, w, h });
+    el.classList.add("show");
+  }
+}
+
 
 function setFocus(id, on) {
   const els = state.graphEls;
   if (!els) return;
   els.svg.classList.toggle("hovering", on);
   els.svg.querySelectorAll(".focus").forEach(el => el.classList.remove("focus"));
-  if (!on) return;
+  if (!on) { scheduleLabels(); return; }
   const near = new Set([id]);
   for (const e of staticEdges) {
     if (e.a === id) near.add(e.b);
@@ -765,6 +1118,20 @@ function setFocus(id, on) {
     el.classList.toggle("focus", near.has(el.dataset.id)));
   staticEdges.forEach(e =>
     e.el.classList.toggle("focus", e.a === id || e.b === id));
+  scheduleLabels();
+}
+
+function setHover(id, on) {
+  if (on) {
+    clearTimeout(hoverOffTimer);
+    hoverId = id;
+    setFocus(id, true);
+  } else {
+    clearTimeout(hoverOffTimer);
+    hoverOffTimer = setTimeout(() => {
+      if (hoverId === id) { hoverId = null; setFocus(id, false); }
+    }, 120);
+  }
 }
 
 function applyGraphState() {
@@ -800,11 +1167,20 @@ function applyGraphState() {
   if (f.folder) restrict(n => n.folder === f.folder);
   if (f.orphan) restrict(n => (els.degree.get(n.id) || 0) === 0);
   if (f.stale) restrict(n => n.stale);
+  if (f.community) restrict(n => n.community === f.community);
   if (f.conflict) {
     const cids = new Set(state.hits.filter(h => h.conflict_hint).map(h => h.note_id));
     restrict(n => cids.has(n.id));
   }
-  const anyFilter = !!(f.folder || f.orphan || f.stale || f.conflict);
+  if (state.ego && selId) {
+    const egoSet = new Set([selId]);
+    for (const e of staticEdges) {
+      if (e.a === selId) egoSet.add(e.b);
+      if (e.b === selId) egoSet.add(e.a);
+    }
+    visible = visible ? new Set([...visible].filter(id => egoSet.has(id))) : egoSet;
+  }
+  const anyFilter = !!(f.folder || f.community || f.orphan || f.stale || f.conflict);
 
   for (const n of state.graph.nodes) {
     const el = els.nodeEls.get(n.id);
@@ -814,16 +1190,19 @@ function applyGraphState() {
     el.classList.toggle("sel", n.id === selId);
     el.classList.toggle("flt", anyFilter && !!visible && visible.has(n.id));
     el.classList.toggle("dim", visible ? !visible.has(n.id) && n.id !== selId : false);
+    el.style.display = (n.ghost && !state.layers.ghost) ? "none" : "";
   }
   for (const e of staticEdges) {
     const inVisible = visible ? (visible.has(e.a) && visible.has(e.b)) : true;
     e.el.classList.toggle("dim", !inVisible);
     e.el.classList.toggle("hit", hits.has(e.a) && hits.has(e.b));
     e.el.classList.toggle("sel", !!selId && (e.a === selId || e.b === selId));
+    e.el.style.display = layerVisible(e) ? "" : "none";
   }
 
   renderExtraEdges(selId, hits);
   renderFireflies();
+  scheduleLabels();
 }
 
 function renderExtraEdges(selId, hits) {
@@ -1000,7 +1379,7 @@ function renderNote(body) {
   if (sel.loading) { body.innerHTML = `<div class="empty">Reading\u2026</div>`; return; }
   if (sel.error) { body.innerHTML = `<div class="empty">Read failed: ${escapeHtml(sel.error)}</div>`; return; }
   const content = sel.content || "";
-  const { html, outline } = renderMarkdown(content);
+  const { html, outline } = renderMarkdown(content, sel.cite);
   body.innerHTML =
     `<div class="stage-head" style="margin-bottom:8px"><h3 style="margin:0">${escapeHtml(sel.title || sel.path)}</h3></div>` +
     `<div style="display:flex;gap:8px;align-items:center;margin-bottom:8px">` +
@@ -1008,24 +1387,36 @@ function renderNote(body) {
     `<span class="muted" style="font-size:.76rem">${escapeHtml(sel.path)}</span></div>` +
     (outline.length ? `<ul class="outline">${outline.map(o => `<li class="l${o.level}" data-h="${o.id}">${escapeHtml(o.text)}</li>`).join("")}</ul>` : "") +
     `<div class="reader">${html}</div>`;
-  $("copyPath").onclick = () => navigator.clipboard && navigator.clipboard.writeText(sel.path);
+  $("copyPath").onclick = () => {
+    if (navigator.clipboard) {
+      navigator.clipboard.writeText(sel.path).then(() => toast("Path copied")).catch(() => {});
+    }
+  };
   body.querySelectorAll(".outline li").forEach(li => li.onclick = () => {
     const el = body.querySelector("#" + li.dataset.h);
     if (el) el.scrollIntoView({ block: "start" });
   });
+  const citedEl = body.querySelector(".cited");
+  if (citedEl) citedEl.scrollIntoView({ block: "center" });
 }
-function renderMarkdown(text) {
+function renderMarkdown(text, cite) {
   const outline = [];
   let html = "", h = 0;
-  for (const line of text.split("\n")) {
+  const lines = text.split("\n");
+  for (let idx = 0; idx < lines.length; idx++) {
+    const line = lines[idx];
+    const ln = idx + 1;
+    const cited = !!cite && ln >= cite.start && ln <= cite.end;
     const m = /^(#{1,6})\s+(.*)$/.exec(line);
     if (m) {
       const lvl = m[1].length;
       const id = "h" + (h++);
-      outline.push({ id, level: lvl, text: m[2] });
-      html += `<span class="h h${lvl}" id="${id}">${escapeHtml(m[2])}</span>\n`;
+      if (!(h === 1 && lvl === 1)) outline.push({ id, level: lvl, text: m[2] });
+      const inner = `<span class="h h${lvl}" id="${id}">${escapeHtml(m[2])}</span>`;
+      html += (cited ? `<span class="cited">${inner}</span>` : inner) + "\n";
     } else {
-      html += escapeHtml(line) + "\n";
+      const esc = escapeHtml(line);
+      html += (cited ? `<span class="cited">${esc}</span>` : esc) + "\n";
     }
   }
   return { html, outline };
@@ -1085,12 +1476,19 @@ async function openNote(path, meta) {
     is_stale: meta.is_stale,
     superseded_by: meta.superseded_by,
   } : {};
-  state.selected = { path, title: meta?.title || path, meta: normalized, loading: true };
+  state.selected = {
+    path, title: meta?.title || path, meta: normalized, loading: true,
+    cite: (meta && meta.start_line) ? { start: meta.start_line, end: meta.end_line } : null,
+  };
   state.backlinks = [];
   state.drawerTab = "note";
   renderViews();
   if (state.view === "graph") renderGraphStage();
   openDrawer("note");
+  if (state.view === "graph" && state.graph) {
+    const gn = state.graph.nodes.find(x => x.path === path);
+    if (gn) ensureNodeVisible(gn.x, gn.y);
+  }
   try {
     const [read] = await Promise.all([api(`/api/read?path=${encodeURIComponent(path)}`)]);
     state.selected.content = read.content;
@@ -1115,7 +1513,7 @@ let searchTimer = null, searchSeq = 0;
 function setMode(mode) {
   state.mode = mode;
   $("modeToggle").textContent = MODES[mode];
-  $("q").placeholder = `Search notes\u2026  (${MODES[mode]})`;
+  $("q").placeholder = "Search notes\u2026  (Ctrl K)";
 }
 function hideDropdown() { $("dropdown").hidden = true; state.dd = { items: [], active: -1 }; }
 function renderDropdown() {
@@ -1194,6 +1592,15 @@ $("modeToggle").addEventListener("click", () => {
   setMode(order[(order.indexOf(state.mode) + 1) % order.length]);
 });
 $("drawerClose").addEventListener("click", closeDrawer);
+document.querySelectorAll("[data-colormode]").forEach(b => b.onclick = () => {
+  if (state.colorMode === b.dataset.colormode) return;
+  state.colorMode = b.dataset.colormode;
+  try { localStorage.setItem("memor.colorMode", state.colorMode); } catch {}
+  renderFolders();
+  const wrap = $("graphWrap");
+  if (wrap) wrap.remove();
+  if (state.view === "graph") renderGraphStage();
+});
 
 /* Resizable drawer width: drag the left edge, persisted per browser */
 (function initDrawerResize() {
@@ -1295,7 +1702,9 @@ function toggleSidebar() {
   state.collapsed = !state.collapsed;
   $("app").classList.toggle("collapsed", state.collapsed);
   document.querySelectorAll("#views button").forEach(b => {
-    b.textContent = state.collapsed ? b.dataset.short : b.dataset.label;
+    const lab = b.querySelector(".vlabel");
+    const text = state.collapsed ? b.dataset.short : b.dataset.label;
+    if (lab) lab.textContent = text;
   });
 }
 

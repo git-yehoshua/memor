@@ -74,9 +74,12 @@ background (auto re-index + incremental embed on every save).
   `/api/*` and adds no second service.
 - The graph is layered (schema v3): explicit links (including
   `[[Note Title]]` resolved via unique title/alias), lexical title/alias
-  mentions, and — on embed builds — semantic chunk-kNN edges with CSLS
-  correction, stored with provenance in SQLite. Unresolved targets appear as
+  mentions, and — on embed builds — calibrated semantic chunk-kNN edges with
+  CSLS correction, stored with provenance in SQLite. Unresolved targets appear as
   dashed ghost nodes; `/api/graph` returns each edge's layer and confidence.
+  Layout is component-packed and deterministic; labels are Auto/Off/All with
+  collision culling, and HUD toggles hide/show layers, weak semantic edges,
+  and ghosts.
   Leiden communities are stored at three resolutions with stable ids and
   deterministic labels. `memor graph build | status` rebuilds/inspects the
   layer.

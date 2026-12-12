@@ -84,6 +84,17 @@ async function main() {
   const rove = await evalJs("(()=>{const first=document.querySelector('.gnode[tabindex=\"0\"]');first.focus();first.dispatchEvent(new KeyboardEvent('keydown',{key:'ArrowRight',bubbles:true}));const a=document.activeElement;return {isNode:!!(a&&a.classList&&a.classList.contains('gnode')),moved:a!==first,roving:document.querySelectorAll('.gnode[tabindex=\"0\"]').length};})()");
   check("arrow keys move focus between nodes", rove.isNode && rove.moved && rove.roving === 1, JSON.stringify(rove));
 
+  const labelsFit = await evalJs("document.querySelectorAll('.gnode.show').length");
+  check("labels capped at fit", labelsFit <= 12, String(labelsFit));
+  await evalJs("(()=>{const a=document.getElementById('zoomIn');if(a){a.click();a.click();}return true})()");
+  await sleep(600);
+  const labelsZoom = await evalJs("({n:document.querySelectorAll('.gnode.show').length,pct:document.getElementById('zoomPct').textContent})");
+  check("zoom reveals capped labels", labelsZoom.n <= 25 && parseInt(labelsZoom.pct) > 100, JSON.stringify(labelsZoom));
+  await evalJs("(()=>{const f=document.getElementById('fitBtn');if(f)f.click();return true})()");
+  await sleep(400);
+  const layerToggle = await evalJs("(()=>{const b=document.querySelector('[data-layer=\"semantic\"]');if(!b)return null;const before=b.getAttribute('aria-pressed');b.click();return before+'->'+b.getAttribute('aria-pressed');})()");
+  check("semantic layer toggles", typeof layerToggle === "string" && layerToggle.includes("->") && layerToggle !== "true->true", String(layerToggle));
+
   const orphan = await evalJs("(()=>{const b=[...document.querySelectorAll('.filter')].find(x=>x.dataset.f==='orphan');if(!b)return null;b.click();const on={active:!!document.querySelector('.filter[data-f=\"orphan\"].active'),flt:document.querySelectorAll('.gnode.flt').length,dim:document.querySelectorAll('.gnode.dim').length,nodes:document.querySelectorAll('.gnode').length};b.click();return on})()");
   check("orphan filter classifies nodes", orphan && orphan.active && orphan.nodes > 0 && orphan.flt + orphan.dim === orphan.nodes, JSON.stringify(orphan));
 

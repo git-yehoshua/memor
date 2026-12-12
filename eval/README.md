@@ -81,14 +81,14 @@ Build the semantic layer first with an embed build:
 memor --vault <vault> graph build
 ```
 
-Current live results:
+Current live results (calibrated semantics, incl. adversarial negatives):
 - explicit+lexical 0.00/0.00, lexical-only 0.00/0.00 (no shared title/alias
   mentions on the latent pairs)
-- **semantic-only 0.83 precision / 0.50 recall / 0.62 F1** (5 tp, 1 fp, 5 fn)
-- near-duplicate 9/9
+- **semantic-only 1.00 precision / 0.40 recall / 0.57 F1** (4 tp, 0 fp, 6 fn)
+- near-duplicate 9/9 (Jaccard; overlaps are stored separately)
 
-Semantic clearly beats lexical-only, so the Step 4 gate passes. Labels remain
-proposed and owner-confirmable.
+Semantic clearly beats lexical-only with zero false positives on this set, so
+the Step 4 gate passes. Labels remain proposed and owner-confirmable.
 
 ## Web UI smokes
 

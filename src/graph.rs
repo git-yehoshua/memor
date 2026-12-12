@@ -1,9 +1,10 @@
 //! Deterministic graph layout for the local web UI (`/api/graph`).
 //!
-//! Positions are a pure function of the node/edge structure. The node set is
-//! sorted by stable id and a single-threaded force layout runs from a seeded
-//! circular start, so the same vault yields the same picture on every reload,
-//! resize, and theme change. Callers cache the result by a structure hash.
+//! Positions are a pure function of the node/edge structure. Live notes are
+//! laid out per connected component (weighted springs), components are packed
+//! into the stage, and ghost targets are tethered to their source note. The
+//! same vault yields the same picture on every reload, resize, and theme
+//! change. Callers cache the result by a structure hash.
 
 use crate::model::Note;
 use std::collections::{HashMap, HashSet};
@@ -18,6 +19,8 @@ pub struct GraphNode {
     pub y: f64,
     pub stale: bool,
     pub ghost: bool,
+    pub community: Option<String>,
+    pub community_label: Option<String>,
 }
 
 #[derive(Clone, Debug, serde::Serialize)]
@@ -45,6 +48,8 @@ pub struct NodeSpec {
     pub title: String,
     pub stale: bool,
     pub ghost: bool,
+    pub community: Option<String>,
+    pub community_label: Option<String>,
 }
 
 /// Minimal edge input carrying its layer and provenance.
@@ -78,9 +83,17 @@ pub fn structure_hash(notes: &[Note], links: &[(String, String)]) -> u64 {
 /// Stable fingerprint of the layered graph input (positions depend on it).
 pub fn layered_hash(nodes: &[NodeSpec], edges: &[EdgeSpec]) -> u64 {
     use std::hash::{Hash, Hasher};
-    let mut node_keys: Vec<(&str, &str, bool, bool)> = nodes
+    let mut node_keys: Vec<(&str, &str, bool, bool, Option<&str>)> = nodes
         .iter()
-        .map(|n| (n.id.as_str(), n.path.as_str(), n.stale, n.ghost))
+        .map(|n| {
+            (
+                n.id.as_str(),
+                n.path.as_str(),
+                n.stale,
+                n.ghost,
+                n.community.as_deref(),
+            )
+        })
         .collect();
     node_keys.sort();
     let mut edge_keys: Vec<(&str, &str, &str, &str)> = edges
@@ -120,6 +133,7 @@ fn unit(id: &str) -> f64 {
 const W: f64 = 1000.0;
 const H: f64 = 700.0;
 const PAD: f64 = 48.0;
+const GUTTER: f64 = 18.0;
 
 /// Build from explicit Markdown links only (tests and simple callers).
 pub fn build(notes: &[Note], links: &[(String, String)]) -> Graph {
@@ -131,6 +145,8 @@ pub fn build(notes: &[Note], links: &[(String, String)]) -> Graph {
             title: n.title.clone(),
             stale: n.is_stale,
             ghost: false,
+            community: None,
+            community_label: None,
         })
         .collect();
     let by_id: HashMap<&str, &NodeSpec> = specs.iter().map(|s| (s.id.as_str(), s)).collect();
@@ -169,8 +185,23 @@ pub fn build(notes: &[Note], links: &[(String, String)]) -> Graph {
     build_layered(&specs, &edges)
 }
 
-/// Lay out live notes plus ghosts and undirected-deduplicate edges within each
-/// layer/kind, keeping the first direction as drawn input.
+fn spring_weight(e: &EdgeSpec) -> f64 {
+    let base = match e.layer.as_str() {
+        "explicit" => 1.0,
+        "lexical" => 0.333,
+        "semantic" => match e.kind.as_str() {
+            "overlap" => 0.4,
+            "weak" => 0.083,
+            _ => 0.2,
+        },
+        _ => 0.1,
+    };
+    (base * e.weight.clamp(0.05, 1.5)).max(0.01)
+}
+
+/// Lay out live notes plus ghosts. Live notes are force-laid-out per connected
+/// component with weighted springs, components are shelf-packed into the stage,
+/// and ghosts are tethered near their source note.
 pub fn build_layered(nodes: &[NodeSpec], edges: &[EdgeSpec]) -> Graph {
     let mut sorted: Vec<&NodeSpec> = nodes.iter().collect();
     sorted.sort_by(|a, b| a.id.cmp(&b.id));
@@ -185,7 +216,7 @@ pub fn build_layered(nodes: &[NodeSpec], edges: &[EdgeSpec]) -> Graph {
         .collect();
 
     let mut seen: HashSet<(usize, usize, &str, &str)> = HashSet::new();
-    let mut pairs: Vec<(usize, usize)> = Vec::new();
+    let mut spring: Vec<(usize, usize, f64)> = Vec::new();
     let mut out_edges: Vec<GraphEdge> = Vec::new();
     for e in edges {
         let (Some(&a), Some(&b)) = (
@@ -201,7 +232,7 @@ pub fn build_layered(nodes: &[NodeSpec], edges: &[EdgeSpec]) -> Graph {
         if !seen.insert((lo, hi, e.layer.as_str(), e.kind.as_str())) {
             continue;
         }
-        pairs.push((lo, hi));
+        spring.push((lo, hi, spring_weight(e)));
         out_edges.push(GraphEdge {
             source: e.source.clone(),
             target: e.target.clone(),
@@ -213,53 +244,229 @@ pub fn build_layered(nodes: &[NodeSpec], edges: &[EdgeSpec]) -> Graph {
         });
     }
 
-    let ids: Vec<&str> = sorted.iter().map(|s| s.id.as_str()).collect();
-    let mut pos: Vec<(f64, f64)> = (0..n)
-        .map(|i| {
-            let angle = std::f64::consts::TAU * (i as f64) / (n as f64);
-            let r = 0.35 + 0.05 * unit(ids[i]);
-            (r * angle.cos(), r * angle.sin())
-        })
+    let live_idx: Vec<usize> = sorted
+        .iter()
+        .enumerate()
+        .filter(|(_, s)| !s.ghost)
+        .map(|(i, _)| i)
         .collect();
-    if n > 1 {
-        layout(&mut pos, &pairs);
+
+    // Connected components over live nodes.
+    let mut parent: Vec<usize> = (0..n).collect();
+    fn find(p: &mut [usize], mut x: usize) -> usize {
+        while p[x] != x {
+            let nxt = p[x];
+            p[x] = p[nxt];
+            x = nxt;
+        }
+        x
+    }
+    fn union(p: &mut [usize], a: usize, b: usize) {
+        let (ra, rb) = (find(p, a), find(p, b));
+        if ra != rb {
+            p[rb] = ra;
+        }
+    }
+    for &(a, b, _) in &spring {
+        if !sorted[a].ghost && !sorted[b].ghost {
+            union(&mut parent, a, b);
+        }
+    }
+    let mut comp_map: HashMap<usize, Vec<usize>> = HashMap::new();
+    for &i in &live_idx {
+        let r = find(&mut parent, i);
+        comp_map.entry(r).or_default().push(i);
+    }
+    let mut comps: Vec<Vec<usize>> = comp_map.into_values().collect();
+    comps.sort_by(|a, b| {
+        b.len().cmp(&a.len()).then_with(|| {
+            a.iter()
+                .map(|&i| sorted[i].id.as_str())
+                .min()
+                .cmp(&b.iter().map(|&i| sorted[i].id.as_str()).min())
+        })
+    });
+
+    // Per-component force layout, normalized to the unit square (aspect-kept).
+    struct CompLocal {
+        members: Vec<usize>,
+        unit: Vec<(f64, f64)>,
+        aspect: f64,
+    }
+    let mut locals: Vec<CompLocal> = Vec::with_capacity(comps.len());
+    for members in comps {
+        if members.len() == 1 {
+            locals.push(CompLocal {
+                members,
+                unit: vec![(0.5, 0.5)],
+                aspect: 1.0,
+            });
+            continue;
+        }
+        let local_of: HashMap<usize, usize> = members
+            .iter()
+            .enumerate()
+            .map(|(li, &gi)| (gi, li))
+            .collect();
+        let ledges: Vec<(usize, usize, f64)> = spring
+            .iter()
+            .filter_map(|&(a, b, w)| {
+                let (la, lb) = (*local_of.get(&a)?, *local_of.get(&b)?);
+                Some((la, lb, w))
+            })
+            .collect();
+        let m = members.len();
+        let mut pos: Vec<(f64, f64)> = (0..m)
+            .map(|i| {
+                let angle = std::f64::consts::TAU * (i as f64) / (m as f64);
+                let r = 0.35 + 0.05 * unit(sorted[members[i]].id.as_str());
+                (r * angle.cos(), r * angle.sin())
+            })
+            .collect();
+        layout(&mut pos, &ledges);
+        let (mut minx, mut maxx) = (f64::INFINITY, f64::NEG_INFINITY);
+        let (mut miny, mut maxy) = (f64::INFINITY, f64::NEG_INFINITY);
+        for (x, y) in &pos {
+            minx = minx.min(*x);
+            maxx = maxx.max(*x);
+            miny = miny.min(*y);
+            maxy = maxy.max(*y);
+        }
+        let span_x = maxx - minx;
+        let span_y = maxy - miny;
+        let (unit, aspect) = if span_x < 1e-9 && span_y < 1e-9 {
+            (pos.iter().map(|_| (0.5, 0.5)).collect::<Vec<_>>(), 1.0)
+        } else {
+            let s = 1.0 / span_x.max(span_y).max(1e-9);
+            let uw = span_x * s;
+            let uh = span_y * s;
+            let ox = (1.0 - uw) / 2.0;
+            let oy = (1.0 - uh) / 2.0;
+            let unit = pos
+                .iter()
+                .map(|(x, y)| (ox + (x - minx) * s, oy + (y - miny) * s))
+                .collect::<Vec<_>>();
+            let aspect = (span_x / span_y.max(1e-9)).clamp(0.35, 2.8);
+            (unit, aspect)
+        };
+        locals.push(CompLocal {
+            members,
+            unit,
+            aspect,
+        });
     }
 
-    let (mut minx, mut maxx) = (f64::INFINITY, f64::NEG_INFINITY);
-    let (mut miny, mut maxy) = (f64::INFINITY, f64::NEG_INFINITY);
-    for (x, y) in &pos {
-        minx = minx.min(*x);
-        maxx = maxx.max(*x);
-        miny = miny.min(*y);
-        maxy = maxy.max(*y);
+    // Shelf-pack components into the stage, scaled to fit if needed.
+    let inner_w = W - 2.0 * PAD;
+    let inner_h = H - 2.0 * PAD;
+    let total_nodes = live_idx.len().max(1) as f64;
+    let mut desired: Vec<(f64, f64)> = Vec::with_capacity(locals.len());
+    for c in &locals {
+        let want_area = inner_w * inner_h * (c.members.len() as f64 / total_nodes);
+        let mut h = (want_area / c.aspect).sqrt();
+        let mut w = c.aspect * h;
+        if w > inner_w {
+            w = inner_w;
+            h = w / c.aspect;
+        }
+        w = w.max(30.0);
+        h = h.max(30.0);
+        desired.push((w, h));
     }
-    let span_x = maxx - minx;
-    let span_y = maxy - miny;
-    let (ox, oy, scale) = if n == 1 || (span_x < 1e-9 && span_y < 1e-9) {
-        (W / 2.0, H / 2.0, 0.0)
-    } else {
-        let sx = (W - 2.0 * PAD) / span_x.max(1e-9);
-        let sy = (H - 2.0 * PAD) / span_y.max(1e-9);
-        let s = sx.min(sy);
-        ((W - span_x * s) / 2.0, (H - span_y * s) / 2.0, s)
+    let pack = |scale: f64| -> (Vec<(f64, f64, f64, f64)>, f64) {
+        let mut placed: Vec<(f64, f64, f64, f64)> = Vec::with_capacity(locals.len());
+        let (mut x, mut y, mut row_h) = (PAD, PAD, 0.0f64);
+        for &(dw, dh) in &desired {
+            let (w, h) = (dw * scale, dh * scale);
+            if x + w > W - PAD {
+                x = PAD;
+                y += row_h + GUTTER;
+                row_h = 0.0;
+            }
+            placed.push((x, y, w, h));
+            x += w + GUTTER;
+            row_h = row_h.max(h);
+        }
+        (placed, y + row_h - PAD)
     };
+    let mut scale = 1.0f64;
+    let (mut boxes, mut total_h) = pack(scale);
+    for _ in 0..3 {
+        if total_h <= 0.0 || (total_h - inner_h).abs() < 2.0 {
+            break;
+        }
+        let next = (scale * inner_h / total_h).clamp(0.2, 2.4);
+        if (next - scale).abs() < 0.01 {
+            break;
+        }
+        scale = next;
+        (boxes, total_h) = pack(scale);
+        if total_h > inner_h {
+            scale *= inner_h / total_h;
+            (boxes, total_h) = pack(scale);
+            break;
+        }
+    }
+    // Stretch the packed rows to fill the stage height (positions only;
+    // letterboxing below preserves each component's aspect).
+    if total_h > 1.0 {
+        let sy = (inner_h / total_h).clamp(0.5, 2.0);
+        for b in &mut boxes {
+            b.1 = PAD + (b.1 - PAD) * sy;
+            b.3 *= sy;
+        }
+    }
+
+    let mut final_pos = vec![(0.0f64, 0.0f64); n];
+    for (ci, comp) in locals.iter().enumerate() {
+        let (bx, by, bw, bh) = boxes[ci];
+        for (li, &gi) in comp.members.iter().enumerate() {
+            let (ux, uy) = comp.unit[li];
+            final_pos[gi] = (bx + ux * bw, by + uy * bh);
+        }
+    }
+
+    // Ghost tethers: place each ghost near its (first) live neighbour.
+    let mut ghost_count: HashMap<usize, usize> = HashMap::new();
+    for (gi, spec) in sorted.iter().enumerate() {
+        if !spec.ghost {
+            continue;
+        }
+        let neighbour = out_edges.iter().find_map(|edge| {
+            if edge.source == spec.id {
+                id_to_idx.get(edge.target.as_str()).copied()
+            } else if edge.target == spec.id {
+                id_to_idx.get(edge.source.as_str()).copied()
+            } else {
+                None
+            }
+        });
+        let (nx, ny) = neighbour.map_or((24.0, 24.0), |k| final_pos[k]);
+        let anchor = neighbour.unwrap_or(0);
+        let idx_here = ghost_count.entry(anchor).or_insert(0);
+        let angle = unit(spec.id.as_str()) * std::f64::consts::TAU + (*idx_here as f64) * 0.9;
+        *idx_here += 1;
+        let dist = 26.0;
+        final_pos[gi] = (
+            (nx + angle.cos() * dist).clamp(14.0, W - 14.0),
+            (ny + angle.sin() * dist).clamp(14.0, H - 14.0),
+        );
+    }
 
     let nodes_out = sorted
         .iter()
         .enumerate()
-        .map(|(i, spec)| {
-            let x = ox + (pos[i].0 - minx) * scale;
-            let y = oy + (pos[i].1 - miny) * scale;
-            GraphNode {
-                id: spec.id.clone(),
-                path: spec.path.clone(),
-                title: spec.title.clone(),
-                folder: folder_of(&spec.path),
-                x: (x * 100.0).round() / 100.0,
-                y: (y * 100.0).round() / 100.0,
-                stale: spec.stale,
-                ghost: spec.ghost,
-            }
+        .map(|(i, spec)| GraphNode {
+            id: spec.id.clone(),
+            path: spec.path.clone(),
+            title: spec.title.clone(),
+            folder: folder_of(&spec.path),
+            x: (final_pos[i].0 * 100.0).round() / 100.0,
+            y: (final_pos[i].1 * 100.0).round() / 100.0,
+            stale: spec.stale,
+            ghost: spec.ghost,
+            community: spec.community.clone(),
+            community_label: spec.community_label.clone(),
         })
         .collect();
 
@@ -269,10 +476,12 @@ pub fn build_layered(nodes: &[NodeSpec], edges: &[EdgeSpec]) -> Graph {
     }
 }
 
-/// Fruchterman–Reingold on the normalized unit area, deterministic because the
-/// start positions are seeded from node ids and node/edge order is sorted.
-fn layout(pos: &mut [(f64, f64)], edges: &[(usize, usize)]) {
+/// Fruchterman–Reingold on the normalized unit area with weighted springs.
+fn layout(pos: &mut [(f64, f64)], edges: &[(usize, usize, f64)]) {
     let n = pos.len();
+    if n == 0 {
+        return;
+    }
     let k = (1.0 / n as f64).sqrt();
     let iters = 320usize;
     let mut temp = 0.5f64;
@@ -294,11 +503,11 @@ fn layout(pos: &mut [(f64, f64)], edges: &[(usize, usize)]) {
             }
         }
 
-        for &(a, b) in edges {
+        for &(a, b, w) in edges {
             let dx = pos[a].0 - pos[b].0;
             let dy = pos[a].1 - pos[b].1;
             let d = (dx * dx + dy * dy).sqrt().max(1e-6);
-            let f = d * d / k;
+            let f = w * d * d / k;
             let (ux, uy) = (dx / d, dy / d);
             disp[a].0 -= ux * f;
             disp[a].1 -= uy * f;
@@ -352,6 +561,8 @@ mod tests {
             title: path.to_string(),
             stale: false,
             ghost,
+            community: None,
+            community_label: None,
         }
     }
 
@@ -452,6 +663,43 @@ mod tests {
             assert!(node.x >= 0.0 && node.x <= W);
             assert!(node.y >= 0.0 && node.y <= H);
         }
+    }
+
+    #[test]
+    fn disconnected_components_stay_in_viewbox() {
+        let nodes = vec![
+            spec("a1", "a1.md", false),
+            spec("a2", "a2.md", false),
+            spec("b1", "b1.md", false),
+            spec("b2", "b2.md", false),
+        ];
+        let edges = vec![
+            edge("a1", "a2", "explicit", "link"),
+            edge("b1", "b2", "explicit", "link"),
+        ];
+        let g1 = build_layered(&nodes, &edges);
+        let g2 = build_layered(&nodes, &edges);
+        assert_eq!(g1.nodes.len(), 4);
+        for (x, y) in g1.nodes.iter().zip(g2.nodes.iter()) {
+            assert_eq!(
+                (x.x, x.y),
+                (y.x, y.y),
+                "packed layout must be deterministic"
+            );
+            assert!(x.x >= 0.0 && x.x <= W && x.y >= 0.0 && x.y <= H);
+        }
+    }
+
+    #[test]
+    fn ghost_stays_tethered_near_its_source() {
+        let nodes = vec![spec("a", "a.md", false), spec("ghost:x", "x.md", true)];
+        let edges = vec![edge("a", "ghost:x", "explicit", "link")];
+        let g = build_layered(&nodes, &edges);
+        let a = g.nodes.iter().find(|n| n.id == "a").unwrap();
+        let gh = g.nodes.iter().find(|n| n.ghost).unwrap();
+        let dist = ((a.x - gh.x).powi(2) + (a.y - gh.y).powi(2)).sqrt();
+        assert!(dist < 80.0, "ghost too far from source: {dist}");
+        assert!(gh.x >= 0.0 && gh.x <= W && gh.y >= 0.0 && gh.y <= H);
     }
 
     #[test]

@@ -1858,53 +1858,108 @@ impl Store {
     }
 
     /// Recompute semantic edges from stored chunk vectors (embed build only).
-    /// Strong = mutual note-level top-5; weak = one-sided top-3. Scores are
-    /// CSLS-corrected; the best chunk pair is stored as evidence.
+    /// Drops heading-only/front-matter stub chunks when a note has real prose,
+    /// downweights high-DF boilerplate headings, separates near-duplicates as
+    /// `overlap` (so they do not consume topical neighbour slots), and ranks
+    /// remaining pairs by multi-chunk CSLS. Strong = mutual top-5 above a margin;
+    /// weak = near-reciprocal top-3/7 above a smaller margin. The best chunk
+    /// pair is stored as evidence.
     #[cfg(feature = "embed")]
     pub fn rebuild_semantic_edges(&mut self) -> Result<usize> {
         use rusqlite::types::Value;
 
-        struct Cv {
+        struct RawChunk {
+            rowid: i64,
             chunk_id: String,
             note_id: String,
             start: u32,
             end: u32,
+            prose_words: usize,
+            leaf_heading: Option<String>,
+        }
+        struct Cv {
+            chunk_id: String,
+            note_idx: usize,
+            start: u32,
+            end: u32,
+            spec: f64,
             v: Vec<f32>,
         }
+        struct PairCand {
+            u: usize,
+            v: usize,
+            pair_sim: f64,
+            best_raw: f64,
+            best_ci: usize,
+            best_cj: usize,
+            is_overlap: bool,
+        }
 
-        let notes: Vec<(String, String, String)> = self
+        let mut notes: Vec<(String, String, String)> = self
             .conn
             .prepare("SELECT id, path, revision_id FROM notes WHERE deleted = 0")?
             .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?
             .collect::<std::result::Result<Vec<_>, _>>()?;
-        let meta: HashMap<String, (String, String)> = notes
+        notes.sort_by(|a, b| a.0.cmp(&b.0));
+        let note_idx_by_id: HashMap<&str, usize> = notes
             .iter()
-            .map(|(id, path, rev)| (id.clone(), (path.clone(), rev.clone())))
+            .enumerate()
+            .map(|(i, (id, _, _))| (id.as_str(), i))
             .collect();
 
-        let rows: Vec<(i64, String, String, u32, u32)> = self
+        let raw_rows: Vec<RawChunk> = self
             .conn
             .prepare(
-                "SELECT m.rowid, m.chunk_id, c.note_id, c.start_line, c.end_line
+                "SELECT m.rowid, m.chunk_id, c.note_id, c.start_line, c.end_line, c.heading_path, c.text
                  FROM vec_map m JOIN chunks c ON c.id = m.chunk_id
                  JOIN notes n ON n.id = c.note_id
                  WHERE n.deleted = 0 ORDER BY m.rowid",
             )?
             .query_map([], |r| {
-                Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?))
+                let heading_json: String = r.get(5)?;
+                let text: String = r.get(6)?;
+                let (prose_words, leaf_heading) = chunk_prose_stats(&text, &heading_json);
+                Ok(RawChunk {
+                    rowid: r.get(0)?,
+                    chunk_id: r.get(1)?,
+                    note_id: r.get(2)?,
+                    start: r.get(3)?,
+                    end: r.get(4)?,
+                    prose_words,
+                    leaf_heading,
+                })
             })?
             .collect::<std::result::Result<Vec<_>, _>>()?;
 
-        let mut cvs: Vec<Cv> = Vec::with_capacity(rows.len());
-        for (rowid, chunk_id, note_id, start, end) in rows {
+        let mut max_words_per_note = vec![0usize; notes.len()];
+        let mut heading_notes: HashMap<String, HashSet<usize>> = HashMap::new();
+        for rc in &raw_rows {
+            if let Some(&ni) = note_idx_by_id.get(rc.note_id.as_str()) {
+                max_words_per_note[ni] = max_words_per_note[ni].max(rc.prose_words);
+                if let Some(h) = &rc.leaf_heading {
+                    heading_notes.entry(h.clone()).or_default().insert(ni);
+                }
+            }
+        }
+
+        let mut cvs: Vec<Cv> = Vec::with_capacity(raw_rows.len());
+        let mut note_chunks: Vec<Vec<usize>> = vec![Vec::new(); notes.len()];
+        for rc in raw_rows {
+            let Some(&ni) = note_idx_by_id.get(rc.note_id.as_str()) else {
+                continue;
+            };
+            // Drop heading-only/front-matter stubs when the note has real prose.
+            if max_words_per_note[ni] >= 10 && rc.prose_words < 6 {
+                continue;
+            }
             let value: Value = match self.conn.query_row(
                 "SELECT embedding FROM vec_chunks WHERE rowid = ?1",
-                params![rowid],
+                params![rc.rowid],
                 |r| r.get(0),
             ) {
                 Ok(v) => v,
                 Err(e) => {
-                    tracing::warn!("semantic skipping rowid {rowid}: {e}");
+                    tracing::warn!("semantic skipping rowid {}: {e}", rc.rowid);
                     continue;
                 }
             };
@@ -1918,112 +1973,234 @@ impl Store {
             for x in &mut v {
                 *x /= norm;
             }
+            let df = rc
+                .leaf_heading
+                .as_ref()
+                .and_then(|h| heading_notes.get(h))
+                .map_or(1, HashSet::len);
+            let df_factor = if df >= 3 {
+                (1.0 / (1.0 + 0.08 * (df - 2) as f64)).max(0.76)
+            } else {
+                1.0
+            };
+            let len_factor = if max_words_per_note[ni] >= 25 && rc.prose_words < 20 {
+                0.84 + 0.16 * (rc.prose_words as f64 / 20.0)
+            } else {
+                1.0
+            };
+            let idx = cvs.len();
             cvs.push(Cv {
-                chunk_id,
-                note_id,
-                start,
-                end,
+                chunk_id: rc.chunk_id,
+                note_idx: ni,
+                start: rc.start,
+                end: rc.end,
+                spec: df_factor * len_factor,
                 v,
             });
+            note_chunks[ni].push(idx);
         }
 
         // Explicit pairs are known; the semantic layer adds discovery only.
-        let mut explicit: HashSet<(String, String)> = HashSet::new();
+        let mut explicit: HashSet<(usize, usize)> = HashSet::new();
         let pairs: Vec<(String, String)> = self
             .conn
             .prepare("SELECT src_note, dst_note FROM edges WHERE layer = 'explicit'")?
             .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?
             .collect::<std::result::Result<Vec<_>, _>>()?;
         for (a, b) in pairs {
-            let key = if a <= b { (a, b) } else { (b, a) };
-            explicit.insert(key);
-        }
-
-        // Best chunk pair per unordered note pair.
-        let mut best: HashMap<(String, String), (f64, usize, usize)> = HashMap::new();
-        for i in 0..cvs.len() {
-            for j in (i + 1)..cvs.len() {
-                if cvs[i].note_id == cvs[j].note_id {
-                    continue;
-                }
-                let mut dot = 0f32;
-                for (a, b) in cvs[i].v.iter().zip(cvs[j].v.iter()) {
-                    dot += a * b;
-                }
-                let s = dot as f64;
-                let key = if cvs[i].note_id <= cvs[j].note_id {
-                    (cvs[i].note_id.clone(), cvs[j].note_id.clone())
-                } else {
-                    (cvs[j].note_id.clone(), cvs[i].note_id.clone())
-                };
-                let entry = best.entry(key).or_insert((f64::NEG_INFINITY, i, j));
-                if s > entry.0 {
-                    *entry = (s, i, j);
-                }
+            if let (Some(&ia), Some(&ib)) = (
+                note_idx_by_id.get(a.as_str()),
+                note_idx_by_id.get(b.as_str()),
+            ) {
+                let key = if ia <= ib { (ia, ib) } else { (ib, ia) };
+                explicit.insert(key);
             }
         }
-
-        // CSLS: r(note) = mean similarity to its nearest neighbours.
-        let mut neigh: HashMap<String, Vec<(f64, String)>> = HashMap::new();
-        for ((a, b), (s, _, _)) in &best {
-            neigh.entry(a.clone()).or_default().push((*s, b.clone()));
-            neigh.entry(b.clone()).or_default().push((*s, a.clone()));
-        }
-        let mut rstat: HashMap<String, f64> = HashMap::new();
-        for (note, list) in &mut neigh {
-            list.sort_by(|x, y| y.0.partial_cmp(&x.0).unwrap_or(std::cmp::Ordering::Equal));
-            let top = list.iter().take(10);
-            let (sum, count) = top.fold((0.0, 0usize), |(s, c), (v, _)| (s + v, c + 1));
-            rstat.insert(
-                note.clone(),
-                if count > 0 { sum / count as f64 } else { 0.0 },
-            );
-        }
-
-        // Rank neighbours by CSLS-adjusted score.
-        let mut ranked: HashMap<String, Vec<(f64, String)>> = HashMap::new();
-        for ((a, b), (s, _, _)) in &best {
-            let adj = 2.0 * s
-                - rstat.get(a).copied().unwrap_or(0.0)
-                - rstat.get(b).copied().unwrap_or(0.0);
-            ranked.entry(a.clone()).or_default().push((adj, b.clone()));
-            ranked.entry(b.clone()).or_default().push((adj, a.clone()));
-        }
-        let mut top5: HashMap<String, HashSet<String>> = HashMap::new();
-        let mut top3: HashMap<String, HashSet<String>> = HashMap::new();
-        for (note, list) in &mut ranked {
-            list.sort_by(|x, y| y.0.partial_cmp(&x.0).unwrap_or(std::cmp::Ordering::Equal));
-            top5.insert(
-                note.clone(),
-                list.iter().take(5).map(|(_, n)| n.clone()).collect(),
-            );
-            top3.insert(
-                note.clone(),
-                list.iter().take(3).map(|(_, n)| n.clone()).collect(),
-            );
-        }
-
-        // (a, b, kind, confidence, weight)
-        let mut drafts: Vec<(String, String, &'static str, f64, f64)> = Vec::new();
-        for ((a, b), (s, _, _)) in &best {
-            if explicit.contains(&(a.clone(), b.clone())) {
-                continue;
-            }
-            let mutual = top5.get(a).is_some_and(|t| t.contains(b))
-                && top5.get(b).is_some_and(|t| t.contains(a));
-            let one = top3.get(a).is_some_and(|t| t.contains(b))
-                || top3.get(b).is_some_and(|t| t.contains(a));
-            if mutual {
-                drafts.push((a.clone(), b.clone(), "strong", 0.8, *s));
-            } else if one {
-                drafts.push((a.clone(), b.clone(), "weak", 0.5, *s));
-            }
-        }
-        drafts.sort_by(|x, y| (x.0.as_str(), x.1.as_str()).cmp(&(y.0.as_str(), y.1.as_str())));
 
         let model = self
             .get_meta("embedding_model")?
             .unwrap_or_else(|| "unknown".to_string());
+        let is_stub = model == "stub-hashing-384";
+
+        // Per-note-pair chunk evidence: best weighted pair + raw best, with
+        // symmetric top-3 means for multi-chunk aggregation.
+        let mut cands: Vec<PairCand> = Vec::new();
+        for u in 0..notes.len() {
+            let cu = &note_chunks[u];
+            if cu.is_empty() {
+                continue;
+            }
+            for (v, cv) in note_chunks.iter().enumerate().skip(u + 1) {
+                if cv.is_empty() {
+                    continue;
+                }
+
+                let mut max_raw_u = vec![f64::NEG_INFINITY; cu.len()];
+                let mut max_ws_u = vec![f64::NEG_INFINITY; cu.len()];
+                let mut max_raw_v = vec![f64::NEG_INFINITY; cv.len()];
+                let mut max_ws_v = vec![f64::NEG_INFINITY; cv.len()];
+                let mut best_ws = f64::NEG_INFINITY;
+                let mut best_raw = f64::NEG_INFINITY;
+                let mut best_ci = cu[0];
+                let mut best_cj = cv[0];
+
+                for (li, &ci) in cu.iter().enumerate() {
+                    let c_i = &cvs[ci];
+                    for (lj, &cj) in cv.iter().enumerate() {
+                        let c_j = &cvs[cj];
+                        let mut dot = 0f32;
+                        for (x, y) in c_i.v.iter().zip(c_j.v.iter()) {
+                            dot += x * y;
+                        }
+                        let raw = dot as f64;
+                        let ws = raw * c_i.spec * c_j.spec;
+                        if raw > max_raw_u[li] {
+                            max_raw_u[li] = raw;
+                        }
+                        if ws > max_ws_u[li] {
+                            max_ws_u[li] = ws;
+                        }
+                        if raw > max_raw_v[lj] {
+                            max_raw_v[lj] = raw;
+                        }
+                        if ws > max_ws_v[lj] {
+                            max_ws_v[lj] = ws;
+                        }
+                        if ws > best_ws {
+                            best_ws = ws;
+                            best_raw = raw;
+                            best_ci = ci;
+                            best_cj = cj;
+                        }
+                    }
+                }
+
+                let min_len = cu.len().min(cv.len());
+                let mean_raw_small = if cu.len() <= cv.len() {
+                    max_raw_u.iter().sum::<f64>() / cu.len() as f64
+                } else {
+                    max_raw_v.iter().sum::<f64>() / cv.len() as f64
+                };
+                let is_overlap = !is_stub
+                    && ((min_len >= 2 && mean_raw_small >= 0.90)
+                        || (min_len == 1 && best_raw >= 0.965));
+
+                max_ws_u.sort_by(|a, b| b.partial_cmp(a).unwrap_or(std::cmp::Ordering::Equal));
+                max_ws_v.sort_by(|a, b| b.partial_cmp(a).unwrap_or(std::cmp::Ordering::Equal));
+                let m = 3.min(min_len);
+                let top_u = max_ws_u[..m].iter().sum::<f64>() / m as f64;
+                let top_v = max_ws_v[..m].iter().sum::<f64>() / m as f64;
+                let sym_top = 0.5 * (top_u + top_v);
+                let pair_sim = 0.55 * best_ws + 0.45 * sym_top;
+
+                cands.push(PairCand {
+                    u,
+                    v,
+                    pair_sim,
+                    best_raw,
+                    best_ci,
+                    best_cj,
+                    is_overlap,
+                });
+            }
+        }
+
+        // CSLS over non-overlap candidates, so duplicate imports do not
+        // distort r(note) or consume topical neighbour slots.
+        let mut neigh: Vec<Vec<f64>> = vec![Vec::new(); notes.len()];
+        for c in &cands {
+            if !c.is_overlap {
+                neigh[c.u].push(c.pair_sim);
+                neigh[c.v].push(c.pair_sim);
+            }
+        }
+        let mut rstat = vec![0.0f64; notes.len()];
+        for (ni, list) in neigh.iter_mut().enumerate() {
+            list.sort_by(|a, b| b.partial_cmp(a).unwrap_or(std::cmp::Ordering::Equal));
+            let take = list.len().min(10);
+            if take > 0 {
+                rstat[ni] = list[..take].iter().sum::<f64>() / take as f64;
+            }
+        }
+        let real_embed = !is_stub && rstat.iter().copied().fold(0.0f64, f64::max) > 0.25;
+
+        // Rank non-overlap neighbours by CSLS-adjusted score.
+        let mut ranked: Vec<Vec<(f64, usize)>> = vec![Vec::new(); notes.len()];
+        for c in &cands {
+            if !c.is_overlap {
+                let adj = 2.0 * c.pair_sim - rstat[c.u] - rstat[c.v];
+                ranked[c.u].push((adj, c.v));
+                ranked[c.v].push((adj, c.u));
+            }
+        }
+        let mut rank_of: Vec<HashMap<usize, usize>> = vec![HashMap::new(); notes.len()];
+        for (ni, list) in ranked.iter_mut().enumerate() {
+            list.sort_by(|x, y| {
+                y.0.partial_cmp(&x.0)
+                    .unwrap_or(std::cmp::Ordering::Equal)
+                    .then_with(|| x.1.cmp(&y.1))
+            });
+            for (pos, &(_, other)) in list.iter().enumerate() {
+                rank_of[ni].insert(other, pos);
+            }
+        }
+
+        struct SemDraft {
+            u: usize,
+            v: usize,
+            kind: &'static str,
+            confidence: f64,
+            weight: f64,
+            ci: usize,
+            cj: usize,
+        }
+        let mut drafts: Vec<SemDraft> = Vec::new();
+        for c in &cands {
+            if explicit.contains(&(c.u, c.v)) {
+                continue;
+            }
+            if c.is_overlap {
+                drafts.push(SemDraft {
+                    u: c.u,
+                    v: c.v,
+                    kind: "overlap",
+                    confidence: 0.92,
+                    weight: c.best_raw,
+                    ci: c.best_ci,
+                    cj: c.best_cj,
+                });
+                continue;
+            }
+            let adj = 2.0 * c.pair_sim - rstat[c.u] - rstat[c.v];
+            let ru = rank_of[c.u].get(&c.v).copied().unwrap_or(usize::MAX);
+            let rv = rank_of[c.v].get(&c.u).copied().unwrap_or(usize::MAX);
+            let mutual = ru < 5 && rv < 5 && (!real_embed || (adj > 0.052 && c.pair_sim >= 0.60));
+            let recip_weak = ((ru < 3 && rv < 7) || (rv < 3 && ru < 7))
+                && (!real_embed || (adj > 0.040 && c.pair_sim >= 0.58));
+            if mutual {
+                drafts.push(SemDraft {
+                    u: c.u,
+                    v: c.v,
+                    kind: "strong",
+                    confidence: 0.82,
+                    weight: c.pair_sim,
+                    ci: c.best_ci,
+                    cj: c.best_cj,
+                });
+            } else if recip_weak {
+                drafts.push(SemDraft {
+                    u: c.u,
+                    v: c.v,
+                    kind: "weak",
+                    confidence: 0.52,
+                    weight: c.pair_sim,
+                    ci: c.best_ci,
+                    cj: c.best_cj,
+                });
+            }
+        }
+        drafts.sort_by_key(|d| (d.u, d.v));
+
         let method = format!("semantic-knn:{model}");
         let tx = self.write_tx()?;
         tx.execute(
@@ -2032,42 +2209,39 @@ impl Store {
         )?;
         tx.execute("DELETE FROM edges WHERE layer = 'semantic'", [])?;
         let mut written = 0usize;
-        for (a, b, kind, confidence, weight) in &drafts {
-            let (Some((a_path, a_rev)), Some((b_path, b_rev))) = (meta.get(a), meta.get(b)) else {
-                continue;
-            };
+        for d in &drafts {
+            let (a_id, a_path, a_rev) = &notes[d.u];
+            let (b_id, b_path, b_rev) = &notes[d.v];
             tx.execute(
                 "INSERT INTO edges (src_note, dst_note, src_path, dst_path, layer, kind, weight, confidence, method, src_rev, dst_rev, status) \
                  VALUES (?1, ?2, ?3, ?4, 'semantic', ?5, ?6, ?7, ?8, ?9, ?10, 'derived')",
                 params![
-                    a,
-                    b,
+                    a_id,
+                    b_id,
                     a_path,
                     b_path,
-                    *kind,
-                    *weight,
-                    *confidence,
+                    d.kind,
+                    d.weight,
+                    d.confidence,
                     method,
                     a_rev,
                     b_rev
                 ],
             )?;
             let edge_id = tx.last_insert_rowid();
-            if let Some((_s, ci, cj)) = best.get(&(a.clone(), b.clone())) {
-                let (x, y) = if cvs[*ci].note_id == *a {
-                    (*ci, *cj)
-                } else {
-                    (*cj, *ci)
-                };
-                tx.execute(
-                    "INSERT INTO edge_evidence (edge_id, chunk_id, start_line, end_line) VALUES (?1, ?2, ?3, ?4)",
-                    params![edge_id, cvs[x].chunk_id, cvs[x].start, cvs[x].end],
-                )?;
-                tx.execute(
-                    "INSERT INTO edge_evidence (edge_id, chunk_id, start_line, end_line) VALUES (?1, ?2, ?3, ?4)",
-                    params![edge_id, cvs[y].chunk_id, cvs[y].start, cvs[y].end],
-                )?;
-            }
+            let (x, y) = if cvs[d.ci].note_idx == d.u {
+                (d.ci, d.cj)
+            } else {
+                (d.cj, d.ci)
+            };
+            tx.execute(
+                "INSERT INTO edge_evidence (edge_id, chunk_id, start_line, end_line) VALUES (?1, ?2, ?3, ?4)",
+                params![edge_id, cvs[x].chunk_id, cvs[x].start, cvs[x].end],
+            )?;
+            tx.execute(
+                "INSERT INTO edge_evidence (edge_id, chunk_id, start_line, end_line) VALUES (?1, ?2, ?3, ?4)",
+                params![edge_id, cvs[y].chunk_id, cvs[y].start, cvs[y].end],
+            )?;
             written += 1;
         }
         tx.commit()?;
@@ -2092,19 +2266,26 @@ impl Store {
         let ids: Vec<String> = notes.iter().map(|(id, _, _)| id.clone()).collect();
         let titles: Vec<String> = notes.iter().map(|(_, _, t)| t.clone()).collect();
 
-        let rows: Vec<(String, String, String, f64, f64)> = self
+        let rows: Vec<(String, String, String, String, f64, f64)> = self
             .conn
             .prepare(
-                "SELECT src_note, dst_note, layer, weight, confidence FROM edges \
+                "SELECT src_note, dst_note, layer, kind, weight, confidence FROM edges \
                  WHERE dst_note NOT LIKE 'ghost:%' AND status != 'rejected'",
             )?
             .query_map([], |r| {
-                Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?))
+                Ok((
+                    r.get(0)?,
+                    r.get(1)?,
+                    r.get(2)?,
+                    r.get(3)?,
+                    r.get(4)?,
+                    r.get(5)?,
+                ))
             })?
             .collect::<std::result::Result<Vec<_>, _>>()?;
 
         let mut pair_w: HashMap<(usize, usize), f64> = HashMap::new();
-        for (a, b, layer, _weight, confidence) in rows {
+        for (a, b, layer, kind, _weight, _confidence) in rows {
             let (Some(&ia), Some(&ib)) = (index.get(&a), index.get(&b)) else {
                 continue;
             };
@@ -2114,7 +2295,11 @@ impl Store {
             let w = match layer.as_str() {
                 "explicit" => 3.0,
                 "lexical" => 1.0,
-                "semantic" => (0.5 * confidence).max(0.1),
+                "semantic" => match kind.as_str() {
+                    "overlap" => 1.5,
+                    "weak" => 0.25,
+                    _ => 0.5,
+                },
                 _ => 0.1,
             };
             let key = if ia < ib { (ia, ib) } else { (ib, ia) };
@@ -2289,6 +2474,27 @@ impl Store {
         }
         tx.commit()?;
         Ok(out.len())
+    }
+
+    /// Map note id -> (community id at res1.0, community label).
+    pub fn note_communities(&self) -> Result<HashMap<String, (String, String)>> {
+        let mut stmt = self.conn.prepare(
+            "SELECT m.note_id, c.id, c.label FROM community_members m \
+             JOIN communities c ON c.id = m.community_id WHERE c.partition = 'res1.0'",
+        )?;
+        let rows = stmt.query_map([], |r| {
+            Ok((
+                r.get::<_, String>(0)?,
+                r.get::<_, String>(1)?,
+                r.get::<_, String>(2)?,
+            ))
+        })?;
+        let mut out = HashMap::new();
+        for row in rows {
+            let (note_id, community, label) = row?;
+            out.insert(note_id, (community, label));
+        }
+        Ok(out)
     }
 
     /// Number of stored community rows (for `graph status`).
@@ -3192,6 +3398,54 @@ fn member_hash(sorted_ids: &[String]) -> u64 {
         h = h.wrapping_mul(1099511628211);
     }
     h
+}
+
+/// Normalize a leaf heading to a DF key: strip markdown markers/punctuation,
+/// collapse whitespace, lowercase. `None` for empty/punctuation-only headings.
+#[cfg(feature = "embed")]
+fn clean_heading_key(raw: &str) -> Option<String> {
+    let mut s = raw.trim().trim_start_matches('#').trim().to_string();
+    while let Some(stripped) = s.strip_prefix(char::is_numeric) {
+        s = stripped.trim_start().to_string();
+    }
+    let s: String = s
+        .chars()
+        .map(|c| if c.is_alphanumeric() { c } else { ' ' })
+        .collect();
+    let key = s
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+        .to_lowercase();
+    if key.is_empty() { None } else { Some(key) }
+}
+
+/// (prose word count, cleaned leaf heading) for a chunk. Prose strips front
+/// matter and ATX heading lines so heading-only stubs score near zero.
+#[cfg(feature = "embed")]
+fn chunk_prose_stats(text: &str, heading_json: &str) -> (usize, Option<String>) {
+    let body = text.strip_prefix("---").and_then(|r| {
+        r.find("\n---\n")
+            .map(|i| &r[i + 5..])
+            .or_else(|| r.find("\n...\n").map(|i| &r[i + 5..]))
+    });
+    let body = body.unwrap_or(text);
+    let words = body
+        .lines()
+        .filter(|line| {
+            let t = line.trim();
+            !t.starts_with('#')
+        })
+        .flat_map(|line| {
+            line.split(|c: char| !c.is_alphanumeric())
+                .filter(|w| !w.is_empty())
+        })
+        .count();
+    let leaf = serde_json::from_str::<Vec<String>>(heading_json)
+        .ok()
+        .and_then(|parts| parts.last().cloned())
+        .and_then(|h| clean_heading_key(&h));
+    (words, leaf)
 }
 
 /// Decode a stored vec0 value into f32s. Handles raw little-endian blobs and

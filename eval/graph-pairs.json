@@ -178,5 +178,29 @@
     "b": "notes/run-prompt.md",
     "label": "unrelated",
     "source": "sampled-negative"
+  },
+  {
+    "a": "notes/PATS-PRD.md",
+    "b": "notes/PRD.md",
+    "label": "unrelated",
+    "source": "adversarial-negative"
+  },
+  {
+    "a": "notes/Building a Personal Second-Brain RAG System.md",
+    "b": "notes/roblox-hud-tutorial-research.md",
+    "label": "unrelated",
+    "source": "adversarial-negative"
+  },
+  {
+    "a": "notes/Agent-Meta-Prompt-Template.md",
+    "b": "notes/BNPI_PATS_LABEL_PRINTING_ARCHITECTURE_AND_AGENT_GUIDE_R1.md",
+    "label": "unrelated",
+    "source": "adversarial-negative"
+  },
+  {
+    "a": "notes/Agent-Meta-Prompt-Template.md",
+    "b": "notes/BNPI_PATS_LABEL_PRINTING_READONLY_AUDIT.md",
+    "label": "unrelated",
+    "source": "adversarial-negative"
   }
 ]

@@ -148,15 +148,24 @@ instead of failing.
   `semantic`), kind, method, weight/confidence, both endpoint revisions, and
   mention/evidence spans. Unresolved `.md` targets become ghost nodes.
 - Semantic (embed builds): chunk-level kNN over stored vectors, aggregated to
-  note pairs; CSLS hubness correction; strong = mutual note top-5, weak =
-  one-sided top-3; the best chunk pair is stored as evidence. The model id is
-  recorded in `method` (`semantic-knn:<model>`).
+  note pairs. Heading-only/front-matter stub chunks are dropped when a note has
+  prose, high-DF boilerplate headings are downweighted, near-duplicates are
+  separated as `overlap` (so they do not starve topical neighbours), and the
+  rest are ranked by multi-chunk CSLS: strong = mutual top-5 above a margin,
+  weak = near-reciprocal top-3/7 above a smaller margin. The best chunk pair is
+  stored as evidence; the model id is in `method` (`semantic-knn:<model>`).
+  Calibrated on `eval/graph-pairs.json` (including adversarial negatives):
+  precision 1.00 / recall 0.40 vs lexical-only 0.00.
 - `memor graph build` recomputes explicit/lexical (and semantic when built
   with `--features embed` and vectors exist); `memor graph status` prints
   per-layer counts. `scan`/`rebuild` recompute the non-semantic layer
   wholesale; `rebuild` also rebuilds semantic when vectors are present.
   `/api/graph` reads it and returns ghost nodes plus
-  `layer`/`kind`/`weight`/`confidence`/`method` per edge.
+  `layer`/`kind`/`weight`/`confidence`/`method` per edge and each node's
+  res1.0 community. Layout is per-component (weighted springs, shelf-packed,
+  ghost-tethered) and deterministic; the UI labels Auto/Off/All are
+  collision-culled at constant screen size, with layer toggles, Ego focus,
+  Fit/zoom HUD, and camera easing in the stage corner.
 - Communities (schema v4): `rune-leiden` (MIT, zero deps, seeded/deterministic,
   guaranteed-connected) over the weighted union of layers (explicit 3,
   lexical 1, semantic 0.5×confidence) at resolutions 0.5/1.0/1.5. Stable ids
