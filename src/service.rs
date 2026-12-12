@@ -20,7 +20,7 @@ pub struct ServeConfig {
     pub port: u16,
     pub token: Option<String>,
     pub allow_remote: bool,
-    /// When true, the 6 mutating MCP tools are hidden and rejected server-side.
+    /// When true, the 8 mutating MCP tools are hidden and rejected server-side.
     pub read_only: bool,
 }
 
@@ -413,7 +413,12 @@ async fn api_graph(
         let notes = s
             .list_notes_sorted(100_000, crate::store::NotesSort::Path)
             .map_err(ui_err)?;
-        let records = s.graph_edges().map_err(ui_err)?;
+        let records: Vec<crate::store::EdgeRecord> = s
+            .graph_edges()
+            .map_err(ui_err)?
+            .into_iter()
+            .filter(|e| e.status != "rejected")
+            .collect();
         use std::collections::{HashMap, HashSet};
         let mut specs: Vec<crate::graph::NodeSpec> = notes
             .iter()

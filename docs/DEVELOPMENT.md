@@ -63,7 +63,7 @@ resolve the repo from their own location, pick `memor` vs `memor.exe` automatica
 and use ephemeral free ports unless `$env:MEMOR_SMOKE_PORT` sets a base port.
 
 - `eval/mcp-smoke.ps1` — real JSON-RPC client over stdio: initialize, `tools/list`,
-  `search` + `status` calls, then the same in `--read-only` (9 tools, mutators rejected).
+  `search` + `status` calls, then the same in `--read-only` (10 tools, mutators rejected).
 - `eval/http-smoke.ps1` — `memor serve` over local HTTP: boot, initialize handshake,
   warm `search`, evil-Origin rejection, non-loopback bind refusal, read-only instance,
   token-auth instance.
@@ -167,12 +167,24 @@ instead of failing.
   nodes / 12.1k edges — deterministic, every community connected, planted
   purity 1.000, 142 ms in a debug build.
 
+### Link approval (propose → accept / reject)
+
+- `memor link propose|accept|reject` (MCP: `propose_link`, `accept_link`,
+  `reject_link`; accept/reject are mutators and hidden in `--read-only`).
+- `accept` appends `- [[path]] — reason` to a managed `## Related` section
+  through the CAS update path (requires the current revision/hash).
+- `reject` appends to `.memor/link-decisions.jsonl` (D7, append-only). Rebuild
+  re-imports it: explicit links in notes always win; derived lexical/semantic
+  edges for rejected pairs are marked suppressed.
+- The sidecar must not be git-ignored. If `.memor/` is ignored, add
+  `!.memor/link-decisions.jsonl` to the vault's `.gitignore`.
+
 Enumeration caps at 1000 (`--limit` clamps): past it, `list` silently
 truncates — `doctor` warns approaching (800+) and at/over the cap
 (`enumeration-capped`, warn-only). Recency (`--sort updated --limit 1`),
 timeline (`audit`), and search stay bounded by design.
 
-`memor serve` and `memor mcp` accept `--read-only`: the 6 mutating tools are hidden
+`memor serve` and `memor mcp` accept `--read-only`: the 8 mutating tools are hidden
 from `tools/list` and direct calls fail with a structured error.
 
 ## MCP tools (stdio and HTTP)

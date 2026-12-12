@@ -13,13 +13,15 @@ use std::path::PathBuf;
 
 /// Tools that mutate vault content. Hidden from `tools/list` and rejected
 /// by `tools/call` when the server runs with `--read-only`.
-pub const MUTATING_TOOLS: [&str; 6] = [
+pub const MUTATING_TOOLS: [&str; 8] = [
     "create_note",
     "update_note",
     "move_note",
     "delete_note",
     "restore_note",
     "supersede_note",
+    "accept_link",
+    "reject_link",
 ];
 
 /// True if the named tool mutates vault content.
@@ -35,7 +37,7 @@ pub const AGENT_INSTRUCTIONS: &str = "# memor — project docs\n\nmemor holds pr
 #[derive(Clone)]
 pub struct MemorService {
     pub vault_root: PathBuf,
-    /// When true, the 6 mutating tools are hidden from `tools/list` and
+    /// When true, the 8 mutating tools are hidden from `tools/list` and
     /// rejected by `tools/call` with a structured JSON-RPC error.
     /// This is enforced server-side, so it holds regardless of harness
     /// (OpenCode `tools` map) configuration.
@@ -235,6 +237,18 @@ pub struct SupersedeParams {
 pub struct PathParams {
     /// Vault-relative path.
     pub path: String,
+}
+
+#[derive(Debug, serde::Deserialize, schemars::JsonSchema)]
+pub struct LinkParams {
+    /// Source note path (vault-relative).
+    pub from: String,
+    /// Target note path (vault-relative).
+    pub to: String,
+    /// Why these notes are related (written into the Related bullet on accept).
+    pub reason: String,
+    /// Current revision ID or content hash of the from-note (required for accept).
+    pub expected: Option<String>,
 }
 
 #[tool_router]
@@ -556,6 +570,76 @@ impl MemorService {
             Err(e) => Self::err_text(format!("supersede failed: {e}")),
         }
     }
+
+    #[tool(
+        description = "Validate a proposed link without writing anything. Returns already_linked, rejected, and evidence (layers). Agents propose; humans accept.",
+        annotations(read_only_hint = true)
+    )]
+    async fn propose_link(
+        &self,
+        Parameters(p): Parameters<LinkParams>,
+    ) -> Result<CallToolResult, McpError> {
+        let v = self.vault()?;
+        for path in [&p.from, &p.to] {
+            if v.resolve(path).is_err() {
+                return Self::err_text(format!("invalid path: {path}"));
+            }
+        }
+        let store = self.store()?;
+        match store.propose_link(&p.from, &p.to, &p.reason) {
+            Ok(proposal) => {
+                Self::ok_text(serde_json::to_string_pretty(&proposal).unwrap_or_default())
+            }
+            Err(e) => Self::err_text(format!("propose failed: {e}")),
+        }
+    }
+
+    #[tool(
+        description = "Accept a proposed link: append it to the from-note's managed Related section through the CAS update path. Requires expected revision/hash.",
+        annotations(destructive_hint = false)
+    )]
+    async fn accept_link(
+        &self,
+        Parameters(p): Parameters<LinkParams>,
+    ) -> Result<CallToolResult, McpError> {
+        let v = self.vault()?;
+        for path in [&p.from, &p.to] {
+            if v.resolve(path).is_err() {
+                return Self::err_text(format!("invalid path: {path}"));
+            }
+        }
+        let Some(expected) = p.expected else {
+            return Self::err_text("expected revision/hash is required".to_string());
+        };
+        let mut store = self.store()?;
+        match store.accept_link(&p.from, &p.to, &p.reason, &expected) {
+            Ok(note) => Self::ok_text(serde_json::to_string_pretty(&note).unwrap_or_default()),
+            Err(e) => Self::err_text(format!("accept failed: {e}")),
+        }
+    }
+
+    #[tool(
+        description = "Reject a proposed link: append it to .memor/link-decisions.jsonl. Rejections survive rebuild.",
+        annotations(destructive_hint = false)
+    )]
+    async fn reject_link(
+        &self,
+        Parameters(p): Parameters<LinkParams>,
+    ) -> Result<CallToolResult, McpError> {
+        let v = self.vault()?;
+        for path in [&p.from, &p.to] {
+            if v.resolve(path).is_err() {
+                return Self::err_text(format!("invalid path: {path}"));
+            }
+        }
+        let store = self.store()?;
+        match store.reject_link(&p.from, &p.to, &p.reason) {
+            Ok(decision) => {
+                Self::ok_text(serde_json::to_string_pretty(&decision).unwrap_or_default())
+            }
+            Err(e) => Self::err_text(format!("reject failed: {e}")),
+        }
+    }
 }
 
 #[tool_handler(name = "memor", version = "0.1.0")]
@@ -696,7 +780,7 @@ mod tests {
 
     #[test]
     fn mutating_tool_set_is_complete() {
-        assert_eq!(MUTATING_TOOLS.len(), 6);
+        assert_eq!(MUTATING_TOOLS.len(), 8);
         for t in [
             "create_note",
             "update_note",
@@ -704,6 +788,8 @@ mod tests {
             "delete_note",
             "restore_note",
             "supersede_note",
+            "accept_link",
+            "reject_link",
         ] {
             assert!(is_mutating_tool(t), "{t} must be classified mutating");
         }
@@ -717,6 +803,7 @@ mod tests {
             "scan_vault",
             "get_backlinks",
             "initialize_vault",
+            "propose_link",
         ] {
             assert!(!is_mutating_tool(t), "{t} must stay visible in read-only");
         }
@@ -724,20 +811,22 @@ mod tests {
 
     #[test]
     fn read_only_hides_mutators_from_router_view() {
-        // Mirrors the `list_tools` retain logic: 15 total, 9 visible read-only.
+        // Mirrors the `list_tools` retain logic: 18 total, 10 visible read-only.
         let all = MemorService::tool_router().list_all();
-        assert_eq!(all.len(), 15, "normal mode must list all 15 tools");
+        assert_eq!(all.len(), 18, "normal mode must list all 18 tools");
         let visible: Vec<_> = all
             .iter()
             .filter(|t| !is_mutating_tool(t.name.as_ref()))
             .collect();
-        assert_eq!(visible.len(), 9);
+        assert_eq!(visible.len(), 10);
         for t in &visible {
             assert!(!is_mutating_tool(t.name.as_ref()));
         }
         // get_tool gate
         let ro = MemorService::new(std::path::PathBuf::from("dummy")).with_read_only(true);
         assert!(ro.get_tool("create_note").is_none());
+        assert!(ro.get_tool("accept_link").is_none());
+        assert!(ro.get_tool("propose_link").is_some());
         assert!(ro.get_tool("search").is_some());
         let rw = MemorService::new(std::path::PathBuf::from("dummy"));
         assert!(rw.get_tool("create_note").is_some());

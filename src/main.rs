@@ -103,7 +103,7 @@ enum Cmd {
         /// Explicit opt-in to non-loopback binds (requires --token).
         #[arg(long, default_value_t = false)]
         allow_remote: bool,
-        /// Hide + reject the 6 mutating MCP tools server-side.
+        /// Hide + reject the 8 mutating MCP tools server-side.
         #[arg(long, default_value_t = false)]
         read_only: bool,
     },
@@ -206,9 +206,14 @@ enum Cmd {
         #[command(subcommand)]
         cmd: GraphCmd,
     },
+    /// Link approval workflow: propose, accept (writes `## Related`), reject.
+    Link {
+        #[command(subcommand)]
+        cmd: LinkCmd,
+    },
     /// Run the MCP server over stdio.
     Mcp {
-        /// Hide + reject the 6 mutating MCP tools server-side.
+        /// Hide + reject the 8 mutating MCP tools server-side.
         #[arg(long, default_value_t = false)]
         read_only: bool,
     },
@@ -223,6 +228,35 @@ enum GraphCmd {
     Build,
     /// Print edge counts by layer.
     Status,
+}
+
+#[derive(Subcommand)]
+enum LinkCmd {
+    /// Validate a proposed link without writing anything.
+    Propose {
+        from: String,
+        to: String,
+        #[arg(long)]
+        reason: String,
+    },
+    /// Accept a link: append it to the from-note's managed `## Related`
+    /// section through the CAS update path.
+    Accept {
+        from: String,
+        to: String,
+        #[arg(long)]
+        reason: String,
+        /// Current revision ID or content hash of the from-note.
+        #[arg(long)]
+        expected: String,
+    },
+    /// Reject a link: append it to .memor/link-decisions.jsonl (D7).
+    Reject {
+        from: String,
+        to: String,
+        #[arg(long)]
+        reason: String,
+    },
 }
 
 fn vault_root(cli_vault: Option<PathBuf>) -> Result<PathBuf> {
@@ -444,6 +478,7 @@ async fn main() -> Result<()> {
                         println!("semantic layer skipped: rebuild with --features embed");
                         0usize
                     };
+                    s.apply_link_decisions()?;
                     let communities = s.build_communities()?;
                     println!(
                         "graph build: {structural} explicit/lexical edges, {semantic} semantic edges, {communities} community rows"
@@ -454,6 +489,32 @@ async fn main() -> Result<()> {
                         println!("{layer}\t{count}");
                     }
                     println!("communities\t{}", s.community_count()?);
+                }
+            }
+        }
+        Cmd::Link { cmd } => {
+            let v = Vault::open_existing(&root)?;
+            let mut s = Store::open_existing(&v)?;
+            match cmd {
+                LinkCmd::Propose { from, to, reason } => {
+                    let proposal = s.propose_link(&from, &to, &reason)?;
+                    println!("{}", serde_json::to_string_pretty(&proposal)?);
+                }
+                LinkCmd::Accept {
+                    from,
+                    to,
+                    reason,
+                    expected,
+                } => {
+                    let note = s.accept_link(&from, &to, &reason, &expected)?;
+                    println!("accepted: {from} -> {to} (revision {})", note.revision_id);
+                }
+                LinkCmd::Reject { from, to, reason } => {
+                    let decision = s.reject_link(&from, &to, &reason)?;
+                    println!(
+                        "rejected: {} -> {} at {}",
+                        decision.from, decision.to, decision.at
+                    );
                 }
             }
         }

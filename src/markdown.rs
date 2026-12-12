@@ -381,6 +381,47 @@ where
     out
 }
 
+/// Add `- [[target]] — reason` to a managed `## Related` section. Returns
+/// `None` when the note already links `target`. The section is appended at the
+/// end when absent, otherwise the bullet is added at the end of that section.
+pub fn append_related(text: &str, target: &str, reason: &str) -> Option<String> {
+    let link = format!("[[{target}]]");
+    if text.contains(&link) {
+        return None;
+    }
+    let reason = reason.split_whitespace().collect::<Vec<_>>().join(" ");
+    let bullet = format!("- {link} \u{2014} {reason}");
+    let lines: Vec<&str> = text.lines().collect();
+    if let Some(h) = lines
+        .iter()
+        .position(|l| l.trim().eq_ignore_ascii_case("## related"))
+    {
+        let mut end = lines.len();
+        for (i, line) in lines.iter().enumerate().skip(h + 1) {
+            let t = line.trim_start();
+            if t.starts_with("## ") || t.starts_with("# ") {
+                end = i;
+                break;
+            }
+        }
+        let mut insert = end;
+        while insert > h + 1 && lines[insert - 1].trim().is_empty() {
+            insert -= 1;
+        }
+        let mut out: Vec<String> = lines[..insert].iter().map(|s| s.to_string()).collect();
+        out.push(bullet);
+        out.extend(lines[insert..].iter().map(|s| s.to_string()));
+        let mut text = out.join("\n");
+        text.push('\n');
+        return Some(text);
+    }
+    let mut out = text.trim_end().to_string();
+    out.push_str("\n\n## Related\n\n");
+    out.push_str(&bullet);
+    out.push('\n');
+    Some(out)
+}
+
 /// 1-based line numbers where `term` appears as a case-insensitive,
 /// word-boundary match. Caller enforces any minimum length.
 pub fn find_mentions(text: &str, term: &str) -> Vec<u32> {
@@ -871,6 +912,32 @@ mod tests {
         assert_eq!(
             links,
             vec!["notes/a.md".to_string(), "notes/b.md".to_string()]
+        );
+    }
+
+    #[test]
+    fn append_related_creates_and_extends_section() {
+        let out = append_related("# A\n\nbody\n", "notes/b.md", "same project").unwrap();
+        assert!(out.ends_with("- [[notes/b.md]] \u{2014} same project\n"));
+        assert!(out.contains("## Related"));
+        // Already linked: no change.
+        assert!(append_related(&out, "notes/b.md", "again").is_none());
+        // Extend the existing section rather than creating a second one.
+        let two = append_related(&out, "notes/c.md", "also").unwrap();
+        assert_eq!(two.matches("## Related").count(), 1);
+        assert!(two.contains("[[notes/c.md]]"));
+    }
+
+    #[test]
+    fn append_related_inserts_before_a_later_heading() {
+        let text = "# A\n\n## Related\n\n- [[notes/b.md]] \u{2014} x\n\n## Next\n\nbody\n";
+        let out = append_related(text, "notes/c.md", "y").unwrap();
+        let related = out.find("## Related").unwrap();
+        let next = out.find("## Next").unwrap();
+        let c = out.find("notes/c.md").unwrap();
+        assert!(
+            related < c && c < next,
+            "bullet must stay in Related: {out}"
         );
     }
 

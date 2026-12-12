@@ -12,7 +12,7 @@ see the OpenCode docs if you upgrade.
 
 `memor mcp` speaks MCP over stdio; OpenCode spawns it per session.
 One entry, `memor` (full), serves all agents. The build agent is kept
-from mutating notes by the 6-mutator deny list in its frontmatter (§3),
+from mutating notes by the 8-mutator deny list in its frontmatter (§3),
 not by a second server. In `~/.config/opencode/opencode.jsonc`
 (V1 `mcp.<name>` shape):
 
@@ -56,8 +56,8 @@ project vault, never the global Notes vault.
 Why the same name matters: tool names are `<server>_<tool>` with hyphens
 kept (`proj-a-memor` would expose `proj-a-memor_search`, …). Keeping the
 name `memor` keeps every tool name identical (`memor_search`,
-`memor_create_note`, …), so the build agent's 6-mutator deny list in §3
-applies unchanged. A differently-named project server needs its own 6
+`memor_create_note`, …), so the build agent's 8-mutator deny list in §3
+applies unchanged. A differently-named project server needs its own 8
 deny entries — the V1 `tools` map has **no wildcard**, so the global
 denies do not cover it (allow-by-default would leave that vault's
 mutators open to the build agent).
@@ -66,14 +66,15 @@ mutators open to the build agent).
 
 `memor mcp --read-only` (and `memor serve --read-only`) still exists for
 a future client that must never write. In read-only mode the server
-lists only the 9 non-mutating tools (`status`, `list_notes`, `audit_log`,
+lists only the 10 non-mutating tools (`status`, `list_notes`, `audit_log`,
 `read_note`, `read_section`, `search`, `scan_vault`, `get_backlinks`,
-`initialize_vault`); the 6 mutators (`create/update/move/delete/
-restore/supersede_note`) are hidden from `tools/list` (and `get_tool` returns
+`initialize_vault`, `propose_link`); the 8 mutators (`create/update/move/
+delete/restore/supersede_note/accept_link/reject_link`) are hidden from
+`tools/list` (and `get_tool` returns
 `None`) and direct `tools/call` fails with a structured JSON-RPC
 `-32602` error (`tool '<name>' is disabled in read-only mode`).
 No OpenCode entry uses it today — the single `memor` server above is
-full, and the build agent's 6-mutator deny list (§3) is the guard.
+full, and the build agent's 8-mutator deny list (§3) is the guard.
 
 ## 2. Notes agent (`~/.config/opencode/agents/notes.md`)
 
@@ -110,7 +111,7 @@ shell/edit/write/web.
 
 The build agent uses the same single `memor` server but must never
 mutate notes. The V1 `tools` map has **no wildcard**
-(`memor_*: false` is not expanded), so the 6 mutators are denied
+(`memor_*: false` is not expanded), so the 8 mutators are denied
 individually — allow-by-default means any future mutating `memor_*`
 tool must be added to this list. Readers stay allowed. Verified live:
 a build session calls `memor_search` successfully and a delete request
@@ -125,15 +126,17 @@ tools:
   memor_delete_note: false
   memor_restore_note: false
   memor_supersede_note: false
+  memor_accept_link: false
+  memor_reject_link: false
 ---
 ```
 
-`opencode debug agent build` shows exactly these 6 denies as individual
+`opencode debug agent build` shows exactly these 8 denies as individual
 `permission: memor_* / action: deny` entries; `tools` itself lists only
 builtins (MCP tools resolve at runtime, confirmed via a live build
 session instead). These denies cover every server named `memor` —
 including a same-name project override (§1b). A project server with any
-other name needs its own 5 deny lines or its mutators stay allowed.
+other name needs its own 8 deny lines or its mutators stay allowed.
 
 ## 4. Dogfood loop
 

@@ -80,9 +80,9 @@ background (auto re-index + incremental embed on every save).
   Leiden communities are stored at three resolutions with stable ids and
   deterministic labels. `memor graph build | status` rebuilds/inspects the
   layer.
-- 13 MCP tools expose the same surface to AI agents over stdio
+- 18 MCP tools expose the same surface to AI agents over stdio
   (`memor mcp`) or HTTP (`memor serve` → `http://127.0.0.1:8931/mcp`).
-  Both transports accept `--read-only`: the 6 mutating tools disappear
+  Both transports accept `--read-only`: the 8 mutating tools disappear
   from `tools/list` and direct calls fail with a structured `-32602`
   error — enforced server-side, not just by agent config.
 
@@ -94,6 +94,10 @@ background (auto re-index + incremental embed on every save).
 - `delete` needs explicit `--confirm` and parks content in trash;
   `restore` brings it back with the same identity.
 - `move` preserves the note's stable ID.
+- Link approval: `propose_link` validates without writing; `accept_link`
+  appends to a managed `## Related` section through the same CAS path;
+  `reject_link` records the decision in `.memor/link-decisions.jsonl`, which
+  survives `rebuild`.
 - `memor audit` shows the full operation history (including conflicts
   and external edits).
 
@@ -125,7 +129,7 @@ background (auto re-index + incremental embed on every save).
   vault; `eval/run.ps1` replays FTS vs vector vs hybrid and checks
   citations and headings.
 - `eval/mcp-smoke.ps1` and `eval/http-smoke.ps1` prove both transports
-  end-to-end against real servers (including read-only blocks: 9-tool list,
+  end-to-end against real servers (including read-only blocks: 10-tool list,
   mutators hidden, direct mutator calls rejected with a structured error on
   each transport). `http-smoke` also asserts the web UI shell, `/api/graph`
   node/edge shape, in-viewbox positions, and position stability.

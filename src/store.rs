@@ -501,6 +501,7 @@ impl Store {
         // so `[[Note Title]]` targets added later in this scan still resolve.
         self.relink_all()?;
         self.rebuild_graph_edges()?;
+        self.apply_link_decisions()?;
         self.build_communities()?;
         let chunk_count = self.count_chunks()?;
         Ok(ScanReport {
@@ -719,6 +720,7 @@ impl Store {
         if self.vec_count().unwrap_or(0) > 0 {
             self.rebuild_semantic_edges()?;
         }
+        self.apply_link_decisions()?;
         self.build_communities()?;
         self.purge_orphan_vectors()?;
         self.set_meta(CHUNKER_VERSION_KEY, CHUNKER_VERSION)?;
@@ -1801,8 +1803,16 @@ impl Store {
         });
 
         let tx = self.write_tx()?;
-        tx.execute("DELETE FROM edge_evidence", [])?;
-        tx.execute("DELETE FROM edges", [])?;
+        // Preserve the semantic layer: only the explicit/lexical layers are
+        // regenerated here. `rebuild` recomputes semantic separately.
+        tx.execute(
+            "DELETE FROM edge_evidence WHERE edge_id IN (SELECT id FROM edges WHERE layer IN ('explicit','lexical'))",
+            [],
+        )?;
+        tx.execute(
+            "DELETE FROM edges WHERE layer IN ('explicit','lexical')",
+            [],
+        )?;
         for d in &ordered {
             tx.execute(
                 "INSERT INTO edges (src_note, dst_note, src_path, dst_path, layer, kind, weight, confidence, method, src_rev, dst_rev, status) \
@@ -2085,7 +2095,8 @@ impl Store {
         let rows: Vec<(String, String, String, f64, f64)> = self
             .conn
             .prepare(
-                "SELECT src_note, dst_note, layer, weight, confidence FROM edges WHERE dst_note NOT LIKE 'ghost:%'",
+                "SELECT src_note, dst_note, layer, weight, confidence FROM edges \
+                 WHERE dst_note NOT LIKE 'ghost:%' AND status != 'rejected'",
             )?
             .query_map([], |r| {
                 Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?))
@@ -2287,6 +2298,188 @@ impl Store {
             .query_row("SELECT COUNT(*) FROM communities", [], |r| {
                 r.get::<_, i64>(0)
             })? as usize)
+    }
+
+    fn link_decisions_path(&self) -> std::path::PathBuf {
+        self.vault_root.join(".memor").join("link-decisions.jsonl")
+    }
+
+    /// Read the append-only rejected-link decisions (D7). Malformed lines are
+    /// skipped with a warning so one bad line cannot block the layer.
+    pub fn read_link_decisions(&self) -> Result<Vec<LinkDecision>> {
+        let path = self.link_decisions_path();
+        if !path.exists() {
+            return Ok(Vec::new());
+        }
+        let text =
+            std::fs::read_to_string(&path).with_context(|| format!("read {}", path.display()))?;
+        let mut out = Vec::new();
+        for line in text.lines() {
+            let line = line.trim();
+            if line.is_empty() {
+                continue;
+            }
+            match serde_json::from_str::<LinkDecision>(line) {
+                Ok(d) => out.push(d),
+                Err(e) => tracing::warn!("skip malformed link decision: {e}"),
+            }
+        }
+        Ok(out)
+    }
+
+    fn pair_decided(decisions: &[LinkDecision], from: &str, to: &str) -> bool {
+        decisions
+            .iter()
+            .any(|d| (d.from == from && d.to == to) || (d.from == to && d.to == from))
+    }
+
+    fn link_exists(&self, from: &str, to: &str) -> Result<bool> {
+        let n: i64 = self.conn.query_row(
+            "SELECT COUNT(*) FROM links l JOIN notes s ON s.id = l.src_note \
+             WHERE s.path = ?1 AND l.dest_path = ?2 AND s.deleted = 0",
+            params![from, to],
+            |r| r.get(0),
+        )?;
+        Ok(n > 0)
+    }
+
+    /// Validate a proposed link without writing anything. Proposals are not
+    /// persisted: the caller must pass the reason to `accept_link`/`reject_link`.
+    pub fn propose_link(&self, from: &str, to: &str, reason: &str) -> Result<LinkProposal> {
+        check_rel(from)?;
+        check_rel(to)?;
+        if from == to {
+            bail!("cannot link a note to itself: {from}");
+        }
+        let reason = reason.split_whitespace().collect::<Vec<_>>().join(" ");
+        if reason.is_empty() {
+            bail!("reason is required");
+        }
+        if self.read_note_by_path(from)?.is_none() {
+            bail!("note not found: {from}");
+        }
+        if self.read_note_by_path(to)?.is_none() {
+            bail!("note not found: {to}");
+        }
+        let decisions = self.read_link_decisions()?;
+        let rejected = Self::pair_decided(&decisions, from, to);
+        let already_linked = self.link_exists(from, to)? || self.link_exists(to, from)?;
+        let mut evidence = Vec::new();
+        let mut stmt = self.conn.prepare(
+            "SELECT layer, kind FROM edges \
+             WHERE ((src_path = ?1 AND dst_path = ?2) OR (src_path = ?2 AND dst_path = ?1)) \
+             AND status != 'rejected'",
+        )?;
+        let rows = stmt.query_map(params![from, to], |r| {
+            Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))
+        })?;
+        for row in rows {
+            let (layer, kind) = row?;
+            evidence.push(format!("{layer}:{kind}"));
+        }
+        evidence.sort();
+        evidence.dedup();
+        Ok(LinkProposal {
+            from: from.to_string(),
+            to: to.to_string(),
+            reason,
+            already_linked,
+            rejected,
+            evidence,
+        })
+    }
+
+    fn mark_rejected_edges(&self, from: &str, to: &str) -> Result<usize> {
+        Ok(self.conn.execute(
+            "UPDATE edges SET status = 'rejected' WHERE layer != 'explicit' \
+             AND ((src_path = ?1 AND dst_path = ?2) OR (src_path = ?2 AND dst_path = ?1))",
+            params![from, to],
+        )?)
+    }
+
+    /// Append a rejection to `.memor/link-decisions.jsonl` and mark matching
+    /// non-explicit edges rejected. Duplicate rejections are not appended.
+    pub fn reject_link(&self, from: &str, to: &str, reason: &str) -> Result<LinkDecision> {
+        check_rel(from)?;
+        check_rel(to)?;
+        if from == to {
+            bail!("cannot reject a self link: {from}");
+        }
+        let reason = reason.split_whitespace().collect::<Vec<_>>().join(" ");
+        if reason.is_empty() {
+            bail!("reason is required");
+        }
+        let existing = self.read_link_decisions()?;
+        if let Some(d) = existing
+            .iter()
+            .find(|d| (d.from == from && d.to == to) || (d.from == to && d.to == from))
+        {
+            self.mark_rejected_edges(from, to)?;
+            return Ok(d.clone());
+        }
+        let decision = LinkDecision {
+            from: from.to_string(),
+            to: to.to_string(),
+            reason,
+            at: Utc::now().to_rfc3339(),
+        };
+        let path = self.link_decisions_path();
+        if let Some(parent) = path.parent() {
+            std::fs::create_dir_all(parent)?;
+        }
+        use std::io::Write;
+        let mut file = std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(&path)
+            .with_context(|| format!("open {}", path.display()))?;
+        writeln!(file, "{}", serde_json::to_string(&decision)?)?;
+        self.mark_rejected_edges(from, to)?;
+        Ok(decision)
+    }
+
+    /// Re-apply the decisions sidecar after a rebuild (D7). Explicit links in
+    /// notes always win; only derived lexical/semantic edges are suppressed.
+    pub fn apply_link_decisions(&self) -> Result<usize> {
+        let decisions = self.read_link_decisions()?;
+        let mut changed = 0;
+        for d in &decisions {
+            changed += self.mark_rejected_edges(&d.from, &d.to)?;
+        }
+        Ok(changed)
+    }
+
+    /// Accept a proposed link by appending to the note's managed `## Related`
+    /// section through the CAS update path. Rejection history is overridden by
+    /// an explicit human accept.
+    pub fn accept_link(
+        &mut self,
+        from: &str,
+        to: &str,
+        reason: &str,
+        expected: &str,
+    ) -> Result<Note> {
+        check_rel(from)?;
+        check_rel(to)?;
+        if from == to {
+            bail!("cannot link a note to itself: {from}");
+        }
+        let reason = reason.split_whitespace().collect::<Vec<_>>().join(" ");
+        if reason.is_empty() {
+            bail!("reason is required");
+        }
+        let current = self.read_note_text(from)?;
+        let Some(next) = crate::markdown::append_related(&current, to, &reason) else {
+            return self
+                .read_note_by_path(from)?
+                .map(|(note, _)| note)
+                .ok_or_else(|| anyhow!("note not found: {from}"));
+        };
+        let note = self.update_note(from, &next, expected, Some("accept related link"))?;
+        self.rebuild_graph_edges()?;
+        self.apply_link_decisions()?;
+        self.build_communities()?;
+        Ok(note)
     }
 
     /// Janitor merge/dedupe proposal (read-only): title twins + byte-identical
@@ -2948,6 +3141,26 @@ pub struct Backlink {
 pub struct EdgeEvidence {
     pub start_line: Option<u32>,
     pub end_line: Option<u32>,
+}
+
+/// One rejected-link decision, appended to `.memor/link-decisions.jsonl` (D7).
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+pub struct LinkDecision {
+    pub from: String,
+    pub to: String,
+    pub reason: String,
+    pub at: String,
+}
+
+/// A validated link proposal. Nothing is written until `accept_link`.
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct LinkProposal {
+    pub from: String,
+    pub to: String,
+    pub reason: String,
+    pub already_linked: bool,
+    pub rejected: bool,
+    pub evidence: Vec<String>,
 }
 
 #[derive(Debug, Clone, serde::Serialize)]
@@ -4733,6 +4946,103 @@ mod tests {
 
         store.rebuild().unwrap();
         assert_eq!(community_map(&store), map, "ids stable across rebuild");
+    }
+
+    #[test]
+    fn link_workflow_accept_cas_and_reject_sidecar() {
+        let (_tmp, mut store) = test_store("vault-link-workflow");
+        store.create_note("notes/a.md", "# A\n\nbody\n").unwrap();
+        store.create_note("notes/b.md", "# B\n\nbody\n").unwrap();
+
+        let p = store
+            .propose_link("notes/a.md", "notes/b.md", "same project")
+            .unwrap();
+        assert!(!p.already_linked && !p.rejected);
+
+        store
+            .reject_link("notes/a.md", "notes/b.md", "not related")
+            .unwrap();
+        assert!(
+            store
+                .propose_link("notes/a.md", "notes/b.md", "again")
+                .unwrap()
+                .rejected
+        );
+
+        let sidecar = store.vault_root.join(".memor/link-decisions.jsonl");
+        assert!(sidecar.exists());
+        let before = std::fs::read_to_string(&sidecar).unwrap();
+        store.rebuild().unwrap();
+        assert_eq!(
+            std::fs::read_to_string(&sidecar).unwrap(),
+            before,
+            "decisions sidecar survives rebuild"
+        );
+
+        // Wrong CAS fails without writing; correct expected accepts and writes
+        // the managed Related section.
+        let rev = store
+            .read_note_by_path("notes/a.md")
+            .unwrap()
+            .unwrap()
+            .0
+            .revision_id
+            .to_string();
+        assert!(
+            store
+                .accept_link("notes/a.md", "notes/b.md", "ok", "deadbeef")
+                .is_err()
+        );
+        let note = store
+            .accept_link("notes/a.md", "notes/b.md", "approved", &rev)
+            .unwrap();
+        assert_eq!(note.path, "notes/a.md");
+        let content = store.read_note_text("notes/a.md").unwrap();
+        assert!(content.contains("## Related"));
+        assert!(content.contains("[[notes/b.md]]"));
+        assert!(
+            store
+                .backlinks("notes/b.md")
+                .unwrap()
+                .iter()
+                .any(|b| b.path == "notes/a.md")
+        );
+    }
+
+    #[test]
+    fn rejected_link_suppresses_derived_edges_after_rebuild() {
+        let (_tmp, mut store) = test_store("vault-link-reject-derived");
+        store
+            .create_note("notes/target.md", "# Distinct Target Title\n")
+            .unwrap();
+        store
+            .create_note(
+                "notes/source.md",
+                "# Source\n\nWe discuss Distinct Target Title here.\n",
+            )
+            .unwrap();
+        store.rebuild_graph_edges().unwrap();
+        assert!(store.graph_edges().unwrap().iter().any(|e| {
+            e.layer == "lexical"
+                && e.src_path == "notes/source.md"
+                && e.dst_path == "notes/target.md"
+        }));
+        store
+            .reject_link("notes/source.md", "notes/target.md", "false positive")
+            .unwrap();
+        // A rebuild regenerates the derived edge; decisions must re-suppress it.
+        store.rebuild_graph_edges().unwrap();
+        store.apply_link_decisions().unwrap();
+        let status: String = store
+            .conn
+            .query_row(
+                "SELECT status FROM edges WHERE layer = 'lexical' AND \
+                 ((src_path = ?1 AND dst_path = ?2) OR (src_path = ?2 AND dst_path = ?1))",
+                params!["notes/source.md", "notes/target.md"],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(status, "rejected");
     }
 
     #[cfg(feature = "embed")]
