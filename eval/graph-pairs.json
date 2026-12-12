@@ -1,0 +1,182 @@
+[
+  {
+    "a": "notes/PATS-BRD.md",
+    "b": "notes/PATS-PRD.md",
+    "label": "related",
+    "source": "curated-latent"
+  },
+  {
+    "a": "notes/PATS-PRD.md",
+    "b": "notes/demand-plan-build-spec.md",
+    "label": "related",
+    "source": "curated-latent"
+  },
+  {
+    "a": "notes/PATS-BRD.md",
+    "b": "notes/demand-plan-build-spec.md",
+    "label": "related",
+    "source": "curated-latent"
+  },
+  {
+    "a": "notes/second-brain-final-design-decisions.md",
+    "b": "notes/second-brain-revised-decisions.md",
+    "label": "related",
+    "source": "curated-latent"
+  },
+  {
+    "a": "notes/second-brain-final-design-decisions.md",
+    "b": "notes/second-brain-research-report.md",
+    "label": "related",
+    "source": "curated-latent"
+  },
+  {
+    "a": "notes/Building a Personal Second-Brain RAG System.md",
+    "b": "notes/second-brain-final-design-decisions.md",
+    "label": "related",
+    "source": "curated-latent"
+  },
+  {
+    "a": "notes/Building a Personal Second-Brain RAG System.md",
+    "b": "notes/Rust Stack Decision_ Local-First Markdown Second Brain.md",
+    "label": "related",
+    "source": "curated-latent"
+  },
+  {
+    "a": "notes/BOPLUX_Project_Status_Handoff.md",
+    "b": "notes/BOPLUX_design_brief.md",
+    "label": "related",
+    "source": "curated-latent"
+  },
+  {
+    "a": "notes/BNPI_PATS_LABEL_PRINTING_ARCHITECTURE_AND_AGENT_GUIDE_R1.md",
+    "b": "notes/BNPI_PATS_LABEL_PRINTING_READONLY_AUDIT.md",
+    "label": "related",
+    "source": "curated-latent"
+  },
+  {
+    "a": "notes/BOPLUX_Project_Status_Handoff.md",
+    "b": "notes/agentic-roblox-dev-setup-and-retro.md",
+    "label": "related",
+    "source": "curated-latent"
+  },
+  {
+    "a": "notes/ARCHITECTURE (1).md",
+    "b": "notes/ARCHITECTURE.md",
+    "label": "near-duplicate",
+    "source": "lexical-jaccard>=0.5"
+  },
+  {
+    "a": "notes/Open_Questions_Resolutions_v1 (1).md",
+    "b": "notes/Open_Questions_Resolutions_v1.md",
+    "label": "near-duplicate",
+    "source": "lexical-jaccard>=0.5"
+  },
+  {
+    "a": "notes/START_PROMPT (1).md",
+    "b": "notes/START_PROMPT.md",
+    "label": "near-duplicate",
+    "source": "lexical-jaccard>=0.5"
+  },
+  {
+    "a": "notes/demand-plan-build-spec (1).md",
+    "b": "notes/demand-plan-build-spec (2).md",
+    "label": "near-duplicate",
+    "source": "lexical-jaccard>=0.5"
+  },
+  {
+    "a": "notes/demand-plan-build-spec (1).md",
+    "b": "notes/demand-plan-build-spec (3).md",
+    "label": "near-duplicate",
+    "source": "lexical-jaccard>=0.5"
+  },
+  {
+    "a": "notes/demand-plan-build-spec (1).md",
+    "b": "notes/demand-plan-build-spec.md",
+    "label": "near-duplicate",
+    "source": "lexical-jaccard>=0.5"
+  },
+  {
+    "a": "notes/demand-plan-build-spec (2).md",
+    "b": "notes/demand-plan-build-spec (3).md",
+    "label": "near-duplicate",
+    "source": "lexical-jaccard>=0.5"
+  },
+  {
+    "a": "notes/demand-plan-build-spec (2).md",
+    "b": "notes/demand-plan-build-spec.md",
+    "label": "near-duplicate",
+    "source": "lexical-jaccard>=0.5"
+  },
+  {
+    "a": "notes/production_workflow_reference (1).md",
+    "b": "notes/production_workflow_reference.md",
+    "label": "near-duplicate",
+    "source": "lexical-jaccard>=0.5"
+  },
+  {
+    "a": "notes/2026-12-03-branding-memorize-term.md",
+    "b": "notes/ARCHITECTURE (1).md",
+    "label": "unrelated",
+    "source": "sampled-negative"
+  },
+  {
+    "a": "notes/2026-12-03-memor-standing-rules.md",
+    "b": "notes/Core_Game_Design_Specification_v1.1_Plant_Mode.md",
+    "label": "unrelated",
+    "source": "sampled-negative"
+  },
+  {
+    "a": "notes/ARCHITECTURE (1).md",
+    "b": "notes/TASKS.md",
+    "label": "unrelated",
+    "source": "sampled-negative"
+  },
+  {
+    "a": "notes/BNPI_PATS_LABEL_PRINTING_READONLY_AUDIT.md",
+    "b": "notes/Rust Stack Decision_ Local-First Markdown Second Brain.md",
+    "label": "unrelated",
+    "source": "sampled-negative"
+  },
+  {
+    "a": "notes/BOPLUX_Gemini_Generation_Prompt_Pack.md",
+    "b": "notes/agent-meta-prompt-template-v2.md",
+    "label": "unrelated",
+    "source": "sampled-negative"
+  },
+  {
+    "a": "notes/BOPLUX_Map_Asset_Inspiration_Research_Memo.md",
+    "b": "notes/attendance-correction-verification-prompt.md",
+    "label": "unrelated",
+    "source": "sampled-negative"
+  },
+  {
+    "a": "notes/BRD.md",
+    "b": "notes/metric-architecture-whitelabel.md",
+    "label": "unrelated",
+    "source": "sampled-negative"
+  },
+  {
+    "a": "notes/DESIGN_TOKENS.md",
+    "b": "notes/run-prompt.md",
+    "label": "unrelated",
+    "source": "sampled-negative"
+  },
+  {
+    "a": "notes/Open_Questions_Resolutions_v1.md",
+    "b": "notes/demand-plan-build-spec (2).md",
+    "label": "unrelated",
+    "source": "sampled-negative"
+  },
+  {
+    "a": "notes/REVEAL_UX (1).md",
+    "b": "notes/START_PROMPT.md",
+    "label": "unrelated",
+    "source": "sampled-negative"
+  },
+  {
+    "a": "notes/agentic-roblox-dev-setup-and-retro.md",
+    "b": "notes/run-prompt.md",
+    "label": "unrelated",
+    "source": "sampled-negative"
+  }
+]

@@ -58,6 +58,25 @@ Output: `eval/meta-results.json` + table. Per task: task_type, vault
 notes/chunks/DB bytes, tool calls + params, wall ms, output chars +
 approx tokens (chars/4), correct?, ideal 1-2-call recipe.
 
+## Graph-layer Step 3: labelled pairs + lexical baseline
+
+`eval/graph-pairs.json` holds 30 pairs from the real vault: 10 curated latent
+`related` (not explicitly linked), 9 `near-duplicate`, 11 sampled `unrelated`.
+The labels are **proposed** (audit evidence + curated judgement) and should be
+owner-confirmed before they gate the semantic layer.
+
+Run the harness (read-only; needs a schema-3 vault):
+
+```
+python eval/graph_eval.py --vault "C:\Users\Admin\Documents\Notes"
+```
+
+It reports `explicit+lexical` and `lexical-only` precision/recall/F1 on
+`related` vs `unrelated`, plus near-duplicate recall (5-gram Jaccard ≥ 0.5).
+No semantic code is involved: this is the bar Step 4 must beat. Current live
+baseline: explicit+lexical 0.00/0.00, lexical-only 0.00/0.00 (none of the
+latent related pairs share a title/alias mention), near-duplicate 9/9.
+
 ## Web UI smokes
 
 - `eval/http-smoke.ps1` (CI) also asserts the read-only UI shell, the
