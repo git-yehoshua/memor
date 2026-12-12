@@ -77,7 +77,9 @@ background (auto re-index + incremental embed on every save).
   mentions, and — on embed builds — semantic chunk-kNN edges with CSLS
   correction, stored with provenance in SQLite. Unresolved targets appear as
   dashed ghost nodes; `/api/graph` returns each edge's layer and confidence.
-  `memor graph build | status` rebuilds/inspects the layer.
+  Leiden communities are stored at three resolutions with stable ids and
+  deterministic labels. `memor graph build | status` rebuilds/inspects the
+  layer.
 - 13 MCP tools expose the same surface to AI agents over stdio
   (`memor mcp`) or HTTP (`memor serve` → `http://127.0.0.1:8931/mcp`).
   Both transports accept `--read-only`: the 6 mutating tools disappear

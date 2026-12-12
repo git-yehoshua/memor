@@ -51,10 +51,10 @@ fn main() {
     if let Some(dir) = git_dir() {
         let head = dir.join("HEAD");
         println!("cargo:rerun-if-changed={}", head.display());
-        if let Ok(content) = std::fs::read_to_string(&head) {
-            if let Some(r) = content.strip_prefix("ref:").map(str::trim) {
-                println!("cargo:rerun-if-changed={}", dir.join(r).display());
-            }
+        if let Ok(content) = std::fs::read_to_string(&head)
+            && let Some(r) = content.strip_prefix("ref:").map(str::trim)
+        {
+            println!("cargo:rerun-if-changed={}", dir.join(r).display());
         }
     }
 

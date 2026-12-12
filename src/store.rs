@@ -36,7 +36,8 @@ pub const BUSY_TIMEOUT: Duration = Duration::from_secs(30);
 /// Current catalog schema version, recorded in `meta` for future migrations.
 /// v2 adds `notes.superseded_by` (janitor: file-canonical supersede link).
 /// v3 adds `edges` + `edge_evidence` (derived, provenance-carrying graph layer).
-pub const SCHEMA_VERSION: &str = "3";
+/// v4 adds `communities` + `community_members` (stable Leiden partitions).
+pub const SCHEMA_VERSION: &str = "4";
 
 /// Current chunker version, recorded in `meta` as `chunker_version`.
 /// Bump when `markdown::chunk_note` changes paragraph splitting: `doctor`
@@ -286,6 +287,19 @@ impl Store {
                 end_line INTEGER
             );
             CREATE INDEX IF NOT EXISTS edge_evidence_edge ON edge_evidence(edge_id);
+            CREATE TABLE IF NOT EXISTS communities (
+                id TEXT PRIMARY KEY,
+                partition TEXT NOT NULL,
+                resolution REAL NOT NULL,
+                label TEXT NOT NULL DEFAULT '',
+                size INTEGER NOT NULL DEFAULT 0
+            );
+            CREATE TABLE IF NOT EXISTS community_members (
+                community_id TEXT NOT NULL,
+                note_id TEXT NOT NULL,
+                PRIMARY KEY (community_id, note_id)
+            );
+            CREATE INDEX IF NOT EXISTS community_members_note ON community_members(note_id);
             "#,
         )?;
         // v2 migration: existing v1 DBs lack `notes.superseded_by`.
@@ -487,6 +501,7 @@ impl Store {
         // so `[[Note Title]]` targets added later in this scan still resolve.
         self.relink_all()?;
         self.rebuild_graph_edges()?;
+        self.build_communities()?;
         let chunk_count = self.count_chunks()?;
         Ok(ScanReport {
             changed: note_count,
@@ -704,6 +719,7 @@ impl Store {
         if self.vec_count().unwrap_or(0) > 0 {
             self.rebuild_semantic_edges()?;
         }
+        self.build_communities()?;
         self.purge_orphan_vectors()?;
         self.set_meta(CHUNKER_VERSION_KEY, CHUNKER_VERSION)?;
         self.audit(
@@ -2048,6 +2064,231 @@ impl Store {
         Ok(written)
     }
 
+    /// Recompute community partitions from the weighted union of edge layers.
+    /// Explicit weighs most, lexical next, semantic by confidence. Keeps three
+    /// resolutions and reuses stable community ids when a new partition
+    /// overlaps the previous one by member overlap.
+    pub fn build_communities(&mut self) -> Result<usize> {
+        let notes: Vec<(String, String, String)> = self
+            .conn
+            .prepare("SELECT id, path, title FROM notes WHERE deleted = 0 ORDER BY path")?
+            .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?
+            .collect::<std::result::Result<Vec<_>, _>>()?;
+        let index: HashMap<String, usize> = notes
+            .iter()
+            .enumerate()
+            .map(|(i, (id, _, _))| (id.clone(), i))
+            .collect();
+        let ids: Vec<String> = notes.iter().map(|(id, _, _)| id.clone()).collect();
+        let titles: Vec<String> = notes.iter().map(|(_, _, t)| t.clone()).collect();
+
+        let rows: Vec<(String, String, String, f64, f64)> = self
+            .conn
+            .prepare(
+                "SELECT src_note, dst_note, layer, weight, confidence FROM edges WHERE dst_note NOT LIKE 'ghost:%'",
+            )?
+            .query_map([], |r| {
+                Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?))
+            })?
+            .collect::<std::result::Result<Vec<_>, _>>()?;
+
+        let mut pair_w: HashMap<(usize, usize), f64> = HashMap::new();
+        for (a, b, layer, _weight, confidence) in rows {
+            let (Some(&ia), Some(&ib)) = (index.get(&a), index.get(&b)) else {
+                continue;
+            };
+            if ia == ib {
+                continue;
+            }
+            let w = match layer.as_str() {
+                "explicit" => 3.0,
+                "lexical" => 1.0,
+                "semantic" => (0.5 * confidence).max(0.1),
+                _ => 0.1,
+            };
+            let key = if ia < ib { (ia, ib) } else { (ib, ia) };
+            *pair_w.entry(key).or_insert(0.0) += w;
+        }
+        let mut edges: Vec<(usize, usize, f64)> =
+            pair_w.into_iter().map(|((a, b), w)| (a, b, w)).collect();
+        edges.sort_by_key(|x| (x.0, x.1));
+
+        let mut degree = vec![0f64; notes.len()];
+        for &(a, b, w) in &edges {
+            degree[a] += w;
+            degree[b] += w;
+        }
+
+        // Previous partitions, for stable ids across rebuilds.
+        let mut prev: HashMap<String, Vec<(String, HashSet<String>)>> = HashMap::new();
+        {
+            let mut stmt = self.conn.prepare("SELECT id, partition FROM communities")?;
+            let rows = stmt
+                .query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))?
+                .collect::<std::result::Result<Vec<_>, _>>()?;
+            for (cid, part) in rows {
+                let members: HashSet<String> = self
+                    .conn
+                    .prepare("SELECT note_id FROM community_members WHERE community_id = ?1")?
+                    .query_map(params![cid], |r| r.get(0))?
+                    .collect::<std::result::Result<_, _>>()?;
+                prev.entry(part).or_default().push((cid, members));
+            }
+        }
+
+        // Distinguishing-term labels: title tokens, TF/IDF against the whole vault.
+        let stop = [
+            "the", "and", "for", "with", "from", "that", "this", "note", "notes", "into", "over",
+            "your", "our",
+        ];
+        let tokens: Vec<Vec<String>> = titles
+            .iter()
+            .map(|t| {
+                t.split(|c: char| !c.is_alphanumeric())
+                    .filter(|w| w.len() >= 3)
+                    .map(|w| w.to_ascii_lowercase())
+                    .filter(|w| !stop.contains(&w.as_str()))
+                    .collect()
+            })
+            .collect();
+        let mut global: HashMap<String, usize> = HashMap::new();
+        for ts in &tokens {
+            for t in ts {
+                *global.entry(t.clone()).or_insert(0) += 1;
+            }
+        }
+
+        struct Row {
+            id: String,
+            partition: String,
+            resolution: f64,
+            label: String,
+            members: Vec<String>,
+        }
+        let resolutions: [(f64, &str); 3] = [(0.5, "res0.5"), (1.0, "res1.0"), (1.5, "res1.5")];
+        let mut out: Vec<Row> = Vec::new();
+        for (res, partition) in resolutions {
+            let result = rune_leiden::Leiden::new()
+                .resolution(res)
+                .random_seed(42)
+                .fit(notes.len(), &edges);
+            let mut groups: HashMap<usize, Vec<usize>> = HashMap::new();
+            for (i, c) in result.communities.iter().enumerate() {
+                groups.entry(*c).or_default().push(i);
+            }
+            let mut ordered: Vec<Vec<usize>> = groups.into_values().collect();
+            ordered.sort_by_key(|g| g.iter().map(|&i| ids[i].clone()).min().unwrap_or_default());
+            let mut used: HashSet<String> = HashSet::new();
+            for group in ordered {
+                let member_ids: Vec<String> = group.iter().map(|&i| ids[i].clone()).collect();
+                let member_set: HashSet<String> = member_ids.iter().cloned().collect();
+                let cid = match prev.get(partition) {
+                    Some(list) => {
+                        let mut best: Option<(&String, f64)> = None;
+                        for (pid, pset) in list {
+                            let inter = member_set.intersection(pset).count();
+                            let ratio =
+                                inter as f64 / member_set.len().max(pset.len()).max(1) as f64;
+                            if ratio >= 0.5
+                                && best.as_ref().map(|(_, r)| ratio > *r).unwrap_or(true)
+                            {
+                                best = Some((pid, ratio));
+                            }
+                        }
+                        match best {
+                            Some((pid, _)) if !used.contains(pid) => pid.clone(),
+                            _ => {
+                                let id = format!("{partition}-{:016x}", member_hash(&member_ids));
+                                if used.contains(&id) {
+                                    format!("{id}-{}", used.len())
+                                } else {
+                                    id
+                                }
+                            }
+                        }
+                    }
+                    None => format!("{partition}-{:016x}", member_hash(&member_ids)),
+                };
+                used.insert(cid.clone());
+                let central = group
+                    .iter()
+                    .copied()
+                    .max_by(|&a, &b| {
+                        degree[a]
+                            .partial_cmp(&degree[b])
+                            .unwrap_or(std::cmp::Ordering::Equal)
+                    })
+                    .unwrap_or(group[0]);
+                let central_title = if titles[central].is_empty() {
+                    notes[central].1.clone()
+                } else {
+                    titles[central].clone()
+                };
+                let mut local: HashMap<String, usize> = HashMap::new();
+                for &i in &group {
+                    for t in &tokens[i] {
+                        *local.entry(t.clone()).or_insert(0) += 1;
+                    }
+                }
+                let term = local
+                    .iter()
+                    .filter(|(_, c)| **c >= 2)
+                    .max_by(|a, b| {
+                        let ra = *a.1 as f64 / global.get(a.0).copied().unwrap_or(1) as f64;
+                        let rb = *b.1 as f64 / global.get(b.0).copied().unwrap_or(1) as f64;
+                        ra.partial_cmp(&rb)
+                            .unwrap_or(std::cmp::Ordering::Equal)
+                            .then_with(|| a.0.cmp(b.0))
+                    })
+                    .map(|(t, _)| t.clone());
+                let label = match term {
+                    Some(t) => format!("{t} \u{00b7} {central_title}"),
+                    None => central_title,
+                };
+                out.push(Row {
+                    id: cid,
+                    partition: partition.to_string(),
+                    resolution: res,
+                    label,
+                    members: member_ids,
+                });
+            }
+        }
+
+        let tx = self.write_tx()?;
+        tx.execute("DELETE FROM community_members", [])?;
+        tx.execute("DELETE FROM communities", [])?;
+        for row in &out {
+            tx.execute(
+                "INSERT INTO communities (id, partition, resolution, label, size) VALUES (?1, ?2, ?3, ?4, ?5)",
+                params![
+                    row.id,
+                    row.partition,
+                    row.resolution,
+                    row.label,
+                    row.members.len() as i64
+                ],
+            )?;
+            for m in &row.members {
+                tx.execute(
+                    "INSERT OR IGNORE INTO community_members (community_id, note_id) VALUES (?1, ?2)",
+                    params![row.id, m],
+                )?;
+            }
+        }
+        tx.commit()?;
+        Ok(out.len())
+    }
+
+    /// Number of stored community rows (for `graph status`).
+    pub fn community_count(&self) -> Result<usize> {
+        Ok(self
+            .conn
+            .query_row("SELECT COUNT(*) FROM communities", [], |r| {
+                r.get::<_, i64>(0)
+            })? as usize)
+    }
+
     /// Janitor merge/dedupe proposal (read-only): title twins + byte-identical
     /// chunk groups across live notes. Never merges — the agent/human decides
     /// (supersede, move, or delete). Bounded by `limit` per kind.
@@ -2724,6 +2965,20 @@ pub struct EdgeRecord {
     pub dst_rev: Option<String>,
     pub status: String,
     pub evidence: Vec<EdgeEvidence>,
+}
+
+/// FNV-1a over sorted member ids; deterministic seed for new community ids.
+fn member_hash(sorted_ids: &[String]) -> u64 {
+    let mut h: u64 = 1469598103934665603;
+    for id in sorted_ids {
+        for b in id.bytes() {
+            h ^= b as u64;
+            h = h.wrapping_mul(1099511628211);
+        }
+        h ^= 0xff;
+        h = h.wrapping_mul(1099511628211);
+    }
+    h
 }
 
 /// Decode a stored vec0 value into f32s. Handles raw little-endian blobs and
@@ -4429,6 +4684,55 @@ mod tests {
             .create_note("notes/a.md", "# A\n\n[[Dup Title Long]]\n")
             .unwrap();
         assert!(link_dests(&store, "notes/a.md").is_empty());
+    }
+
+    fn community_map(store: &Store) -> HashMap<String, String> {
+        store
+            .conn
+            .prepare(
+                "SELECT n.path, m.community_id FROM community_members m \
+                 JOIN notes n ON n.id = m.note_id JOIN communities c ON c.id = m.community_id \
+                 WHERE c.partition = 'res1.0' ORDER BY n.path",
+            )
+            .unwrap()
+            .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))
+            .unwrap()
+            .collect::<std::result::Result<_, _>>()
+            .unwrap()
+    }
+
+    #[test]
+    fn communities_are_built_and_ids_are_stable() {
+        let (_tmp, mut store) = test_store("vault-communities");
+        let clusters = [
+            ["notes/a1.md", "notes/a2.md", "notes/a3.md"],
+            ["notes/b1.md", "notes/b2.md", "notes/b3.md"],
+        ];
+        for cluster in clusters {
+            for (i, path) in cluster.iter().enumerate() {
+                let body = format!(
+                    "# Note {i}\n\n[[{}]] [[{}]]\n",
+                    cluster[(i + 1) % 3],
+                    cluster[(i + 2) % 3]
+                );
+                store.create_note(path, &body).unwrap();
+            }
+        }
+        store.scan().unwrap();
+        assert!(store.community_count().unwrap() > 0);
+
+        let map = community_map(&store);
+        assert_eq!(map.len(), 6, "all notes assigned: {map:?}");
+        assert_eq!(map["notes/a1.md"], map["notes/a2.md"]);
+        assert_eq!(map["notes/a1.md"], map["notes/a3.md"]);
+        assert_eq!(map["notes/b1.md"], map["notes/b2.md"]);
+        assert_ne!(
+            map["notes/a1.md"], map["notes/b1.md"],
+            "clusters must not merge"
+        );
+
+        store.rebuild().unwrap();
+        assert_eq!(community_map(&store), map, "ids stable across rebuild");
     }
 
     #[cfg(feature = "embed")]

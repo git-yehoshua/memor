@@ -38,6 +38,7 @@ rmcp = { version = "3", features = ["server", "transport-io", "transport-streama
 notify-debouncer-full = "0.8"
 axum = "0.8"
 cap-std = "4"
+rune-leiden = "0.3"
 
 fastembed = { version = "7", optional = true }
 sqlite-vec = { version = "0.1", optional = true }

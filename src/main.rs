@@ -444,14 +444,16 @@ async fn main() -> Result<()> {
                         println!("semantic layer skipped: rebuild with --features embed");
                         0usize
                     };
+                    let communities = s.build_communities()?;
                     println!(
-                        "graph build: {structural} explicit/lexical edges, {semantic} semantic edges"
+                        "graph build: {structural} explicit/lexical edges, {semantic} semantic edges, {communities} community rows"
                     );
                 }
                 GraphCmd::Status => {
                     for (layer, count) in s.graph_layer_counts()? {
                         println!("{layer}\t{count}");
                     }
+                    println!("communities\t{}", s.community_count()?);
                 }
             }
         }

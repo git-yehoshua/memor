@@ -2033,6 +2033,7 @@ dependencies = [
  "predicates",
  "pulldown-cmark",
  "rmcp",
+ "rune-leiden",
  "rusqlite",
  "serde",
  "serde_json",
@@ -3019,6 +3020,12 @@ dependencies = [
  "serde_json",
  "syn 3.0.10",
 ]
+
+[[package]]
+name = "rune-leiden"
+version = "0.3.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "c4ba62f6cbd0c0524834e1af8856e591319e8a20c5a70859391cce7d0c5264ff"
 
 [[package]]
 name = "rusqlite"

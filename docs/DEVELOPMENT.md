@@ -157,6 +157,15 @@ instead of failing.
   wholesale; `rebuild` also rebuilds semantic when vectors are present.
   `/api/graph` reads it and returns ghost nodes plus
   `layer`/`kind`/`weight`/`confidence`/`method` per edge.
+- Communities (schema v4): `rune-leiden` (MIT, zero deps, seeded/deterministic,
+  guaranteed-connected) over the weighted union of layers (explicit 3,
+  lexical 1, semantic 0.5×confidence) at resolutions 0.5/1.0/1.5. Stable ids
+  are matched to the previous partition by member overlap; labels are a
+  distinguishing title term plus the most central note's title. `graph status`
+  prints the community row count.
+- Community crate spike (design §7 gate, `tests/community_spike.rs`): 10k
+  nodes / 12.1k edges — deterministic, every community connected, planted
+  purity 1.000, 142 ms in a debug build.
 
 Enumeration caps at 1000 (`--limit` clamps): past it, `list` silently
 truncates — `doctor` warns approaching (800+) and at/over the cap
