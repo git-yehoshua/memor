@@ -66,6 +66,13 @@ enum Cmd {
         #[arg(long, default_value_t = memor::retrieval::MAX_HITS_PER_NOTE)]
         per_note: usize,
     },
+    /// Assemble session context (standing rules + search fan-out + recency + audit tail) as JSON.
+    Context {
+        query: String,
+        /// Max search hits to include.
+        #[arg(long, default_value_t = 6)]
+        limit: usize,
+    },
     /// Embed unembedded chunks with local BGE-small (needs --features embed).
     /// Loops in batches until nothing is pending, printing progress.
     Embed {
@@ -316,6 +323,13 @@ async fn main() -> Result<()> {
             let s = Store::open_existing(&v)?;
             let hits = run_search(&s, &query, limit.min(50), &mode, per_note)?;
             println!("{}", serde_json::to_string_pretty(&hits)?);
+        }
+        Cmd::Context { query, limit } => {
+            let v = Vault::open_existing(&root)?;
+            let s = Store::open_existing(&v)?;
+            let hits = run_search(&s, &query, limit.min(20), "hybrid", 2)?;
+            let pack = memor::retrieval::assemble_context(&s, hits)?;
+            println!("{}", serde_json::to_string_pretty(&pack)?);
         }
         Cmd::Embed { limit } => {
             // Gate before any feature logic so both builds refuse an

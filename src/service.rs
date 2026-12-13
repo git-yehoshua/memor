@@ -158,10 +158,11 @@ const UI_HTML: &str = include_str!("ui.html");
 #[derive(Clone)]
 struct UiState {
     root: std::path::PathBuf,
-    /// Layout cache keyed by `graph::structure_hash`; recomputed only when the
-    /// note set or link structure changes. Deterministic, so a cold cache
-    /// reproduces the same positions.
-    graph_cache: std::sync::Arc<std::sync::Mutex<Option<(u64, crate::graph::Graph)>>>,
+    /// Layout cache keyed by the projected graph hash; recomputed only when
+    /// the note set, link structure, or projection query changes.
+    /// Deterministic, so a cold cache reproduces the same positions.
+    graph_cache:
+        std::sync::Arc<std::sync::Mutex<std::collections::HashMap<u64, crate::graph::Graph>>>,
 }
 
 async fn ui_index() -> axum::response::Html<&'static str> {
@@ -404,9 +405,49 @@ async fn api_audit(
 
 async fn api_graph(
     axum::extract::State(state): axum::extract::State<UiState>,
+    axum::extract::Query(params): axum::extract::Query<std::collections::HashMap<String, String>>,
 ) -> Result<axum::Json<serde_json::Value>, (axum::http::StatusCode, String)> {
     let root = state.root;
     let cache = state.graph_cache;
+    let dim = |k: &str, default: f64, lo: f64, hi: f64| {
+        params
+            .get(k)
+            .and_then(|v| v.parse::<f64>().ok())
+            .map_or(default, |v| v.clamp(lo, hi))
+    };
+    let (graph_w, graph_h) = (dim("w", 1000.0, 600.0, 2000.0), dim("h", 700.0, 400.0, 1600.0));
+    let query = {
+        let layers = params.get("layers").map(|v| {
+            v.split(',')
+                .map(|s| s.trim().to_string())
+                .filter(|s| !s.is_empty())
+                .collect()
+        });
+        let flag = |k: &str, default: bool| {
+            params.get(k).map_or(default, |v| {
+                !matches!(v.to_ascii_lowercase().as_str(), "0" | "false" | "off" | "no")
+            })
+        };
+        let dir = match params.get("dir").map(|s| s.to_ascii_lowercase()).as_deref() {
+            Some("in") => crate::graph::LocalDir::In,
+            Some("out") => crate::graph::LocalDir::Out,
+            _ => crate::graph::LocalDir::Both,
+        };
+        let depth = params
+            .get("depth")
+            .and_then(|v| v.parse::<usize>().ok())
+            .unwrap_or(1)
+            .min(5);
+        crate::graph::ProjectionQuery {
+            layers,
+            include_ghosts: flag("ghosts", true),
+            include_orphans: flag("orphans", true),
+            q: params.get("q").cloned(),
+            local: params.get("local").cloned(),
+            depth,
+            dir,
+        }
+    };
     tokio::task::spawn_blocking(move || {
         let v = crate::vault::Vault::open_existing(&root).map_err(ui_err)?;
         let s = crate::store::Store::open_existing(&v).map_err(ui_err)?;
@@ -434,6 +475,7 @@ async fn api_graph(
                     title: n.title.clone(),
                     stale: n.is_stale,
                     ghost: false,
+                    tags: n.tags.clone(),
                     community,
                     community_label,
                 }
@@ -462,6 +504,7 @@ async fn api_graph(
                 title,
                 stale: false,
                 ghost: true,
+                tags: vec![],
                 community: None,
                 community_label: None,
             });
@@ -478,17 +521,20 @@ async fn api_graph(
                 method: e.method.clone(),
             })
             .collect();
-        let hash = crate::graph::layered_hash(&specs, &edges);
+        let (specs, edges) = crate::graph::project(&specs, &edges, &query);
+        let hash = crate::graph::layered_hash(&specs, &edges)
+            ^ (((graph_w as u64) << 32) | (graph_h as u64)).wrapping_mul(0x9e37_79b9_7f4a_7c15);
         if let Ok(guard) = cache.lock() {
-            if let Some((cached_hash, graph)) = guard.as_ref() {
-                if *cached_hash == hash {
-                    return serde_json::to_value(graph).map_err(ui_err);
-                }
+            if let Some(graph) = guard.get(&hash) {
+                return serde_json::to_value(graph).map_err(ui_err);
             }
         }
-        let graph = crate::graph::build_layered(&specs, &edges);
+        let graph = crate::graph::build_layered_sized(&specs, &edges, graph_w, graph_h);
         if let Ok(mut guard) = cache.lock() {
-            *guard = Some((hash, graph.clone()));
+            if guard.len() >= 8 {
+                guard.clear();
+            }
+            guard.insert(hash, graph.clone());
         }
         serde_json::to_value(&graph).map_err(ui_err)
     })

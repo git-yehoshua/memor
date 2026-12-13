@@ -118,6 +118,18 @@ foreach ($t in $tasks) {
         if ($first.out -match '"conflict_hint":\s*null') { $ok = $false; $failReasons += "conflict_hint is null" }
     }
 
+    if ($t.id -eq "prior-decision-01") {
+        foreach ($p in $t.checks.must_contain_paths) {
+            $esc = [regex]::Escape($p)
+            if (-not ($first.out -match $esc)) { $ok = $false; $failReasons += "missing path $p" }
+        }
+        if ($t.checks.require_conflict_hint -and -not ($first.out -match "conflict_hint")) { $ok = $false; $failReasons += "missing conflict_hint" }
+        if ($t.checks.require_decision_hint -and -not ($first.out -match "decision constraint")) { $ok = $false; $failReasons += "missing decision-constraint wording" }
+        foreach ($f in $t.checks.require_pack_fields) {
+            if (-not ($first.out -match ('"' + $f + '"'))) { $ok = $false; $failReasons += "missing pack field $f" }
+        }
+    }
+
     $results += [pscustomobject]@{
         id = $t.id; task_type = $t.task_type
         vault_notes = $baseNotes; vault_chunks = $baseChunks; vault_db_bytes = $baseDb

@@ -352,6 +352,129 @@ pub fn bound_snippet(s: &str, max_chars: usize) -> String {
     format!("{}…", &s[..end])
 }
 
+
+/// One note's text, bounded for inclusion in a context pack.
+#[derive(Debug, Clone, Serialize)]
+pub struct ContextText {
+    pub path: String,
+    pub title: String,
+    pub text: String,
+}
+
+/// One distinct note among the hits, with its outgoing fan-out resolved:
+/// who links to it, and whether retrieval flagged a conflict on it.
+#[derive(Debug, Clone, Serialize)]
+pub struct AssembledNote {
+    pub path: String,
+    pub title: String,
+    pub conflict_hint: Option<String>,
+    pub backlinks: Vec<crate::store::Backlink>,
+}
+
+/// Compact recency row for the context pack.
+#[derive(Debug, Clone, Serialize)]
+pub struct RecentNote {
+    pub path: String,
+    pub title: String,
+    pub updated_at: String,
+}
+
+/// Assembled session context (retro #2/#4): standing rules pinned, search
+/// hits with per-note backlinks resolved, conflict-flagged notes expanded
+/// to their heads, plus recency and audit tail — in one bounded payload so
+/// an agent can reason over interlinked memory without a manual fan-out.
+#[derive(Debug, Clone, Serialize)]
+pub struct ContextPack {
+    pub standing_rules: Option<ContextText>,
+    pub hits: Vec<Hit>,
+    pub notes: Vec<AssembledNote>,
+    pub conflicts: Vec<ContextText>,
+    pub recent: Vec<RecentNote>,
+    pub audit_tail: Vec<crate::store::AuditEntry>,
+}
+
+/// Assemble a [`ContextPack`] around already-computed search `hits`.
+/// The caller owns search (FTS/hybrid/embedder wiring differs per surface);
+/// everything else — standing rules, backlinks, conflict heads, recency,
+/// audit tail — is resolved here from the store.
+pub fn assemble_context(
+    store: &crate::store::Store,
+    hits: Vec<Hit>,
+) -> anyhow::Result<ContextPack> {
+    use crate::store::NotesSort;
+
+    let standing_rules = {
+        let all = store.list_notes_sorted(10_000, NotesSort::Path)?;
+        let found = all.iter().find(|n| {
+            n.path.contains("standing-rules")
+                || n.title.to_lowercase().contains("standing rules")
+        });
+        match found {
+            Some(n) => store
+                .read_note_by_path(&n.path)?
+                .map(|(_, text)| ContextText {
+                    path: n.path.clone(),
+                    title: n.title.clone(),
+                    text: bound_snippet(&text, 4000),
+                }),
+            None => None,
+        }
+    };
+
+    let recent = store
+        .list_notes_sorted(3, NotesSort::Updated)?
+        .iter()
+        .map(|n| RecentNote {
+            path: n.path.clone(),
+            title: n.title.clone(),
+            updated_at: n.updated_at.to_rfc3339(),
+        })
+        .collect();
+
+    let audit_tail = store.audit_log(5, None)?;
+
+    let mut seen_paths: Vec<&str> = Vec::new();
+    for h in &hits {
+        if !seen_paths.contains(&h.path.as_str()) {
+            seen_paths.push(h.path.as_str());
+        }
+    }
+    let mut notes = Vec::new();
+    let mut conflicts = Vec::new();
+    for path in &seen_paths {
+        let first = hits.iter().find(|h| &h.path == path).unwrap();
+        let conflict_hint = hits
+            .iter()
+            .filter(|h| &h.path == path)
+            .find_map(|h| h.conflict_hint.clone());
+        let backlinks = store.backlinks(path).unwrap_or_default();
+        if conflict_hint.is_some() {
+            if let Some((note, text)) = store.read_note_by_path(path)? {
+                conflicts.push(ContextText {
+                    path: note.path.clone(),
+                    title: note.title.clone(),
+                    text: bound_snippet(&text, 1200),
+                });
+            }
+        }
+        notes.push(AssembledNote {
+            path: (*path).to_string(),
+            title: first.title.clone(),
+            conflict_hint,
+            backlinks,
+        });
+    }
+
+    Ok(ContextPack {
+        standing_rules,
+        hits,
+        notes,
+        conflicts,
+        recent,
+        audit_tail,
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -556,5 +679,54 @@ mod tests {
         paths.sort();
         paths.dedup();
         assert_eq!(paths.len(), 10);
+    }
+
+    #[test]
+    fn assemble_context_pins_rules_and_fans_out() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let vault_path = dir.path().join("ctx-vault");
+        let vault = crate::vault::Vault::open(&vault_path).expect("open vault");
+        let mut store = crate::store::Store::open(&vault).expect("open store");
+        store
+            .create_note(
+                "notes/standing-rules.md",
+                "# MEMOR standing rules\n\n1. Always recommendations\n",
+            )
+            .unwrap();
+        store
+            .create_note("notes/a.md", "# Alpha\n\ngraph layout words\n\n[[notes/b.md]]\n")
+            .unwrap();
+        store
+            .create_note("notes/b.md", "# Beta\n\ngraph layout other words\n\n[[notes/a.md]]\n")
+            .unwrap();
+        store.create_note("notes/c.md", "# Latest\n\nunrelated\n").unwrap();
+
+        let mut ha = hit("a");
+        ha.path = "notes/a.md".into();
+        ha.title = "Alpha".into();
+        ha.conflict_hint = Some("2 notes match".into());
+        let mut hb = hit("b");
+        hb.path = "notes/b.md".into();
+        hb.title = "Beta".into();
+
+        let pack = assemble_context(&store, vec![ha, hb]).unwrap();
+        let rules = pack.standing_rules.expect("standing rules pinned");
+        assert_eq!(rules.path, "notes/standing-rules.md");
+        assert!(rules.text.contains("Always recommendations"), "{}", rules.text);
+        let a = pack.notes.iter().find(|n| n.path == "notes/a.md").unwrap();
+        assert!(
+            a.backlinks.iter().any(|b| b.path == "notes/b.md"),
+            "a must fan out to its backlink from b: {:?}",
+            a.backlinks
+        );
+        assert_eq!(pack.conflicts.len(), 1);
+        assert_eq!(pack.conflicts[0].path, "notes/a.md");
+        assert!(pack.conflicts[0].text.contains("Alpha"));
+        assert_eq!(pack.recent.len(), 3);
+        assert!(
+            pack.recent.iter().any(|r| r.path == "notes/c.md"),
+            "recency tail must include the last-created note"
+        );
+        assert!(!pack.audit_tail.is_empty(), "audit tail must be present");
     }
 }

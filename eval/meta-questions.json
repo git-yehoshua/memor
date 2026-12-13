@@ -4,13 +4,27 @@
     "task_type": "recency",
     "question": "what is the last thing memorized",
     "steps": [
-      ["list", "--sort", "updated", "--fields", "path,title,updated_at", "--limit", "1"]
+      [
+        "list",
+        "--sort",
+        "updated",
+        "--fields",
+        "path,title,updated_at",
+        "--limit",
+        "1"
+      ]
     ],
     "checks": {
       "max_tool_calls": 1,
       "max_output_chars": 1000,
-      "must_have_fields": ["path", "title", "updated_at"],
-      "must_not_have_fields": ["content_hash"],
+      "must_have_fields": [
+        "path",
+        "title",
+        "updated_at"
+      ],
+      "must_not_have_fields": [
+        "content_hash"
+      ],
       "min_hits": 1
     },
     "ideal": "1 call: list sort=updated fields=path,title,updated_at limit=1, then read only if full text needed"
@@ -20,7 +34,11 @@
     "task_type": "timeline",
     "question": "show recent operation history",
     "steps": [
-      ["audit", "--limit", "5"]
+      [
+        "audit",
+        "--limit",
+        "5"
+      ]
     ],
     "checks": {
       "max_tool_calls": 1,
@@ -34,8 +52,16 @@
     "task_type": "enumeration",
     "question": "how many notes are indexed",
     "steps": [
-      ["status"],
-      ["list", "--sort", "path", "--limit", "1000"]
+      [
+        "status"
+      ],
+      [
+        "list",
+        "--sort",
+        "path",
+        "--limit",
+        "1000"
+      ]
     ],
     "checks": {
       "max_tool_calls": 2,
@@ -48,7 +74,10 @@
     "task_type": "backlinks-chain",
     "question": "what links to the Japan trains note",
     "steps": [
-      ["backlinks", "notes/travel/trains.md"]
+      [
+        "backlinks",
+        "notes/travel/trains.md"
+      ]
     ],
     "checks": {
       "max_tool_calls": 1,
@@ -61,11 +90,21 @@
     "task_type": "dilemma",
     "question": "which rail pass for two weeks in Japan",
     "steps": [
-      ["search", "which rail pass for two weeks in Japan", "--limit", "5", "--mode", "fts"]
+      [
+        "search",
+        "which rail pass for two weeks in Japan",
+        "--limit",
+        "5",
+        "--mode",
+        "fts"
+      ]
     ],
     "checks": {
       "max_tool_calls": 1,
-      "must_contain_paths": ["notes/travel/japan.md", "notes/travel/trains.md"],
+      "must_contain_paths": [
+        "notes/travel/japan.md",
+        "notes/travel/trains.md"
+      ],
       "require_conflict_hint": true,
       "require_updated_at": true,
       "require_backlink_count": true
@@ -77,14 +116,54 @@
     "task_type": "dilemma",
     "question": "release process checklist and decision records",
     "steps": [
-      ["search", "release process checklist and decision records", "--limit", "5", "--mode", "fts"]
+      [
+        "search",
+        "release process checklist and decision records",
+        "--limit",
+        "5",
+        "--mode",
+        "fts"
+      ]
     ],
     "checks": {
       "max_tool_calls": 1,
-      "must_contain_paths": ["notes/work/launch-checklist.md", "notes/decisions.md"],
+      "must_contain_paths": [
+        "notes/work/launch-checklist.md",
+        "notes/decisions.md"
+      ],
       "require_conflict_hint": true,
       "require_decision_hint": true
     },
     "ideal": "1 call search (plan outranks decision); hint must name the decision record + rank — state the decision constraint, not plan language. No rank change (spike)."
+  },
+  {
+    "id": "prior-decision-01",
+    "task_type": "prior-decision",
+    "question": "what did we decide about the release process",
+    "steps": [
+      [
+        "context",
+        "release process checklist and decision records",
+        "--limit",
+        "5"
+      ]
+    ],
+    "checks": {
+      "max_tool_calls": 1,
+      "must_contain_paths": [
+        "notes/work/launch-checklist.md",
+        "notes/decisions.md"
+      ],
+      "require_conflict_hint": true,
+      "require_decision_hint": true,
+      "require_pack_fields": [
+        "standing_rules",
+        "hits",
+        "recent",
+        "audit_tail",
+        "backlinks"
+      ]
+    },
+    "ideal": "1 call: context <query> — assembled pack (standing rules pinned + hits with backlinks + conflict heads + recency + audit tail); cite the decision record's constraint, not plan language"
   }
 ]

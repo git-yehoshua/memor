@@ -202,5 +202,11 @@
     "b": "notes/BNPI_PATS_LABEL_PRINTING_READONLY_AUDIT.md",
     "label": "unrelated",
     "source": "adversarial-negative"
+  },
+  {
+    "a": "notes/PRD.md",
+    "b": "notes/REVEAL_UX (1).md",
+    "label": "related",
+    "source": "audit-evidence-2026-12-12"
   }
 ]

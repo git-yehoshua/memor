@@ -245,7 +245,7 @@ button { cursor: pointer; }
 .gedge {
   fill: none;
   stroke: #454e59;
-  stroke-width: 1.4;
+  stroke-width: var(--w, 1.4);
   stroke-linecap: round;
   stroke-dasharray: 1;
   stroke-dashoffset: 1;
@@ -254,18 +254,30 @@ button { cursor: pointer; }
   transition: opacity .18s var(--ease);
 }
 .gedge.nb { stroke: #5a6572; }
-.gedge.lex { stroke: #4d5560; stroke-width: 1.1; opacity: .85; }
+.gedge.lex { stroke: #4d5560; stroke-width: var(--w, 1.1); opacity: .8; }
 .gedge.lex.hit { stroke: rgba(184,134,11,.55); }
-.gedge.sem { stroke: #7f8b99; stroke-dasharray: 4 4; stroke-dashoffset: 0; animation: none; opacity: .9; }
+.gedge.sem { stroke: #7f8b99; stroke-dasharray: 4 4; stroke-dashoffset: 0; animation: none; opacity: .45; }
 .gedge.sem.hit { stroke: rgba(184,134,11,.5); }
-.gedge.hit { stroke: rgba(184,134,11,.9); stroke-width: 2; }
-.gedge.sel { stroke: #f2f2ef; stroke-width: 2; stroke-dashoffset: 0; animation: none; }
+.gedge.hit { stroke: rgba(184,134,11,.9); stroke-width: calc(var(--w, 1.4) * 1.5); }
+.gedge.sel { stroke: #f2f2ef; stroke-width: calc(var(--w, 1.4) * 1.5); stroke-dashoffset: 0; animation: none; }
 .gedge.dim { stroke: #2a3038; }
 .gedge.extra { stroke: var(--gold); stroke-width: 1.2; stroke-dasharray: 5 5; stroke-dashoffset: 0; animation: none; opacity: .5; }
+.firefly {
+  fill: #fef08a;
+  opacity: 0;
+  animation: fly var(--dur, 4s) ease-in-out infinite;
+  animation-delay: var(--fd, 0s);
+}
+@keyframes fly {
+  0%, 100% { opacity: 0; transform: translate(0, 0); }
+  30% { opacity: .75; }
+  60% { opacity: .45; transform: translate(var(--dx, 0px), var(--dy, 0px)); }
+}
 @keyframes gdraw { to { stroke-dashoffset: 0; } }
 #graphSvg { cursor: grab; touch-action: none; }
 #graphSvg.panning { cursor: grabbing; }
-.gnode { cursor: pointer; }
+.gnode { cursor: grab; }
+#graphSvg.dragging, #graphSvg.dragging .gnode { cursor: grabbing; }
 .gnode .hitarea { fill: transparent; stroke: none; }
 .gnode .dot { stroke: transparent; stroke-width: 1.5; transition: opacity .15s ease, transform .12s var(--ease); transform-box: fill-box; transform-origin: center; }
 .gnode:hover .dot { transform: scale(1.18); }
@@ -281,9 +293,42 @@ button { cursor: pointer; }
 }
 .gnode.show text,
 .gnode:focus-visible text { opacity: 1; }
+.glabel {
+  fill: var(--stage-ink);
+  opacity: 0;
+  pointer-events: none;
+  paint-order: stroke;
+  stroke: var(--stage-bg);
+  stroke-width: 3px;
+  transition: opacity .15s ease;
+}
+.glabel.show { opacity: 1; }
 .gnode:focus { outline: none; }
 .gnode:focus-visible .dot { stroke: var(--gold); stroke-width: 2.5; }
 .gnode.dim { opacity: .2; }
+.gtip { position: absolute; z-index: 6; pointer-events: none; max-width: 280px; background: var(--stage-panel); border: 1px solid var(--stage-line); border-radius: 8px; padding: 7px 10px; box-shadow: var(--shadow-md); color: var(--stage-ink); }
+.gtip[hidden] { display: none; }
+.gt-title { font-size: .82rem; font-weight: 600; }
+.gt-miss { color: var(--stage-muted); font-weight: 400; }
+.gt-path { font-size: .72rem; color: var(--stage-muted); word-break: break-all; }
+.gt-meta { font-size: .72rem; color: var(--stage-muted); margin-top: 2px; }
+.gmenu { position: absolute; z-index: 7; min-width: 176px; background: var(--stage-panel); border: 1px solid var(--stage-line); border-radius: 10px; padding: 6px; box-shadow: var(--shadow-md); color: var(--stage-ink); }
+.gmenu[hidden], .gpanel[hidden] { display: none; }
+.gmenu button { display: block; width: 100%; text-align: left; background: none; border: 0; color: var(--stage-ink); padding: 6px 8px; border-radius: 6px; font-size: .8rem; cursor: pointer; }
+.gmenu button:hover { background: rgba(255,255,255,.08); }
+.gm-title { font-size: .8rem; font-weight: 600; padding: 4px 8px; }
+.gm-note { font-size: .74rem; color: var(--stage-muted); padding: 0 8px 4px; }
+.gpanel { position: absolute; right: 12px; top: 12px; z-index: 7; width: min(340px, 90%); background: var(--stage-panel); border: 1px solid var(--stage-line); border-radius: 12px; padding: 12px; box-shadow: var(--shadow-md); color: var(--stage-ink); }
+.gp-head { font-weight: 600; font-size: .85rem; display: flex; justify-content: space-between; align-items: flex-start; gap: 8px; }
+.gp-sub { display: block; font-weight: 400; font-size: .7rem; color: var(--stage-muted); margin-top: 2px; }
+.gp-row { display: flex; gap: 6px; margin-top: 8px; align-items: center; }
+.gp-q { flex: 1; background: var(--stage-bg); border: 1px solid var(--stage-line); border-radius: 6px; color: var(--stage-ink); padding: 5px 7px; font-size: .8rem; min-width: 0; }
+.gp-c { width: 34px; height: 28px; padding: 0; border: 0; background: none; }
+.gpanel button { background: var(--stage-bg); border: 1px solid var(--stage-line); color: var(--stage-ink); border-radius: 6px; padding: 5px 9px; font-size: .78rem; cursor: pointer; }
+.gpanel button:hover { border-color: var(--faint); }
+#gpAdd, #gpSave { margin-top: 10px; }
+#gpSave { margin-left: 6px; background: #fafafa; color: #18181b; font-weight: 600; }
+.side-empty { color: var(--muted); font-size: .78rem; padding: 6px 4px; }
 .gnode.ghost .dot { fill: var(--stage-bg); stroke: var(--stage-muted); stroke-dasharray: 2 2; }
 .gnode.hit .dot { stroke: var(--gold); stroke-width: 2.5; }
 .gnode.sel .dot { stroke: #f2f2ef; stroke-width: 2.5; }
@@ -293,24 +338,13 @@ svg.hovering .gnode:not(.focus) { opacity: .18; }
 svg.hovering .gnode.focus { opacity: 1; }
 svg.hovering .gedge:not(.focus) { opacity: .15; }
 .gedge.focus { stroke: #aeb4bb; }
-.firefly {
-  fill: #fef08a;
-  opacity: 0;
-  animation: fly var(--dur, 4s) ease-in-out infinite;
-  animation-delay: var(--fd, 0s);
-}
-@keyframes fly {
-  0%, 100% { opacity: 0; transform: translate(0, 0); }
-  30% { opacity: .75; }
-  60% { opacity: .45; transform: translate(var(--dx, 0px), var(--dy, 0px)); }
-}
 @media (prefers-reduced-motion: reduce) {
   .gedge { animation: none; stroke-dashoffset: 0; }
   .firefly { animation: none; opacity: .5; }
   .gnode circle { transition: none; }
   .drawer.open { animation: none; }
   .tabs button::after { transition: none; }
-  .hud button { transition: none; }
+  .gtoolbar button { transition: none; }
 }
 
 /* Tables (light) */
@@ -396,25 +430,31 @@ table.grid tbody tr:hover { background: rgba(0,0,0,.04); }
 .links-list li:hover { color: var(--gold); }
 
 :focus-visible { outline: 2px solid var(--gold); outline-offset: 2px; }
-.hud {
+.gtoolbar {
   position: absolute; right: 12px; bottom: 12px; z-index: 5;
-  display: flex; gap: 8px; align-items: center; flex-wrap: wrap; justify-content: flex-end;
-  pointer-events: none;
+  display: flex; flex-wrap: wrap; justify-content: flex-end; align-items: center;
+  gap: 4px; max-width: calc(100% - 24px);
+  background: var(--stage-panel); border: 1px solid var(--stage-line); border-radius: 14px;
+  padding: 6px; box-shadow: var(--shadow-md); backdrop-filter: blur(8px);
 }
-.hud button {
-  pointer-events: auto; height: 30px; padding: 0 10px; border-radius: 999px;
-  border: 1px solid var(--stage-line); background: var(--stage-panel); color: var(--stage-muted);
-  font-size: .76rem; box-shadow: var(--shadow-sm); backdrop-filter: blur(6px);
-  transition: background .15s var(--ease), color .15s var(--ease), border-color .15s var(--ease), transform .1s var(--ease);
+.gt-group { display: inline-flex; align-items: center; gap: 2px; }
+.gt-div { width: 1px; height: 22px; background: var(--stage-line); margin: 0 4px; flex: none; }
+.gt-btn {
+  pointer-events: auto; height: 28px; padding: 0 9px; border-radius: 8px;
+  border: 1px solid transparent; background: transparent; color: var(--stage-muted);
+  font-size: .76rem; cursor: pointer; white-space: nowrap;
+  transition: background .15s var(--ease), color .15s var(--ease), transform .1s var(--ease);
 }
-.hud button:hover { color: var(--stage-ink); border-color: var(--faint); }
-.hud button:active { transform: scale(.97); }
-.hud button.on { background: #fafafa; color: #18181b; border-color: #fafafa; font-weight: 600; }
-.hudcount { font-variant-numeric: tabular-nums; opacity: .7; margin-left: 4px; }
-.hudseg { display: inline-flex; gap: 2px; padding: 2px; border-radius: 999px; border: 1px solid var(--stage-line); background: var(--stage-panel); }
-.hudseg button { border-color: transparent; box-shadow: none; background: transparent; backdrop-filter: none; }
-.hudseg button.on { background: #3f3f46; color: #fafafa; border-color: transparent; }
-.hudzoom { color: var(--stage-muted); font-size: .74rem; font-variant-numeric: tabular-nums; min-width: 38px; text-align: center; }
+.gt-btn:hover { color: var(--stage-ink); background: rgba(255,255,255,.07); }
+.gt-btn:active { transform: scale(.97); }
+.gt-btn.on { background: #fafafa; color: #18181b; font-weight: 600; }
+.gt-btn:disabled { opacity: .35; cursor: default; }
+.gt-count { font-variant-numeric: tabular-nums; opacity: .65; margin-left: 5px; font-size: .72rem; }
+.gt-zoom { color: var(--stage-muted); font-size: .74rem; font-variant-numeric: tabular-nums; min-width: 40px; text-align: center; }
+@media (max-width: 720px) {
+  .gt-count { display: none; }
+  .gt-btn { padding: 0 7px; }
+}
 .side-seg { display: flex; gap: 2px; padding: 2px; border: 1px solid var(--line); border-radius: 999px; background: var(--panel-2); }
 .side-seg button { flex: 1; border: 0; background: transparent; border-radius: 999px; padding: 4px 8px; font-size: .78rem; color: var(--muted); min-height: 28px; transition: background .15s var(--ease), color .15s var(--ease); }
 .side-seg button.on { background: var(--panel); color: var(--ink); font-weight: 600; box-shadow: var(--shadow-sm); }
@@ -458,6 +498,7 @@ table.grid tbody tr:hover { background: rgba(0,0,0,.04); }
     <div class="side-seg" role="group" aria-label="Colour graph by">
       <button type="button" data-colormode="folder" class="on">Folder</button>
       <button type="button" data-colormode="community">Community</button>
+      <button type="button" data-colormode="rules">Rules</button>
     </div>
     <div class="folders" id="folders"></div>
     <div class="side-status" id="sideStatus">Index &hellip;</div>
@@ -513,6 +554,11 @@ const state = {
   colorMode: "folder",
   colorInit: false,
   ego: false,
+  localDepth: 1,
+  arrows: false,
+  threeD: (() => { try { return localStorage.getItem("memor.threeD") !== "0"; } catch { return true; } })(),
+  hideOrphans: (() => { try { return localStorage.getItem("memor.hideOrphans") !== "0"; } catch { return true; } })(),
+  groupRules: null,
   filters: { folder: null, community: null, orphan: false, stale: false, conflict: false },
   searchError: "",
   lastFocus: null,
@@ -522,6 +568,8 @@ let staticEdges = [];
 let cam = { x: 0, y: 0, w: 1000, h: 700 };
 const FIT = { w: 1000, h: 700 };
 let hoverId = null, hoverOffTimer = null, focusId = null, camAnim = null, labelRaf = null, toastTimer = null;
+let dragNode = null, suppressClickUntil = 0;
+let rot = { x: -0.22, y: 0.5 }, orbitRaf = null, lastInteractTs = 0;
 
 function escapeHtml(s) {
   return String(s ?? "").replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
@@ -600,12 +648,16 @@ async function loadNotes() {
     state.colorInit = true;
     let saved = null;
     try { saved = localStorage.getItem("memor.colorMode"); } catch {}
-    if (saved === "folder" || saved === "community") {
+    const folders = new Set(state.notes.map(n => folderOf(n.path)));
+    if (saved === "rules") {
+      state.colorMode = saved;
+    } else if (folders.size <= 1) {
+      state.colorMode = "community";
+      recolor = true;
+    } else if (saved === "folder" || saved === "community") {
       state.colorMode = saved;
     } else {
-      const folders = new Set(state.notes.map(n => folderOf(n.path)));
-      state.colorMode = folders.size <= 1 ? "community" : "folder";
-      recolor = state.colorMode === "community";
+      state.colorMode = "folder";
     }
   }
   if (recolor) {
@@ -617,8 +669,39 @@ async function loadNotes() {
   if (state.view === "notes") renderStage();
 }
 
+function graphUrl() {
+  const layers = [];
+  if (state.layers.explicit) layers.push("explicit");
+  if (state.layers.lexical) layers.push("lexical");
+  if (state.layers.semantic) layers.push("semantic");
+  if (state.layers.weak) layers.push("weak");
+  const q = new URLSearchParams();
+  q.set("layers", layers.join(","));
+  q.set("ghosts", state.layers.ghost ? "1" : "0");
+  q.set("orphans", state.hideOrphans ? "0" : "1");
+  const host = $("graphWrap") || $("stage");
+  let gw = 1200, gh = 700;
+  if (host) {
+    const r = host.getBoundingClientRect();
+    if (r.width > 100 && r.height > 100) {
+      gw = 1200;
+      gh = Math.max(550, Math.min(1100, Math.round((1200 * r.height) / r.width)));
+    }
+  }
+  q.set("w", String(gw));
+  q.set("h", String(gh));
+  return "/api/graph?" + q.toString();
+}
+async function reloadGraphForLayers() {
+  try { state.graph = await api(graphUrl()); }
+  catch (e) { toast("Graph refresh failed: " + e.message); return; }
+  const wrap = $("graphWrap");
+  if (wrap) wrap.remove();
+  renderFolders();
+  if (state.view === "graph") renderGraphStage();
+}
 async function loadGraph() {
-  try { state.graph = await api("/api/graph"); }
+  try { state.graph = await api(graphUrl()); }
   catch (e) { state.graph = null; }
   renderFolders();
   if (state.view === "graph") renderStage();
@@ -626,7 +709,15 @@ async function loadGraph() {
 
 function renderFolders() {
   const wrap = $("folders");
-  if (state.colorMode === "community") {
+  if (state.colorMode === "rules") {
+    const rules = loadGroupRules();
+    wrap.innerHTML = (rules.length
+      ? rules.map((r, i) => `<button class="folder" data-grule="${i}" title="${escapeHtml(r.query)}"><span class="dot" style="background:${escapeHtml(r.color)}"></span><span class="fname">${escapeHtml(r.query)}</span></button>`).join("")
+      : `<div class="side-empty">No rules yet</div>`)
+      + `<button class="folder" data-gedit="1"><span class="fname">Edit rules\u2026</span></button>`;
+    const editBtn = wrap.querySelector("[data-gedit]");
+    if (editBtn) editBtn.onclick = () => openGroupsPanel();
+  } else if (state.colorMode === "community") {
     const counts = new Map();
     for (const n of state.graph?.nodes || []) {
       if (n.ghost || !n.community) continue;
@@ -761,6 +852,44 @@ function cycleScope() {
   applyGraphState();
 }
 
+function graphToolbarHtml(layerCounts, ghostCount) {
+  const layerBtn = (key, label, count) =>
+    `<button type="button" class="gt-btn" data-layer="${key}" aria-pressed="true" title="${label} edges">${label}<span class="gt-count">${count}</span></button>`;
+  const div = `<span class="gt-div" aria-hidden="true"></span>`;
+  return `<div class="gtoolbar" role="toolbar" aria-label="Graph controls">` +
+    `<span class="gt-group" role="group" aria-label="Edge layers">` +
+    layerBtn("explicit", "Explicit", layerCounts.explicit) +
+    layerBtn("lexical", "Lexical", layerCounts.lexical) +
+    layerBtn("semantic", "Semantic", layerCounts.semantic) +
+    layerBtn("weak", "Weak", layerCounts.weak) +
+    layerBtn("ghost", "Ghosts", ghostCount) +
+    `</span>` + div +
+    `<span class="gt-group" role="group" aria-label="Labels">` +
+    `<button type="button" class="gt-btn" data-labels="auto" title="Show labels for important nodes">Auto</button>` +
+    `<button type="button" class="gt-btn" data-labels="off" title="Hide all labels">Off</button>` +
+    `<button type="button" class="gt-btn" data-labels="all" title="Show every label">All</button>` +
+    `</span>` + div +
+    `<span class="gt-group" role="group" aria-label="Local graph">` +
+    `<button type="button" class="gt-btn" id="egoBtn" aria-pressed="false" title="Bounded neighbourhood around the selected note">Local</button>` +
+    `<button type="button" class="gt-btn" id="localOut" aria-label="Decrease local depth" title="Local depth minus">\u2212</button>` +
+    `<span class="gt-zoom" id="localDepthLbl">depth 1</span>` +
+    `<button type="button" class="gt-btn" id="localIn" aria-label="Increase local depth" title="Local depth plus">+</button>` +
+    `</span>` + div +
+    `<span class="gt-group" role="group" aria-label="Display">` +
+    `<button type="button" class="gt-btn" id="arrowsBtn" aria-pressed="false" title="Arrowheads on explicit links">Arrows</button>` +
+    `<button type="button" class="gt-btn" id="threeBtn" aria-pressed="false" title="3D view - drag the background to orbit">3D</button>` +
+    `<button type="button" class="gt-btn" id="orphansBtn" aria-pressed="true" title="Hide notes with no links in this projection">Hide orphans</button>` +
+    `<button type="button" class="gt-btn" id="groupsBtn" title="Edit group colour rules">Groups</button>` +
+    `</span>` + div +
+    `<span class="gt-group" role="group" aria-label="Zoom">` +
+    `<button type="button" class="gt-btn" id="zoomOut" aria-label="Zoom out">\u2212</button>` +
+    `<span class="gt-zoom" id="zoomPct">100%</span>` +
+    `<button type="button" class="gt-btn" id="zoomIn" aria-label="Zoom in">+</button>` +
+    `<button type="button" class="gt-btn" id="fitBtn" title="Fit graph to view">Fit</button>` +
+    `<button type="button" class="gt-btn" id="resetBtn" title="Restore the server layout">Reset</button>` +
+    `</span></div>`;
+}
+
 function edgeSeed(a, b) {
   const s = a < b ? a + b : b + a;
   let h = 2166136261;
@@ -772,36 +901,43 @@ function buildGraphSvg() {
   const g = state.graph;
   const pos = new Map(g.nodes.map(n => [n.id, n]));
 
+  const pairTotal = new Map(), pairSeen = new Map();
+  const pairKey = (x, y) => x < y ? x + "\u0000" + y : y + "\u0000" + x;
+  for (const e of g.edges) {
+    const k = pairKey(e.source, e.target);
+    pairTotal.set(k, (pairTotal.get(k) || 0) + 1);
+  }
   let edgeSvg = "";
   g.edges.forEach((e, i) => {
     const a = pos.get(e.source), b = pos.get(e.target);
     if (!a || !b) return;
-    const dx = b.x - a.x, dy = b.y - a.y;
-    const len = Math.hypot(dx, dy) || 1;
-    const nx = -dy / len, ny = dx / len;
-    const bend = (edgeSeed(e.source, e.target) * 2 - 1) * 0.3 * len;
-    const cx = (a.x + b.x) / 2 + nx * bend;
-    const cy = (a.y + b.y) / 2 + ny * bend;
-    const d = `M ${a.x.toFixed(1)} ${a.y.toFixed(1)} Q ${cx.toFixed(1)} ${cy.toFixed(1)} ${b.x.toFixed(1)} ${b.y.toFixed(1)}`;
+    const pk = pairKey(a.id, b.id);
+    const total = pairTotal.get(pk) || 1;
+    const ord = pairSeen.get(pk) || 0;
+    pairSeen.set(pk, ord + 1);
+    const baseBend = (edgeSeed(a.id, b.id) * 2 - 1) * 0.14;
+    const bendF = baseBend + (total > 1 ? (ord - (total - 1) / 2) * 0.22 : 0);
+    const d = edgePathD(a, b, bendF);
     const delay = Math.min(1.4, i * 0.045).toFixed(2);
     const lex = e.layer === "lexical";
     const sem = e.layer === "semantic";
     const pl = sem ? "" : ` pathLength="1"`;
-    edgeSvg += `<path class="gedge${lex ? " lex" : ""}${sem ? " sem" : ""}" data-a="${escapeHtml(a.id)}" data-b="${escapeHtml(b.id)}" data-layer="${escapeHtml(e.layer || "explicit")}" data-kind="${escapeHtml(e.kind || "")}" d="${d}"${pl} style="--d:${delay}s"></path>`;
+    const arrowAttr = (state.arrows && e.layer === "explicit") ? ` marker-end="url(#garrow)"` : "";
+    const baseW = e.layer === "explicit" ? 1.5 : lex ? 1.05 : e.kind === "weak" ? 0.7 : 1.0;
+    const ew = Math.max(0.7, Math.min(2.4, baseW * (0.75 + 0.35 * Math.min(Math.max(e.weight ?? 1, 0), 1.5) / 1.5)));
+    edgeSvg += `<path class="gedge${lex ? " lex" : ""}${sem ? " sem" : ""}" data-a="${escapeHtml(a.id)}" data-b="${escapeHtml(b.id)}" data-layer="${escapeHtml(e.layer || "explicit")}" data-kind="${escapeHtml(e.kind || "")}" data-bend="${bendF.toFixed(3)}" d="${d}"${pl}${arrowAttr} style="--d:${delay}s;--w:${ew.toFixed(2)}"></path>`;
   });
 
   let nodeSvg = "";
+  let labelSvg = "";
   g.nodes.forEach((n, i) => {
     const label = n.title || n.path;
-    const fill = n.ghost ? "transparent"
-      : (state.colorMode === "community" && n.community
-          ? communityColor(n.community)
-          : folderColorStrong(n.folder));
-    nodeSvg += `<g class="gnode${n.ghost ? " ghost" : ""}" data-id="${escapeHtml(n.id)}" data-path="${escapeHtml(n.path)}" data-ghost="${n.ghost ? "1" : "0"}" ` +
+    const fill = nodeFill(n);
+    nodeSvg += `<g class="gnode${n.ghost ? " ghost" : ""}" data-id="${escapeHtml(n.id)}" data-path="${escapeHtml(n.path)}" data-ghost="${n.ghost ? "1" : "0"}" data-full-label="${escapeHtml(label)}" data-trunc-label="${escapeHtml(truncate(label))}" ` +
       `transform="translate(${n.x} ${n.y})" tabindex="${i === 0 ? "0" : "-1"}" role="button" aria-label="${escapeHtml(label)}${n.ghost ? " (missing note)" : ""}">` +
       `<circle class="hitarea" r="14"></circle>` +
-      `<circle class="dot" r="5" fill="${fill}"></circle>` +
-      `<text x="8" y="3">${escapeHtml(truncate(label))}</text></g>`;
+      `<circle class="dot" r="5" fill="${fill}"></circle></g>`;
+    labelSvg += `<text class="glabel" data-for="${escapeHtml(n.id)}" x="${(n.x + 8).toFixed(1)}" y="${(n.y + 3).toFixed(1)}">${escapeHtml(truncate(label))}</text>`;
   });
 
   const layerCounts = { explicit: 0, lexical: 0, semantic: 0, weak: 0 };
@@ -812,42 +948,23 @@ function buildGraphSvg() {
     } else if (layerCounts[e.layer] !== undefined) layerCounts[e.layer]++;
   }
   const ghostCount = g.nodes.filter(n => n.ghost).length;
-  const hudBtn = (key, label, count) =>
-    `<button type="button" class="hudbtn" data-layer="${key}" aria-pressed="true" title="${label} edges">${label}<span class="hudcount">${count}</span></button>`;
-  const hud =
-    `<div class="hud" role="group" aria-label="Graph controls">` +
-    `<span class="hudseg" role="group" aria-label="Edge layers">` +
-    hudBtn("explicit", "Explicit", layerCounts.explicit) +
-    hudBtn("lexical", "Lexical", layerCounts.lexical) +
-    hudBtn("semantic", "Semantic", layerCounts.semantic) +
-    hudBtn("weak", "Weak", layerCounts.weak) +
-    hudBtn("ghost", "Ghosts", ghostCount) +
-    `</span>` +
-    `<span class="hudseg" role="group" aria-label="Labels">` +
-    `<button type="button" class="hudbtn" data-labels="auto">Labels auto</button>` +
-    `<button type="button" class="hudbtn" data-labels="off">Off</button>` +
-    `<button type="button" class="hudbtn" data-labels="all">All</button>` +
-    `</span>` +
-    `<button type="button" class="hudbtn" id="egoBtn" aria-pressed="false" title="Focus first-hop neighbourhood of the selected note">Ego</button>` +
-    `<span class="hudseg" role="group" aria-label="Zoom">` +
-    `<button type="button" class="hudbtn" id="zoomOut" aria-label="Zoom out">\u2212</button>` +
-    `<span class="hudzoom" id="zoomPct">100%</span>` +
-    `<button type="button" class="hudbtn" id="zoomIn" aria-label="Zoom in">+</button>` +
-    `<button type="button" class="hudbtn" id="fitBtn">Fit</button>` +
-    `</span></div>`;
+  const hud = graphToolbarHtml(layerCounts, ghostCount);
 
   $("graphWrap").innerHTML =
     `<svg id="graphSvg" viewBox="0 0 1000 700" preserveAspectRatio="xMidYMid meet">` +
+    `<defs><marker id="garrow" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="9" markerHeight="9" markerUnits="userSpaceOnUse" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="#9aa3ad"></path></marker></defs>` +
     `<g class="edges">${edgeSvg}</g><g class="extra"></g><g class="fireflies"></g>` +
-    `<g class="nodes">${nodeSvg}</g></svg>` + hud;
+    `<g class="nodes">${nodeSvg}</g><g class="labels">${labelSvg}</g></svg><div class="gtip" id="gtip" hidden></div><div class="gmenu" id="gmenu" hidden></div>` +
+    `<div class="gpanel" id="gpanel" hidden><div class="gp-head"><span>Group rules<span class="gp-sub">first match wins \u00b7 folder: \u00b7 tag: \u00b7 path: \u00b7 title: \u00b7 community: \u00b7 stale</span></span><button type="button" id="gpClose" aria-label="Close group rules">\u00d7</button></div><div id="gpRows"></div><button type="button" id="gpAdd">+ Add rule</button><button type="button" id="gpSave">Apply</button></div>` + hud;
 
   const svg = $("graphSvg");
-  cam = { x: 0, y: 0, w: FIT.w, h: FIT.h };
+  cam = fitBoundsCam();
   installCamera(svg);
   const nodeEls = new Map();
   svg.querySelectorAll(".gnode").forEach(el => {
     nodeEls.set(el.dataset.id, el);
     const openIt = () => {
+      if (Date.now() < suppressClickUntil) return;
       if (el.dataset.ghost === "1") return;
       const note = state.notes.find(x => x.path === el.dataset.path);
       openNote(el.dataset.path, note);
@@ -859,6 +976,7 @@ function buildGraphSvg() {
         : ev.key === "ArrowLeft" || ev.key === "ArrowUp" ? -1 : 0;
       if (!dir && ev.key !== "Home" && ev.key !== "End") return;
       ev.preventDefault();
+      ev.stopPropagation();
       const list = [...svg.querySelectorAll(".gnode")];
       const idx = list.indexOf(el);
       const ni = ev.key === "Home" ? 0
@@ -868,6 +986,14 @@ function buildGraphSvg() {
       list[ni].setAttribute("tabindex", "0");
       list[ni].focus();
     });
+    el.addEventListener("pointerdown", ev => {
+      if (ev.button !== 0 || el.dataset.ghost === "1" || state.threeD) return;
+      const els0 = state.graphEls;
+      const node0 = els0 && els0.pos.get(el.dataset.id);
+      if (!node0) return;
+      dragNode = { id: el.dataset.id, sx: ev.clientX, sy: ev.clientY, ox: node0.x, oy: node0.y, moved: false };
+    });
+    el.addEventListener("contextmenu", ev => { ev.preventDefault(); showNodeMenu(el, ev); });
     el.addEventListener("mouseenter", () => setHover(el.dataset.id, true));
     el.addEventListener("mouseleave", () => setHover(el.dataset.id, false));
     el.addEventListener("focus", () => { focusId = el.dataset.id; scheduleLabels(); });
@@ -877,20 +1003,77 @@ function buildGraphSvg() {
     });
   });
 
+  const labelEls = new Map();
+  svg.querySelectorAll(".glabel").forEach(el => labelEls.set(el.dataset.for, el));
   const degree = new Map(g.nodes.map(n => [n.id, 0]));
+  const indeg = new Map(g.nodes.map(n => [n.id, 0]));
+  const outdeg = new Map(g.nodes.map(n => [n.id, 0]));
   for (const e of g.edges) {
     degree.set(e.source, (degree.get(e.source) || 0) + 1);
     degree.set(e.target, (degree.get(e.target) || 0) + 1);
+    outdeg.set(e.source, (outdeg.get(e.source) || 0) + 1);
+    indeg.set(e.target, (indeg.get(e.target) || 0) + 1);
   }
+  const origPos = new Map(g.nodes.map(n => [n.id, { x: n.x, y: n.y }]));
+  // Depth slabs by connected component (deterministic): components get
+  // evenly spaced base depths, nodes jitter within their slab by id hash.
+  const zpos = new Map();
+  {
+    const idxOf = new Map(g.nodes.map((n, i) => [n.id, i]));
+    const parentZ = g.nodes.map((_, i) => i);
+    const findZ = (x) => { while (parentZ[x] !== x) { parentZ[x] = parentZ[parentZ[x]]; x = parentZ[x]; } return x; };
+    for (const e of g.edges) {
+      const a = idxOf.get(e.source), b = idxOf.get(e.target);
+      if (a !== undefined && b !== undefined) {
+        const ra = findZ(a), rb = findZ(b);
+        if (ra !== rb) parentZ[rb] = ra;
+      }
+    }
+    const compMap = new Map();
+    g.nodes.forEach((n, i) => {
+      const r = findZ(i);
+      if (!compMap.has(r)) compMap.set(r, []);
+      compMap.get(r).push(n.id);
+    });
+    const compList = [...compMap.values()];
+    const C = compList.length;
+    compList.forEach((ids, ci) => {
+      const base = C > 1 ? -170 + (340 * ci) / Math.max(1, C - 1) : 0;
+      for (const id of ids) zpos.set(id, base + (edgeSeed(id, "") - 0.5) * 110);
+    });
+  }
+  const pos3 = new Map();
+  for (const n of g.nodes) {
+    if (typeof n.x3 === "number" && typeof n.y3 === "number" && typeof n.z3 === "number") {
+      pos3.set(n.id, { x: n.x3, y: n.y3, z: n.z3 });
+    }
+  }
+  const center3 = (() => {
+    let minx = Infinity, maxx = -Infinity, miny = Infinity, maxy = -Infinity, minz = Infinity, maxz = -Infinity;
+    if (pos3.size) {
+      for (const q of pos3.values()) {
+        minx = Math.min(minx, q.x); maxx = Math.max(maxx, q.x);
+        miny = Math.min(miny, q.y); maxy = Math.max(maxy, q.y);
+        minz = Math.min(minz, q.z); maxz = Math.max(maxz, q.z);
+      }
+      return { x: (minx + maxx) / 2, y: (miny + maxy) / 2, z: (minz + maxz) / 2 };
+    }
+    for (const n of g.nodes) {
+      minx = Math.min(minx, n.x); maxx = Math.max(maxx, n.x);
+      miny = Math.min(miny, n.y); maxy = Math.max(maxy, n.y);
+    }
+    return { x: (minx + maxx) / 2, y: (miny + maxy) / 2, z: 0 };
+  })();
   staticEdges = [...svg.querySelectorAll(".gedge")].map(el => ({
-    a: el.dataset.a, b: el.dataset.b, layer: el.dataset.layer, kind: el.dataset.kind, el,
+    a: el.dataset.a, b: el.dataset.b, layer: el.dataset.layer, kind: el.dataset.kind,
+    bend: parseFloat(el.dataset.bend || "0"), el,
   }));
-  state.graphEls = { svg, nodeEls, pos, degree };
+  state.graphEls = { svg, nodeEls, pos, degree, indeg, outdeg, origPos, labelEls, zpos, pos3: pos3.size ? pos3 : null, center: center3, proj: null };
   $("graphWrap").querySelectorAll("[data-layer]").forEach(b => b.onclick = () => {
     const k = b.dataset.layer;
     state.layers[k] = !state.layers[k];
     syncHud();
-    applyGraphState();
+    reloadGraphForLayers();
   });
   $("graphWrap").querySelectorAll("[data-labels]").forEach(b => b.onclick = () => {
     state.labelsMode = b.dataset.labels;
@@ -899,12 +1082,40 @@ function buildGraphSvg() {
   });
   const egoBtn = $("egoBtn");
   if (egoBtn) egoBtn.onclick = () => { state.ego = !state.ego; syncHud(); applyGraphState(); };
+  const localIn = $("localIn"), localOut = $("localOut");
+  if (localIn) localIn.onclick = () => { state.localDepth = Math.min(4, (state.localDepth || 1) + 1); syncHud(); applyGraphState(); };
+  if (localOut) localOut.onclick = () => { state.localDepth = Math.max(1, (state.localDepth || 1) - 1); syncHud(); applyGraphState(); };
+  const arrowsBtn = $("arrowsBtn");
+  if (arrowsBtn) arrowsBtn.onclick = () => { state.arrows = !state.arrows; syncHud(); applyArrows(); };
+  const threeBtn = $("threeBtn");
+  if (threeBtn) threeBtn.onclick = () => setThreeD(!state.threeD);
+  const groupsBtn = $("groupsBtn");
+  if (groupsBtn) groupsBtn.onclick = () => openGroupsPanel();
+  const orphansBtn = $("orphansBtn");
+  if (orphansBtn) orphansBtn.onclick = () => {
+    state.hideOrphans = !state.hideOrphans;
+    try { localStorage.setItem("memor.hideOrphans", state.hideOrphans ? "1" : "0"); } catch {}
+    syncHud();
+    reloadGraphForLayers();
+  };
+  const gpClose = $("gpClose");
+  if (gpClose) gpClose.onclick = () => { const gp = $("gpanel"); if (gp) gp.hidden = true; };
+  const gpAdd = $("gpAdd");
+  if (gpAdd) gpAdd.onclick = () => appendGroupRow("", "#7dd3fc");
+  const gpSave = $("gpSave");
+  if (gpSave) gpSave.onclick = () => saveGroupsPanel();
   const zoomIn = $("zoomIn"), zoomOut = $("zoomOut"), fitBtn = $("fitBtn");
   if (zoomIn) zoomIn.onclick = () => zoomCenter(1 / 1.3);
   if (zoomOut) zoomOut.onclick = () => zoomCenter(1.3);
   if (fitBtn) fitBtn.onclick = () => fitCamera();
+  const resetBtn = $("resetBtn");
+  if (resetBtn) resetBtn.onclick = () => resetLayout();
   syncHud();
   renderFireflies();
+  if (state.threeD) {
+    if (orbitRaf) cancelAnimationFrame(orbitRaf);
+    orbitRaf = requestAnimationFrame(orbitTick);
+  }
   applyLabelLayout();
 }
 
@@ -944,7 +1155,7 @@ function zoomAt(clientX, clientY, factor, dur = 150) {
   const r = svg.getBoundingClientRect();
   const fx = (clientX - r.left) / Math.max(r.width, 1);
   const fy = (clientY - r.top) / Math.max(r.height, 1);
-  const nw = Math.min(FIT.w, Math.max(160, cam.w * factor));
+  const nw = Math.min(FIT.w * 2.2, Math.max(160, cam.w * factor));
   const nh = cam.h * (nw / cam.w);
   animateCam({ x: cam.x + (cam.w - nw) * fx, y: cam.y + (cam.h - nh) * fy, w: nw, h: nh }, dur);
 }
@@ -955,8 +1166,102 @@ function zoomCenter(factor) {
   const dw = $("drawer").classList.contains("open") ? $("drawer").getBoundingClientRect().width : 0;
   zoomAt(r.left + (r.width - dw) / 2, r.top + r.height / 2, factor, 180);
 }
+function stageRatio() {
+  const svg = $("graphSvg");
+  if (svg) {
+    const r = svg.getBoundingClientRect();
+    if (r.width > 0 && r.height > 0) return r.height / r.width;
+  }
+  return FIT.h / FIT.w;
+}
+function fitBoundsCam() {
+  const g = state.graph;
+  if (!g || !g.nodes || !g.nodes.length) return { x: 0, y: 0, w: FIT.w, h: FIT.h };
+  const connected = g.nodes.filter(n => !n.ghost && (n.degree || 0) > 0);
+  const live = g.nodes.filter(n => !n.ghost);
+  const arr = connected.length ? connected : (live.length ? live : g.nodes);
+  let minx = Infinity, maxx = -Infinity, miny = Infinity, maxy = -Infinity;
+  for (const n of arr) {
+    minx = Math.min(minx, n.x); maxx = Math.max(maxx, n.x);
+    miny = Math.min(miny, n.y); maxy = Math.max(maxy, n.y);
+  }
+  // Asymmetric padding: extra room at the bottom so the lowest nodes are
+  // not hidden behind the HUD overlay.
+  const x0 = minx - 70, x1 = maxx + 70, y0 = miny - 56, y1 = maxy + 118;
+  const ratio = stageRatio();
+  let w = Math.max(x1 - x0, (y1 - y0) / ratio);
+  w = Math.min(FIT.w * 2.2, Math.max(240, w));
+  const h = w * ratio;
+  const cx = (x0 + x1) / 2, cy = (y0 + y1) / 2;
+  return { x: cx - w / 2, y: cy - h / 2, w, h };
+}
 function fitCamera() {
-  animateCam({ x: 0, y: 0, w: FIT.w, h: FIT.h }, 220);
+  animateCam(fitBoundsCam(), 220);
+}
+function edgePathD(a, b, bendF) {
+  const dx = b.x - a.x, dy = b.y - a.y;
+  const len = Math.hypot(dx, dy) || 1;
+  const nx = -dy / len, ny = dx / len;
+  let bend = (bendF || 0) * len;
+  bend = Math.max(-70, Math.min(70, bend));
+  const cx = (a.x + b.x) / 2 + nx * bend;
+  const cy = (a.y + b.y) / 2 + ny * bend;
+  return `M ${a.x.toFixed(1)} ${a.y.toFixed(1)} Q ${cx.toFixed(1)} ${cy.toFixed(1)} ${b.x.toFixed(1)} ${b.y.toFixed(1)}`;
+}
+function refreshEdge(meta) {
+  const els = state.graphEls;
+  if (!els) return;
+  const a = els.pos.get(meta.a), b = els.pos.get(meta.b);
+  if (a && b) meta.el.setAttribute("d", edgePathD(a, b, meta.bend));
+}
+function resetLayout() {
+  const els = state.graphEls;
+  if (!els || !els.origPos) return;
+  for (const [id, o] of els.origPos) {
+    const node = els.pos.get(id);
+    const el = els.nodeEls.get(id);
+    if (node) { node.x = o.x; node.y = o.y; }
+    if (el) el.setAttribute("transform", `translate(${o.x} ${o.y})`);
+  }
+  for (const e of staticEdges) refreshEdge(e);
+  renderExtraEdges(selectionId(), new Set(state.hits.map(h => h.note_id)));
+  fitCamera();
+  scheduleLabels();
+}
+function onDragMove(ev) {
+  if (!dragNode) return;
+  const els = state.graphEls;
+  if (!els) return;
+  const node = els.pos.get(dragNode.id);
+  const el = els.nodeEls.get(dragNode.id);
+  if (!node || !el) return;
+  if (!dragNode.moved && Math.hypot(ev.clientX - dragNode.sx, ev.clientY - dragNode.sy) > 4) {
+    dragNode.moved = true;
+    els.svg.classList.add("dragging");
+    hideTip();
+  }
+  if (!dragNode.moved) return;
+  const r = els.svg.getBoundingClientRect();
+  node.x = dragNode.ox + (ev.clientX - dragNode.sx) * (cam.w / Math.max(r.width, 1));
+  node.y = dragNode.oy + (ev.clientY - dragNode.sy) * (cam.h / Math.max(r.height, 1));
+  el.setAttribute("transform", `translate(${node.x.toFixed(1)} ${node.y.toFixed(1)})`);
+  for (const e of staticEdges) {
+    if (e.a === dragNode.id || e.b === dragNode.id) refreshEdge(e);
+  }
+  renderExtraEdges(selectionId(), new Set(state.hits.map(h => h.note_id)));
+  scheduleLabels();
+}
+function onDragUp() {
+  if (dragNode && dragNode.moved) suppressClickUntil = Date.now() + 250;
+  dragNode = null;
+  const svg = $("graphSvg");
+  if (svg) svg.classList.remove("dragging");
+}
+if (!window.__memorDragWired) {
+  window.__memorDragWired = true;
+  window.addEventListener("pointermove", onDragMove);
+  window.addEventListener("pointerup", onDragUp);
+  window.addEventListener("pointercancel", onDragUp);
 }
 function ensureNodeVisible(x, y) {
   const svg = $("graphSvg");
@@ -990,6 +1295,14 @@ function installCamera(svg) {
   });
   svg.addEventListener("pointermove", e => {
     if (!panning) return;
+    if (state.threeD && !e.shiftKey) {
+      rot.y += (e.clientX - px) * 0.005;
+      rot.x = Math.max(-1.2, Math.min(1.2, rot.x + (e.clientY - py) * 0.005));
+      px = e.clientX; py = e.clientY;
+      lastInteractTs = performance.now();
+      applyProjection();
+      return;
+    }
     const r = svg.getBoundingClientRect();
     cam.x -= (e.clientX - px) * (cam.w / Math.max(r.width, 1));
     cam.y -= (e.clientY - py) * (cam.h / Math.max(r.height, 1));
@@ -1005,6 +1318,17 @@ function installCamera(svg) {
   svg.addEventListener("dblclick", e => {
     if (e.target.closest && e.target.closest(".gnode")) return;
     fitCamera();
+  });
+  window.addEventListener("resize", () => {
+    const r = svg.getBoundingClientRect();
+    if (!r.width || !r.height) return;
+    const nr = r.height / r.width;
+    if (Math.abs(nr - cam.h / cam.w) < 0.01) return;
+    const cx = cam.x + cam.w / 2, cy = cam.y + cam.h / 2;
+    cam.h = cam.w * nr;
+    cam.x = cx - cam.w / 2;
+    cam.y = cy - cam.h / 2;
+    applyCam();
   });
 }
 
@@ -1025,6 +1349,92 @@ function syncHud() {
     setPressed(b, state.labelsMode === b.dataset.labels));
   const ego = $("egoBtn");
   if (ego) setPressed(ego, !!state.ego);
+  const arrowsBtn2 = $("arrowsBtn");
+  if (arrowsBtn2) setPressed(arrowsBtn2, !!state.arrows);
+  const orphansBtn2 = $("orphansBtn");
+  if (orphansBtn2) setPressed(orphansBtn2, !!state.hideOrphans);
+  const threeBtn2 = $("threeBtn");
+  if (threeBtn2) setPressed(threeBtn2, !!state.threeD);
+  const depth = state.localDepth || 1;
+  const ld = $("localDepthLbl");
+  if (ld) ld.textContent = `depth ${depth}`;
+  for (const [id, dis] of [["localOut", !state.ego || depth <= 1], ["localIn", !state.ego || depth >= 4]]) {
+    const b = $(id);
+    if (b) { b.disabled = dis; b.style.display = state.ego ? "" : "none"; }
+  }
+  if (ld) ld.style.display = state.ego ? "" : "none";
+}
+function project3D(p3) {
+  const c = state.graphEls.center;
+  const x = p3.x - c.x, y = p3.y - c.y, z = p3.z - (c.z || 0);
+  const cy = Math.cos(rot.y), sy = Math.sin(rot.y);
+  const x1 = x * cy + z * sy;
+  const z1 = -x * sy + z * cy;
+  const cx = Math.cos(rot.x), sx = Math.sin(rot.x);
+  const y2 = y * cx - z1 * sx;
+  const z2 = y * sx + z1 * cx;
+  const f = 1700;
+  const persp = f / Math.max(400, f - z2);
+  return { x: c.x + x1 * persp, y: c.y + y2 * persp, scale: persp, depth: z2 };
+}
+function applyProjection() {
+  const els = state.graphEls;
+  if (!els || !els.zpos) return;
+  const proj = new Map();
+  for (const [id, node] of els.pos) {
+    const src3 = (els.pos3 && els.pos3.get(id)) || { x: node.x, y: node.y, z: els.zpos.get(id) || 0 };
+    const pr = project3D(src3);
+    proj.set(id, pr);
+    const el = els.nodeEls.get(id);
+    if (el) el.setAttribute("transform", `translate(${pr.x.toFixed(1)} ${pr.y.toFixed(1)})`);
+  }
+  els.proj = proj;
+  for (const e of staticEdges) {
+    const a = proj.get(e.a), b = proj.get(e.b);
+    if (!a || !b) continue;
+    e.el.setAttribute("d", edgePathD(a, b, e.bend));
+    const base = e.layer === "semantic" ? 0.5 : e.layer === "lexical" ? 0.8 : 1;
+    const avgDepth = (a.depth + b.depth) / 2;
+    e.el.style.opacity = String(base * Math.max(0.3, Math.min(1, 1 + avgDepth / 1100)));
+  }
+  scheduleLabels();
+}
+function orbitTick(ts) {
+  if (!state.threeD) { orbitRaf = null; return; }
+  if (!document.hidden && !reducedMotion() && ts - lastInteractTs > 6000) rot.y += 0.002;
+  applyProjection();
+  orbitRaf = requestAnimationFrame(orbitTick);
+}
+function setThreeD(on) {
+  state.threeD = on;
+  try { localStorage.setItem("memor.threeD", on ? "1" : "0"); } catch {}
+  syncHud();
+  const els = state.graphEls;
+  if (on) {
+    if (orbitRaf) cancelAnimationFrame(orbitRaf);
+    orbitRaf = requestAnimationFrame(orbitTick);
+  } else {
+    if (orbitRaf) cancelAnimationFrame(orbitRaf);
+    orbitRaf = null;
+    if (els) {
+      els.proj = null;
+      for (const [id, node] of els.pos) {
+        const el = els.nodeEls.get(id);
+        if (el) el.setAttribute("transform", `translate(${node.x} ${node.y})`);
+      }
+      for (const e of staticEdges) {
+        e.el.style.opacity = "";
+        refreshEdge(e);
+      }
+    }
+  }
+  scheduleLabels();
+}
+function applyArrows() {
+  for (const e of staticEdges) {
+    if (state.arrows && e.layer === "explicit") e.el.setAttribute("marker-end", "url(#garrow)");
+    else e.el.removeAttribute("marker-end");
+  }
 }
 
 function scheduleLabels() {
@@ -1040,17 +1450,25 @@ function applyLabelLayout() {
   const k = cam.w / Math.max(rect.width, 1);
   const fontPx = 11;
   els.nodeEls.forEach((el) => {
-    const text = el.querySelector("text");
+    const text = els.labelEls ? els.labelEls.get(el.dataset.id) : el.querySelector("text");
     const dot = el.querySelector(".dot");
     const hit = el.querySelector(".hitarea");
     if (text) {
+      text.textContent = el.dataset.truncLabel || text.textContent;
       text.style.fontSize = `${(fontPx * k).toFixed(2)}px`;
       text.style.strokeWidth = `${(3 * k).toFixed(2)}px`;
-      text.setAttribute("x", (10 * k).toFixed(1));
+      text.classList.remove("show");
     }
-    if (dot) dot.setAttribute("r", (5 * k).toFixed(2));
-    if (hit) hit.setAttribute("r", (14 * k).toFixed(1));
-    el.classList.remove("show");
+    const deg0 = els.degree ? (els.degree.get(el.dataset.id) || 0) : 0;
+    const isOrphan = deg0 === 0 && el.dataset.ghost !== "1";
+    const pr0 = (state.threeD && els.proj) ? els.proj.get(el.dataset.id) : null;
+    const baseR = isOrphan ? 2.4 : Math.min(10, 4 + 2.0 * Math.log1p(deg0));
+    if (dot) {
+      dot.setAttribute("r", (baseR * k * (pr0 ? pr0.scale : 1)).toFixed(2));
+      const depthFade = pr0 ? Math.max(0.3, Math.min(1, 1 + pr0.depth / 1100)) : 1;
+      dot.style.opacity = String((isOrphan ? 0.55 : 1) * depthFade);
+    }
+    if (hit) hit.setAttribute("r", (Math.max(14, baseR + 7) * k).toFixed(1));
   });
 
   const selId = selectionId();
@@ -1063,42 +1481,78 @@ function applyLabelLayout() {
   if (hoverId) add(hoverId, 900);
   if (focusId) add(focusId, 850);
   const mode = state.labelsMode || "auto";
+  const projOf = (id, node) => (state.threeD && els.proj) ? (els.proj.get(id) || { x: node.x, y: node.y, scale: 1, depth: 0 }) : null;
+  const inView = (id) => {
+    const node = els.pos.get(id);
+    if (!node) return false;
+    const pr = projOf(id, node);
+    const wx = pr ? pr.x : node.x, wy = pr ? pr.y : node.y;
+    const sx = ((wx - cam.x) / cam.w) * rect.width;
+    const sy = ((wy - cam.y) / cam.h) * rect.height;
+    return sx > -30 && sx < rect.width + 30 && sy > -20 && sy < rect.height + 20;
+  };
   if (mode !== "off") {
     if (mode === "all") {
-      for (const n of state.graph.nodes) if (!n.ghost) add(n.id, 100 + degreeOf(n.id));
+      for (const n of state.graph.nodes) if (!n.ghost && inView(n.id)) add(n.id, 100 + degreeOf(n.id));
     } else {
       const hitIds = new Set(state.hits.map(h => h.note_id));
       for (const id of hitIds) if (els.pos.has(id)) add(id, 800);
       const byDeg = state.graph.nodes
-        .filter(n => !n.ghost)
+        .filter(n => !n.ghost && inView(n.id))
         .sort((a, b) => (degreeOf(b.id) - degreeOf(a.id)) || a.id.localeCompare(b.id));
-      const cap = cam.w > 800 ? 8 : cam.w > 420 ? 14 : cam.w > 220 ? 36 : byDeg.length;
+      const cap = cam.w > 800 ? 28 : cam.w > 420 ? 40 : 90;
       for (const n of byDeg.slice(0, cap)) add(n.id, 100 + degreeOf(n.id));
+      const nearIds = new Set();
+      for (const srcId of [hoverId, selId]) {
+        if (!srcId) continue;
+        for (const e of staticEdges) {
+          if (e.a === srcId) nearIds.add(e.b);
+          if (e.b === srcId) nearIds.add(e.a);
+        }
+      }
+      for (const id of nearIds) if (inView(id)) add(id, 400);
     }
   }
   if (!cand.size) return;
   const ordered = [...cand.entries()].sort((a, b) => (b[1] - a[1]) || a[0].localeCompare(b[0]));
   const placed = [];
-  const overlaps = (x, y, w, h) =>
-    placed.some(p => !(x > p.x + p.w + 8 || x + w + 8 < p.x || y > p.y + p.h + 8 || y + h + 8 < p.y));
+  const nodePts = [];
+  for (const [nid, np] of els.pos) {
+    const pr = projOf(nid, np);
+    nodePts.push({
+      id: nid,
+      sx: (((pr ? pr.x : np.x) - cam.x) / cam.w) * rect.width,
+      sy: (((pr ? pr.y : np.y) - cam.y) / cam.h) * rect.height,
+    });
+  }
+  const hitsNode = (x, y, w, h, ownId) =>
+    nodePts.some(pt => pt.id !== ownId && pt.sx > x - 6 && pt.sx < x + w + 6 && pt.sy > y - 6 && pt.sy < y + h + 6);
+  const overlaps = (x, y, w, h, ownId) =>
+    hitsNode(x, y, w, h, ownId)
+    || placed.some(p => !(x > p.x + p.w + 8 || x + w + 8 < p.x || y > p.y + p.h + 8 || y + h + 8 < p.y));
   for (const [id, prio] of ordered) {
     const el = els.nodeEls.get(id);
-    const text = el && el.querySelector("text");
+    const text = (el && els.labelEls) ? els.labelEls.get(id) : (el && el.querySelector("text"));
     const node = els.pos.get(id);
     if (!el || !text || !node) continue;
-    const sx = ((node.x - cam.x) / cam.w) * rect.width;
-    const sy = ((node.y - cam.y) / cam.h) * rect.height;
+    const pr = projOf(id, node);
+    if (state.threeD && pr && pr.depth < -60 && prio < 850) continue;
+    if (prio >= 850) text.textContent = el.dataset.fullLabel || text.textContent;
+    const wx = pr ? pr.x : node.x, wy = pr ? pr.y : node.y;
+    const sx = ((wx - cam.x) / cam.w) * rect.width;
+    const sy = ((wy - cam.y) / cam.h) * rect.height;
     const w = Math.max(18, (text.textContent || "").length * (fontPx * 0.72));
     const h = 15;
     let bx = sx + 11, by = sy - 7, below = false;
-    if (prio < 850 && overlaps(bx, by, w, h)) {
+    if (prio < 850 && overlaps(bx, by, w, h, id)) {
       const bx2 = sx + 11, by2 = sy + 10;
-      if (!overlaps(bx2, by2, w, h)) { bx = bx2; by = by2; below = true; }
+      if (!overlaps(bx2, by2, w, h, id)) { bx = bx2; by = by2; below = true; }
       else continue;
     }
-    text.setAttribute("y", (below ? 15 * k : 3.5 * k).toFixed(1));
+    text.setAttribute("x", (wx + 10 * k).toFixed(1));
+    text.setAttribute("y", (wy + (below ? 15 * k : 3.5 * k)).toFixed(1));
     placed.push({ x: bx, y: by, w, h });
-    el.classList.add("show");
+    text.classList.add("show");
   }
 }
 
@@ -1108,7 +1562,7 @@ function setFocus(id, on) {
   if (!els) return;
   els.svg.classList.toggle("hovering", on);
   els.svg.querySelectorAll(".focus").forEach(el => el.classList.remove("focus"));
-  if (!on) { scheduleLabels(); return; }
+  if (!on) { hideTip(); scheduleLabels(); return; }
   const near = new Set([id]);
   for (const e of staticEdges) {
     if (e.a === id) near.add(e.b);
@@ -1121,11 +1575,187 @@ function setFocus(id, on) {
   scheduleLabels();
 }
 
+
+function hideNodeMenu() {
+  const m = $("gmenu");
+  if (m) m.hidden = true;
+}
+function copyText(s) {
+  if (navigator.clipboard && navigator.clipboard.writeText) {
+    navigator.clipboard.writeText(s).catch(() => {});
+  }
+}
+async function showNodeMenu(el, ev) {
+  const menu = $("gmenu");
+  const wrap = $("graphWrap");
+  if (!menu || !wrap || !state.graph) return;
+  const id = el.dataset.id;
+  const node = state.graph.nodes.find(x => x.id === id);
+  const title = (node && node.title) || el.dataset.fullLabel || el.dataset.path;
+  const isGhost = el.dataset.ghost === "1";
+  menu.innerHTML =
+    `<div class="gm-title">${escapeHtml(title)}</div>` +
+    (isGhost ? `<div class="gm-note">Missing note</div>`
+      : `<button type="button" data-act="open">Open note</button>`) +
+    `<button type="button" data-act="local">Focus local graph</button>` +
+    `<button type="button" data-act="copy">Copy path</button>` +
+    (isGhost ? "" : `<button type="button" data-act="backlinks">Show backlinks</button>`);
+  menu.hidden = false;
+  const wr = wrap.getBoundingClientRect();
+  let lx = ev.clientX - wr.left + 8;
+  let ly = ev.clientY - wr.top + 8;
+  menu.style.left = lx + "px";
+  menu.style.top = ly + "px";
+  const mw = menu.offsetWidth, mh = menu.offsetHeight;
+  if (lx + mw > wr.width - 8) menu.style.left = Math.max(8, lx - mw - 16) + "px";
+  if (ly + mh > wr.height - 8) menu.style.top = Math.max(8, ly - mh - 16) + "px";
+  const note = state.notes.find(x => x.path === el.dataset.path);
+  menu.querySelectorAll("button[data-act]").forEach(b => b.onclick = async () => {
+    hideNodeMenu();
+    const act = b.dataset.act;
+    if (act === "copy") { copyText(el.dataset.path); toast("Copied " + el.dataset.path); return; }
+    if (act === "local") {
+      if (isGhost) {
+        state.selected = { path: el.dataset.path, title, meta: {} };
+      } else {
+        await openNote(el.dataset.path, note);
+      }
+      state.ego = true;
+      state.localDepth = 1;
+      syncHud();
+      applyGraphState();
+      return;
+    }
+    if (act === "open") { openNote(el.dataset.path, note); return; }
+    if (act === "backlinks") {
+      await openNote(el.dataset.path, note);
+      state.drawerTab = "links";
+      renderDrawer();
+    }
+  });
+}
+function loadGroupRules() {
+  if (state.groupRules) return state.groupRules;
+  let rules = [];
+  try {
+    const raw = localStorage.getItem("memor.graphGroups");
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      if (Array.isArray(parsed)) {
+        rules = parsed.filter(r => r && typeof r.query === "string" && typeof r.color === "string");
+      }
+    }
+  } catch {}
+  state.groupRules = rules;
+  return rules;
+}
+function saveGroupRules(rules) {
+  state.groupRules = rules;
+  try { localStorage.setItem("memor.graphGroups", JSON.stringify(rules)); } catch {}
+}
+function groupRuleMatches(n, q) {
+  q = (q || "").trim().toLowerCase();
+  if (!q) return false;
+  if (q === "stale") return !!n.stale;
+  const idx = q.indexOf(":");
+  const key = idx >= 0 ? q.slice(0, idx) : "path";
+  const val = (idx >= 0 ? q.slice(idx + 1) : q).trim();
+  if (key === "folder") return (n.folder || "").toLowerCase() === val;
+  if (key === "community") {
+    return (n.community || "").toLowerCase().includes(val)
+      || (n.community_label || "").toLowerCase().includes(val);
+  }
+  if (key === "tag") return (n.tags || []).some(tg => tg.toLowerCase().includes(val));
+  if (key === "title") return (n.title || "").toLowerCase().includes(val);
+  return (n.path || "").toLowerCase().includes(val);
+}
+function nodeFill(n) {
+  if (n.ghost) return "transparent";
+  if (state.colorMode === "rules") {
+    for (const r of loadGroupRules()) {
+      if (groupRuleMatches(n, r.query)) return r.color;
+    }
+  }
+  if (state.colorMode === "community" && n.community) return communityColor(n.community);
+  return folderColorStrong(n.folder);
+}
+function appendGroupRow(query, color) {
+  const rows = $("gpRows");
+  if (!rows) return;
+  const c = /^#[0-9a-f]{6}$/i.test(color || "") ? color : "#7dd3fc";
+  const row = document.createElement("div");
+  row.className = "gp-row";
+  row.innerHTML = `<input class="gp-q" type="text" placeholder="folder:notes" value="${escapeHtml(query || "")}" aria-label="Group rule query"><input class="gp-c" type="color" value="${c}" aria-label="Group colour"><button type="button" class="gp-del" aria-label="Remove rule">\u00d7</button>`;
+  row.querySelector(".gp-del").onclick = () => row.remove();
+  rows.appendChild(row);
+}
+function renderGroupsPanel() {
+  const rows = $("gpRows");
+  if (!rows) return;
+  rows.innerHTML = "";
+  for (const r of loadGroupRules()) appendGroupRow(r.query, r.color);
+}
+function openGroupsPanel() {
+  renderGroupsPanel();
+  const gp = $("gpanel");
+  if (gp) gp.hidden = false;
+}
+function saveGroupsPanel() {
+  const rules = [];
+  document.querySelectorAll("#gpRows .gp-row").forEach(row => {
+    const q = row.querySelector(".gp-q").value.trim();
+    const c = row.querySelector(".gp-c").value;
+    if (q) rules.push({ query: q, color: c });
+  });
+  saveGroupRules(rules);
+  state.colorMode = "rules";
+  try { localStorage.setItem("memor.colorMode", "rules"); } catch {}
+  const gp = $("gpanel");
+  if (gp) gp.hidden = true;
+  hideNodeMenu();
+  renderFolders();
+  const wrap = $("graphWrap");
+  if (wrap) wrap.remove();
+  if (state.view === "graph") renderGraphStage();
+}
+
+function showTip(id) {
+  const tip = $("gtip");
+  const els = state.graphEls;
+  if (!tip || !els || !state.graph) return;
+  const node = els.pos.get(id);
+  const n = state.graph.nodes.find(x => x.id === id);
+  if (!node || !n) return;
+  const deg = els.degree ? (els.degree.get(id) || 0) : 0;
+  const ind = els.indeg ? (els.indeg.get(id) || 0) : 0;
+  const outd = els.outdeg ? (els.outdeg.get(id) || 0) : 0;
+  tip.innerHTML =
+    `<div class="gt-title">${escapeHtml(n.title || n.path)}${n.ghost ? ' <span class="gt-miss">(missing)</span>' : ""}</div>` +
+    `<div class="gt-path">${escapeHtml(n.path)}</div>` +
+    `<div class="gt-meta">deg ${deg} \u00b7 in ${ind} \u00b7 out ${outd}${n.community_label ? ` \u00b7 ${escapeHtml(n.community_label)}` : ""}</div>`;
+  tip.hidden = false;
+  const svg = els.svg.getBoundingClientRect();
+  const wrap = $("graphWrap").getBoundingClientRect();
+  const sx = ((node.x - cam.x) / cam.w) * svg.width;
+  const sy = ((node.y - cam.y) / cam.h) * svg.height;
+  let lx = (svg.left - wrap.left) + sx + 14;
+  let ly = (svg.top - wrap.top) + sy + 12;
+  tip.style.left = lx + "px";
+  tip.style.top = ly + "px";
+  const tw = tip.offsetWidth, th = tip.offsetHeight;
+  if (lx + tw > wrap.width - 8) tip.style.left = Math.max(8, lx - tw - 24) + "px";
+  if (ly + th > wrap.height - 8) tip.style.top = Math.max(8, ly - th - 16) + "px";
+}
+function hideTip() {
+  const tip = $("gtip");
+  if (tip) tip.hidden = true;
+}
 function setHover(id, on) {
   if (on) {
     clearTimeout(hoverOffTimer);
     hoverId = id;
     setFocus(id, true);
+    showTip(id);
   } else {
     clearTimeout(hoverOffTimer);
     hoverOffTimer = setTimeout(() => {
@@ -1173,11 +1803,21 @@ function applyGraphState() {
     restrict(n => cids.has(n.id));
   }
   if (state.ego && selId) {
-    const egoSet = new Set([selId]);
-    for (const e of staticEdges) {
-      if (e.a === selId) egoSet.add(e.b);
-      if (e.b === selId) egoSet.add(e.a);
+    const dist = new Map([[selId, 0]]);
+    let frontier = [selId];
+    for (let d = 0; d < (state.localDepth || 1) && frontier.length; d++) {
+      const next = [];
+      for (const cur of frontier) {
+        for (const e of staticEdges) {
+          let nb = null;
+          if (e.a === cur) nb = e.b;
+          else if (e.b === cur) nb = e.a;
+          if (nb && !dist.has(nb)) { dist.set(nb, d + 1); next.push(nb); }
+        }
+      }
+      frontier = next;
     }
+    const egoSet = new Set(dist.keys());
     visible = visible ? new Set([...visible].filter(id => egoSet.has(id))) : egoSet;
   }
   const anyFilter = !!(f.folder || f.community || f.orphan || f.stale || f.conflict);
@@ -1642,7 +2282,7 @@ function graphSignature(g) {
 async function refreshGraphIfChanged() {
   if (state.view !== "graph" || document.hidden || !state.graph) return;
   try {
-    const g = await api("/api/graph");
+    const g = await api(graphUrl());
     if (graphSignature(g) === graphSignature(state.graph)) return;
     state.graph = g;
     const wrap = $("graphWrap");
@@ -1686,6 +2326,10 @@ document.addEventListener("keydown", e => {
     e.preventDefault(); $("q").focus(); $("q").select(); return;
   }
   if (e.key === "Escape") {
+    const gm = $("gmenu");
+    if (gm && !gm.hidden) { hideNodeMenu(); return; }
+    const gp = $("gpanel");
+    if (gp && !gp.hidden) { gp.hidden = true; return; }
     if (!$("dropdown").hidden) { hideDropdown(); return; }
     if ($("drawer").classList.contains("open")) { closeDrawer(); return; }
     state.selected = null;
@@ -1693,6 +2337,15 @@ document.addEventListener("keydown", e => {
     return;
   }
   if (typing) return;
+  if (state.view === "graph") {
+    if (e.key === "+" || e.key === "=") { e.preventDefault(); zoomCenter(1 / 1.3); return; }
+    if (e.key === "-" || e.key === "_") { e.preventDefault(); zoomCenter(1.3); return; }
+    const step = cam.w * 0.08 * (e.shiftKey ? 3 : 1);
+    if (e.key === "ArrowLeft") { e.preventDefault(); animateCam({ ...cam, x: cam.x - step }, 150); return; }
+    if (e.key === "ArrowRight") { e.preventDefault(); animateCam({ ...cam, x: cam.x + step }, 150); return; }
+    if (e.key === "ArrowUp") { e.preventDefault(); animateCam({ ...cam, y: cam.y - step }, 150); return; }
+    if (e.key === "ArrowDown") { e.preventDefault(); animateCam({ ...cam, y: cam.y + step }, 150); return; }
+  }
   if (e.key === "/") { e.preventDefault(); $("q").focus(); }
   else if (e.key.toLowerCase() === "g") { setView("graph"); }
   else if (e.key === "[") { toggleSidebar(); }
@@ -1707,6 +2360,11 @@ function toggleSidebar() {
     if (lab) lab.textContent = text;
   });
 }
+
+document.addEventListener("pointerdown", e => {
+  const m = $("gmenu");
+  if (m && !m.hidden && !(e.target.closest && e.target.closest("#gmenu"))) hideNodeMenu();
+});
 
 /* Boot */
 renderViews();

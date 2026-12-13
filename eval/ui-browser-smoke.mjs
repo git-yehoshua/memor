@@ -84,13 +84,23 @@ async function main() {
   const rove = await evalJs("(()=>{const first=document.querySelector('.gnode[tabindex=\"0\"]');first.focus();first.dispatchEvent(new KeyboardEvent('keydown',{key:'ArrowRight',bubbles:true}));const a=document.activeElement;return {isNode:!!(a&&a.classList&&a.classList.contains('gnode')),moved:a!==first,roving:document.querySelectorAll('.gnode[tabindex=\"0\"]').length};})()");
   check("arrow keys move focus between nodes", rove.isNode && rove.moved && rove.roving === 1, JSON.stringify(rove));
 
-  const labelsFit = await evalJs("document.querySelectorAll('.gnode.show').length");
-  check("labels capped at fit", labelsFit <= 12, String(labelsFit));
+  const labelsFit = await evalJs("document.querySelectorAll('.glabel.show').length");
+  check("labels capped at fit", labelsFit <= 16 && labelsFit < initial.nodes, String(labelsFit));
   await evalJs("(()=>{const a=document.getElementById('zoomIn');if(a){a.click();a.click();}return true})()");
   await sleep(600);
-  const labelsZoom = await evalJs("({n:document.querySelectorAll('.gnode.show').length,pct:document.getElementById('zoomPct').textContent})");
+  const labelsZoom = await evalJs("({n:document.querySelectorAll('.glabel.show').length,pct:document.getElementById('zoomPct').textContent})");
   check("zoom reveals capped labels", labelsZoom.n <= 25 && parseInt(labelsZoom.pct) > 100, JSON.stringify(labelsZoom));
   await evalJs("(()=>{const f=document.getElementById('fitBtn');if(f)f.click();return true})()");
+  await sleep(400);
+  const threeWasOn = await evalJs("document.getElementById('threeBtn')?.getAttribute('aria-pressed')");
+  if (threeWasOn !== "true") await evalJs("(()=>{const b=document.getElementById('threeBtn');if(b)b.click();return true})()");
+  await sleep(400);
+  const threeA = await evalJs("([...document.querySelectorAll('.gnode')].slice(0,5).map(e=>e.getAttribute('transform')).join('|'))");
+  await evalJs("(()=>{const s=document.getElementById('graphSvg');if(!s)return false;s.dispatchEvent(new PointerEvent('pointerdown',{bubbles:true,clientX:640,clientY:400,button:0,pointerId:7}));for(let i=1;i<=6;i++){s.dispatchEvent(new PointerEvent('pointermove',{bubbles:true,clientX:640+i*20,clientY:400+i*10,pointerId:7}));}s.dispatchEvent(new PointerEvent('pointerup',{bubbles:true,pointerId:7}));return true})()");
+  await sleep(300);
+  const threeB = await evalJs("([...document.querySelectorAll('.gnode')].slice(0,5).map(e=>e.getAttribute('transform')).join('|'))");
+  check("3D toggle orbits nodes", threeWasOn === "true" && threeA !== threeB && threeA !== "", String(threeWasOn) + " :: " + threeA + " :: " + threeB);
+  await evalJs("(()=>{const b=document.getElementById('threeBtn');if(b)b.click();return true})()");
   await sleep(400);
   const layerToggle = await evalJs("(()=>{const b=document.querySelector('[data-layer=\"semantic\"]');if(!b)return null;const before=b.getAttribute('aria-pressed');b.click();return before+'->'+b.getAttribute('aria-pressed');})()");
   check("semantic layer toggles", typeof layerToggle === "string" && layerToggle.includes("->") && layerToggle !== "true->true", String(layerToggle));

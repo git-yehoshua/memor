@@ -1718,8 +1718,11 @@ impl Store {
                 (dst_id.clone(), src_id.clone())
             };
             explicit_pairs.insert(pair.clone());
+            // Explicit links are directed: a->b and b->a both survive.
+            // (`explicit_pairs` above stays unordered solely to suppress
+            // lexical duplicates of an authored link.)
             drafts
-                .entry((pair.0, pair.1, "explicit", "link"))
+                .entry((src_id.clone(), dst_id.clone(), "explicit", "link"))
                 .or_insert(Draft {
                     src_id,
                     dst_id,
@@ -2155,6 +2158,7 @@ impl Store {
             cj: usize,
         }
         let mut drafts: Vec<SemDraft> = Vec::new();
+        let sem_debug = std::env::var_os("MEMOR_SEM_DEBUG").is_some();
         for c in &cands {
             if explicit.contains(&(c.u, c.v)) {
                 continue;
@@ -2174,6 +2178,16 @@ impl Store {
             let adj = 2.0 * c.pair_sim - rstat[c.u] - rstat[c.v];
             let ru = rank_of[c.u].get(&c.v).copied().unwrap_or(usize::MAX);
             let rv = rank_of[c.v].get(&c.u).copied().unwrap_or(usize::MAX);
+            if sem_debug && c.pair_sim >= 0.40 {
+                eprintln!(
+                    "semcand {} <-> {} pair={:.3} adj={:.3} ru={} rv={} overlap={}",
+                    notes[c.u].1, notes[c.v].1, c.pair_sim, adj, ru, rv, c.is_overlap
+                );
+            }
+            // Baseline gates (d2236cb calibration). Relaxing these was
+            // trialled 2026-12-12 on a vault copy: recall gains came with a
+            // vault-wide FP flood (66 -> 125-171 edges, community purity
+            // 0.87 -> 0.79), so the strict gates stand. See audit note.
             let mutual = ru < 5 && rv < 5 && (!real_embed || (adj > 0.052 && c.pair_sim >= 0.60));
             let recip_weak = ((ru < 3 && rv < 7) || (rv < 3 && ru < 7))
                 && (!real_embed || (adj > 0.040 && c.pair_sim >= 0.58));
@@ -5379,6 +5393,22 @@ mod tests {
         let before = edges.len();
         store.rebuild().unwrap();
         assert_eq!(store.graph_edges().unwrap().len(), before);
+    }
+
+    #[test]
+    fn explicit_reciprocal_links_keep_both_directions() {
+        let (_tmp, mut store) = test_store("vault-graph-directed");
+        store.create_note("notes/a.md", "# A\n\n[[notes/b.md]]\n").unwrap();
+        store.create_note("notes/b.md", "# B\n\n[[notes/a.md]]\n").unwrap();
+        store.rebuild_graph_edges().unwrap();
+        let edges = store.graph_edges().unwrap();
+        let fwd = edges.iter().filter(|e| {
+            e.layer == "explicit" && e.src_path == "notes/a.md" && e.dst_path == "notes/b.md"
+        }).count();
+        let rev = edges.iter().filter(|e| {
+            e.layer == "explicit" && e.src_path == "notes/b.md" && e.dst_path == "notes/a.md"
+        }).count();
+        assert_eq!((fwd, rev), (1, 1), "reciprocal explicit links: {edges:?}");
     }
 
     #[test]
