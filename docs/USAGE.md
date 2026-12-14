@@ -76,6 +76,44 @@ session spawns a fresh server), so there is nothing to restart there.
 `watch --embed`, if you run it, must be started again by hand (or it
 comes back on next login — see below).
 
+## Multiple vaults (one UI, a vault switcher)
+
+A vault is the unit of memory: each has its own `.memor/memor.db`, its own
+derived graph, embeddings, and communities. One `serve` process can expose
+several vaults through a registry, and the UI switches between them.
+
+```powershell
+# Register an initialized vault (path must contain .memor/memor.db):
+memor vaults add "C:\Users\Admin\Documents\Notes" --name "Notes"
+memor vaults add "C:\Users\Admin\Documents\Projects\BANDAI PATS\Bandai-Bnpi-Pats" --name "Bandai PATS"
+memor vaults list
+memor vaults remove bandai-pats
+
+# Serve the registry (one port). --vault / MEMOR_VAULT picks the primary.
+memor serve --port 8931
+```
+
+- The registry lives at `%APPDATA%\memor\vaults.json`; override with
+  `--registry <file>` or `MEMOR_VAULT_REGISTRY`.
+- The sidebar shows the vault name; click it to switch. The selection is kept
+  in `?vault=<id>` (deep-linkable) and `localStorage`, so a refresh returns to
+  the same vault.
+- `?vault=<id>` selects the vault for every read endpoint. Only registered ids
+  are accepted; the browser never passes a path.
+- The switcher hides itself when only one vault is registered.
+- MCP is unchanged: each MCP server is bound to one vault (project configs pin
+  theirs). The registry is a UI concern.
+
+## Write-through cost (why a write feels instant)
+
+`create` / `update` rebuild only the derived edges that touch the changed
+note (links are re-extracted for that note alone; inbound title mentions are
+rescanned only when the title changes). Measured on a 285-note vault:
+`create` ~0.38 s, `update` ~0.25 s end to end (a bare `status` is ~0.1 s);
+before the scoped rebuild the same write took ~2.8 s. A scoped rebuild is
+proven equal to a full rebuild by
+`store::tests::scoped_write_through_matches_full_rebuild`.
+
 ## Daily loop
 
 - **Notes live** in your vault: `C:\Users\Admin\Documents\Notes`

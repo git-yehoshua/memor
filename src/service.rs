@@ -157,12 +157,33 @@ const UI_HTML: &str = include_str!("ui.html");
 
 #[derive(Clone)]
 struct UiState {
-    root: std::path::PathBuf,
-    /// Layout cache keyed by the projected graph hash; recomputed only when
-    /// the note set, link structure, or projection query changes.
-    /// Deterministic, so a cold cache reproduces the same positions.
-    graph_cache:
-        std::sync::Arc<std::sync::Mutex<std::collections::HashMap<u64, crate::graph::Graph>>>,
+    /// Vaults this server exposes (registry + session vault). Requests name a
+    /// vault by id; the browser never supplies a path.
+    vaults: std::sync::Arc<crate::vaults::VaultSet>,
+    /// Layout cache keyed by (vault id, projected graph hash); recomputed
+    /// only when that vault's structure or projection query changes.
+    graph_cache: std::sync::Arc<
+        std::sync::Mutex<std::collections::HashMap<(String, u64), crate::graph::Graph>>,
+    >,
+}
+
+/// Resolve `?vault=<id>` (or the primary when omitted) to a usable vault.
+fn resolve_vault(
+    state: &UiState,
+    id: Option<&str>,
+) -> Result<(String, std::path::PathBuf), (axum::http::StatusCode, String)> {
+    use axum::http::StatusCode;
+    let entry = state
+        .vaults
+        .resolve(id)
+        .ok_or((StatusCode::NOT_FOUND, "unknown vault".to_string()))?;
+    if !crate::vaults::available(&entry.path) {
+        return Err((
+            StatusCode::CONFLICT,
+            format!("vault unavailable: {}", entry.path.display()),
+        ));
+    }
+    Ok((entry.id.clone(), entry.path.clone()))
 }
 
 async fn ui_index() -> axum::response::Html<&'static str> {
@@ -170,7 +191,17 @@ async fn ui_index() -> axum::response::Html<&'static str> {
 }
 
 #[derive(serde::Deserialize)]
+struct StatusParams {
+    /// Vault id from the registry (omit for the primary vault).
+    #[serde(default)]
+    vault: Option<String>,
+}
+
+#[derive(serde::Deserialize)]
 struct SearchParams {
+    /// Vault id from the registry (omit for the primary vault).
+    #[serde(default)]
+    vault: Option<String>,
     q: String,
     limit: Option<usize>,
     mode: Option<String>,
@@ -179,17 +210,26 @@ struct SearchParams {
 
 #[derive(serde::Deserialize)]
 struct ReadParams {
+    /// Vault id from the registry (omit for the primary vault).
+    #[serde(default)]
+    vault: Option<String>,
     path: String,
 }
 
 #[derive(serde::Deserialize)]
 struct ReadSectionParams {
+    /// Vault id from the registry (omit for the primary vault).
+    #[serde(default)]
+    vault: Option<String>,
     path: String,
     heading: String,
 }
 
 #[derive(serde::Deserialize, Default)]
 struct ListParams {
+    /// Vault id from the registry (omit for the primary vault).
+    #[serde(default)]
+    vault: Option<String>,
     limit: Option<usize>,
     sort: Option<String>,
     deleted: Option<bool>,
@@ -197,11 +237,17 @@ struct ListParams {
 
 #[derive(serde::Deserialize)]
 struct BacklinksParams {
+    /// Vault id from the registry (omit for the primary vault).
+    #[serde(default)]
+    vault: Option<String>,
     path: String,
 }
 
 #[derive(serde::Deserialize, Default)]
 struct AuditParams {
+    /// Vault id from the registry (omit for the primary vault).
+    #[serde(default)]
+    vault: Option<String>,
     limit: Option<usize>,
     op: Option<String>,
 }
@@ -220,8 +266,9 @@ where
 
 async fn api_status(
     axum::extract::State(state): axum::extract::State<UiState>,
+    axum::extract::Query(p): axum::extract::Query<StatusParams>,
 ) -> Result<axum::Json<serde_json::Value>, (axum::http::StatusCode, String)> {
-    let root = state.root;
+    let (_vault_id, root) = resolve_vault(&state, p.vault.as_deref())?;
     tokio::task::spawn_blocking(move || {
         let v = crate::vault::Vault::open_existing(&root).map_err(ui_err)?;
         let s = crate::store::Store::open_existing(&v).map_err(ui_err)?;
@@ -239,7 +286,7 @@ async fn api_search(
     if p.q.trim().is_empty() {
         return Err((axum::http::StatusCode::BAD_REQUEST, "missing ?q=".into()));
     }
-    let root = state.root;
+        let (_vault_id, root) = resolve_vault(&state, p.vault.as_deref())?;
     tokio::task::spawn_blocking(move || {
         let v = crate::vault::Vault::open_existing(&root).map_err(ui_err)?;
         let s = crate::store::Store::open_existing(&v).map_err(ui_err)?;
@@ -302,7 +349,7 @@ async fn api_read(
     axum::extract::State(state): axum::extract::State<UiState>,
     axum::extract::Query(p): axum::extract::Query<ReadParams>,
 ) -> Result<axum::Json<serde_json::Value>, (axum::http::StatusCode, String)> {
-    let root = state.root;
+        let (_vault_id, root) = resolve_vault(&state, p.vault.as_deref())?;
     tokio::task::spawn_blocking(move || {
         let v = crate::vault::Vault::open_existing(&root).map_err(ui_err)?;
         v.resolve(&p.path)
@@ -325,7 +372,7 @@ async fn api_read_section(
     axum::extract::State(state): axum::extract::State<UiState>,
     axum::extract::Query(p): axum::extract::Query<ReadSectionParams>,
 ) -> Result<axum::Json<serde_json::Value>, (axum::http::StatusCode, String)> {
-    let root = state.root;
+        let (_vault_id, root) = resolve_vault(&state, p.vault.as_deref())?;
     tokio::task::spawn_blocking(move || {
         let v = crate::vault::Vault::open_existing(&root).map_err(ui_err)?;
         v.resolve(&p.path)
@@ -350,7 +397,7 @@ async fn api_list(
     axum::extract::State(state): axum::extract::State<UiState>,
     axum::extract::Query(p): axum::extract::Query<ListParams>,
 ) -> Result<axum::Json<serde_json::Value>, (axum::http::StatusCode, String)> {
-    let root = state.root;
+        let (_vault_id, root) = resolve_vault(&state, p.vault.as_deref())?;
     tokio::task::spawn_blocking(move || {
         let v = crate::vault::Vault::open_existing(&root).map_err(ui_err)?;
         let s = crate::store::Store::open_existing(&v).map_err(ui_err)?;
@@ -373,7 +420,7 @@ async fn api_backlinks(
     axum::extract::State(state): axum::extract::State<UiState>,
     axum::extract::Query(p): axum::extract::Query<BacklinksParams>,
 ) -> Result<axum::Json<serde_json::Value>, (axum::http::StatusCode, String)> {
-    let root = state.root;
+        let (_vault_id, root) = resolve_vault(&state, p.vault.as_deref())?;
     tokio::task::spawn_blocking(move || {
         let v = crate::vault::Vault::open_existing(&root).map_err(ui_err)?;
         let s = crate::store::Store::open_existing(&v).map_err(ui_err)?;
@@ -389,7 +436,7 @@ async fn api_audit(
     axum::extract::State(state): axum::extract::State<UiState>,
     axum::extract::Query(p): axum::extract::Query<AuditParams>,
 ) -> Result<axum::Json<serde_json::Value>, (axum::http::StatusCode, String)> {
-    let root = state.root;
+        let (_vault_id, root) = resolve_vault(&state, p.vault.as_deref())?;
     tokio::task::spawn_blocking(move || {
         let v = crate::vault::Vault::open_existing(&root).map_err(ui_err)?;
         let s = crate::store::Store::open_existing(&v).map_err(ui_err)?;
@@ -405,9 +452,16 @@ async fn api_audit(
 
 async fn api_graph(
     axum::extract::State(state): axum::extract::State<UiState>,
+    headers: axum::http::HeaderMap,
     axum::extract::Query(params): axum::extract::Query<std::collections::HashMap<String, String>>,
-) -> Result<axum::Json<serde_json::Value>, (axum::http::StatusCode, String)> {
-    let root = state.root;
+) -> Result<axum::response::Response, (axum::http::StatusCode, String)> {
+    use axum::response::IntoResponse;
+    let if_none_match = headers
+        .get(axum::http::header::IF_NONE_MATCH)
+        .and_then(|v| v.to_str().ok())
+        .map(|v| v.trim().trim_matches('"').to_ascii_lowercase());
+    let vault_id = params.get("vault").cloned();
+    let (vid, root) = resolve_vault(&state, vault_id.as_deref())?;
     let cache = state.graph_cache;
     let dim = |k: &str, default: f64, lo: f64, hi: f64| {
         params
@@ -438,6 +492,11 @@ async fn api_graph(
             .and_then(|v| v.parse::<usize>().ok())
             .unwrap_or(1)
             .min(5);
+        let grace_minutes = params
+            .get("grace")
+            .and_then(|v| v.parse::<u32>().ok())
+            .unwrap_or(10)
+            .min(120);
         crate::graph::ProjectionQuery {
             layers,
             include_ghosts: flag("ghosts", true),
@@ -446,9 +505,10 @@ async fn api_graph(
             local: params.get("local").cloned(),
             depth,
             dir,
+            grace_minutes,
         }
     };
-    tokio::task::spawn_blocking(move || {
+    let (hash, body) = tokio::task::spawn_blocking(move || {
         let v = crate::vault::Vault::open_existing(&root).map_err(ui_err)?;
         let s = crate::store::Store::open_existing(&v).map_err(ui_err)?;
         let notes = s
@@ -476,6 +536,8 @@ async fn api_graph(
                     stale: n.is_stale,
                     ghost: false,
                     tags: n.tags.clone(),
+                    updated_at: Some(n.updated_at),
+                    grace: false,
                     community,
                     community_label,
                 }
@@ -505,6 +567,8 @@ async fn api_graph(
                 stale: false,
                 ghost: true,
                 tags: vec![],
+                updated_at: None,
+                grace: false,
                 community: None,
                 community_label: None,
             });
@@ -524,9 +588,15 @@ async fn api_graph(
         let (specs, edges) = crate::graph::project(&specs, &edges, &query);
         let hash = crate::graph::layered_hash(&specs, &edges)
             ^ (((graph_w as u64) << 32) | (graph_h as u64)).wrapping_mul(0x9e37_79b9_7f4a_7c15);
+        // Unchanged projection: answer 304 before touching the layout cache.
+        if if_none_match.as_deref() == Some(format!("{hash:x}").as_str()) {
+            return Ok::<_, (axum::http::StatusCode, String)>((hash, None));
+        }
         if let Ok(guard) = cache.lock() {
-            if let Some(graph) = guard.get(&hash) {
-                return serde_json::to_value(graph).map_err(ui_err);
+            if let Some(graph) = guard.get(&(vid.clone(), hash)) {
+                return serde_json::to_value(graph)
+                    .map(|v| (hash, Some(v)))
+                    .map_err(ui_err);
             }
         }
         let graph = crate::graph::build_layered_sized(&specs, &edges, graph_w, graph_h);
@@ -534,17 +604,143 @@ async fn api_graph(
             if guard.len() >= 8 {
                 guard.clear();
             }
-            guard.insert(hash, graph.clone());
+            guard.insert((vid.clone(), hash), graph.clone());
         }
-        serde_json::to_value(&graph).map_err(ui_err)
+        serde_json::to_value(&graph)
+            .map(|v| (hash, Some(v)))
+            .map_err(ui_err)
+    })
+    .await
+    .map_err(ui_err)??;
+
+    let etag = format!("\"{:x}\"", hash);
+    let mut out_headers = axum::http::HeaderMap::new();
+    out_headers.insert(
+        axum::http::header::ETAG,
+        axum::http::HeaderValue::from_str(&etag)
+            .map_err(|e| (axum::http::StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?,
+    );
+    out_headers.insert(
+        axum::http::header::CACHE_CONTROL,
+        axum::http::HeaderValue::from_static("no-cache"),
+    );
+    match body {
+        None => Ok((axum::http::StatusCode::NOT_MODIFIED, out_headers).into_response()),
+        Some(v) => Ok((out_headers, axum::Json(v)).into_response()),
+    }
+}
+
+/// Vaults this server exposes, with cheap counts. Unavailable entries are
+/// kept (the switcher shows them disabled with the reason) rather than hidden.
+async fn api_vaults(
+    axum::extract::State(state): axum::extract::State<UiState>,
+) -> Result<axum::Json<serde_json::Value>, (axum::http::StatusCode, String)> {
+    let entries = state.vaults.entries.clone();
+    let primary = state.vaults.primary.clone();
+    tokio::task::spawn_blocking(move || {
+        let mut out = Vec::new();
+        for e in entries {
+            let path = e.path.display().to_string();
+            let row = match crate::vault::Vault::open_existing(&e.path) {
+                Err(err) => serde_json::json!({
+                    "id": e.id, "name": e.name, "path": path,
+                    "available": false, "error": format!("{err:#}"),
+                }),
+                Ok(v) => match crate::store::Store::open_existing(&v) {
+                    Err(err) => serde_json::json!({
+                        "id": e.id, "name": e.name, "path": path,
+                        "available": false, "error": format!("{err:#}"),
+                    }),
+                    Ok(s) => match s.status() {
+                        Err(err) => serde_json::json!({
+                            "id": e.id, "name": e.name, "path": path,
+                            "available": false, "error": format!("{err:#}"),
+                        }),
+                        Ok(st) => {
+                            let val = serde_json::to_value(&st).unwrap_or_default();
+                            serde_json::json!({
+                                "id": e.id, "name": e.name, "path": path,
+                                "notes": val.get("notes").cloned().unwrap_or_default(),
+                                "chunks": val.get("chunks").cloned().unwrap_or_default(),
+                                "available": true,
+                            })
+                        }
+                    },
+                },
+            };
+            out.push(row);
+        }
+        Ok::<_, (axum::http::StatusCode, String)>(serde_json::json!({
+            "primary": primary,
+            "vaults": out,
+        }))
     })
     .await
     .map_err(ui_err)?
     .map(axum::Json)
 }
 
+/// Server-sent events: pushes a `graph` event whenever the store's
+/// `graph_version` changes (any process may be the writer). The UI uses this
+/// instead of polling; the payload is only the version, the client refetches
+/// `/api/graph` with an ETag, so unchanged projections cost a 304.
+async fn api_events(
+    axum::extract::State(state): axum::extract::State<UiState>,
+    axum::extract::Query(params): axum::extract::Query<std::collections::HashMap<String, String>>,
+) -> Result<impl axum::response::IntoResponse, (axum::http::StatusCode, String)> {
+    use tokio_stream::{wrappers::ReceiverStream, StreamExt};
+    let vault_id = params.get("vault").cloned();
+    let (_vid, root) = resolve_vault(&state, vault_id.as_deref())?;
+    // Small channel: the loop only needs one pending event; a full channel
+    // means a slow client and the send will simply be retried next tick.
+    let (tx, rx) = tokio::sync::mpsc::channel::<u64>(4);
+    tokio::spawn(async move {
+        let mut last: Option<u64> = None;
+        loop {
+            let r = root.clone();
+            let v = tokio::task::spawn_blocking(move || -> Option<u64> {
+                let vault = crate::vault::Vault::open_existing(&r).ok()?;
+                let store = crate::store::Store::open_existing(&vault).ok()?;
+                store.graph_version().ok()
+            })
+            .await
+            .ok()
+            .flatten()
+            .unwrap_or(0);
+            if last != Some(v) {
+                last = Some(v);
+                if tx.send(v).await.is_err() {
+                    break; // client disconnected
+                }
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(1000)).await;
+        }
+    });
+    let stream = ReceiverStream::new(rx).map(|v| {
+        Ok::<_, std::convert::Infallible>(
+            axum::response::sse::Event::default()
+                .event("graph")
+                .id(v.to_string())
+                .data(format!("{{\"version\":{v}}}")),
+        )
+    });
+    let boxed: std::pin::Pin<
+        Box<
+            dyn tokio_stream::Stream<
+                    Item = Result<axum::response::sse::Event, std::convert::Infallible>,
+                > + Send,
+        >,
+    > = Box::pin(stream);
+    Ok(axum::response::sse::Sse::new(boxed)
+        .keep_alive(axum::response::sse::KeepAlive::default()))
+}
+
 /// Run the persistent MCP service until Ctrl-C.
-pub async fn serve_http(root: std::path::PathBuf, cfg: &ServeConfig) -> Result<()> {
+pub async fn serve_http(
+    root: std::path::PathBuf,
+    cfg: &ServeConfig,
+    vaults: crate::vaults::VaultSet,
+) -> Result<()> {
     let addr = resolve_bind_addr(cfg)?;
     // Fail fast on a missing/uninitialized vault: before binding or
     // warming the embedding model.
@@ -583,7 +779,7 @@ pub async fn serve_http(root: std::path::PathBuf, cfg: &ServeConfig) -> Result<(
         token: cfg.token.clone(),
     });
     let ui = UiState {
-        root: root.clone(),
+        vaults: Arc::new(vaults.clone()),
         graph_cache: Default::default(),
     };
     let app = axum::Router::new()
@@ -595,7 +791,9 @@ pub async fn serve_http(root: std::path::PathBuf, cfg: &ServeConfig) -> Result<(
         .route("/api/list", axum::routing::get(api_list))
         .route("/api/backlinks", axum::routing::get(api_backlinks))
         .route("/api/audit", axum::routing::get(api_audit))
+        .route("/api/vaults", axum::routing::get(api_vaults))
         .route("/api/graph", axum::routing::get(api_graph))
+        .route("/api/events", axum::routing::get(api_events))
         .route_service("/mcp", service)
         .with_state(ui)
         .layer(axum::middleware::from_fn_with_state(auth, guard_middleware));
@@ -605,6 +803,10 @@ pub async fn serve_http(root: std::path::PathBuf, cfg: &ServeConfig) -> Result<(
     // Always visible: tracing::info below is hidden unless RUST_LOG is set,
     // which leaves the terminal blank and the server looking dead.
     eprintln!("memor serving: UI at http://{addr}/  MCP at http://{addr}/mcp  (Ctrl-C to stop)");
+    for e in &vaults.entries {
+        let mark = if e.id == vaults.primary { "*" } else { " " };
+        eprintln!("  {mark} {}  {}  {}", e.id, e.name, e.path.display());
+    }
     axum::serve(listener, app)
         .with_graceful_shutdown(async {
             let _ = tokio::signal::ctrl_c().await;

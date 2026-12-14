@@ -36,13 +36,28 @@ function Get-FreePort {
     return $freePort
 }
 
+# Live-update checks create notes; run against a throwaway copy so the
+# fixture vault stays pristine.
+$liveVault = Join-Path ([System.IO.Path]::GetTempPath()) ("memor-ui-vault-" + [guid]::NewGuid().ToString("N"))
+Copy-Item -Recurse -Force $vault $liveVault
+$otherVault = Join-Path ([System.IO.Path]::GetTempPath()) ("memor-ui-vault2-" + [guid]::NewGuid().ToString("N"))
+Copy-Item -Recurse -Force $vault $otherVault
+Set-Content -LiteralPath (Join-Path $otherVault "notes\zz-vault-two.md") -Value "# Vault two`n`nsee [[notes/travel/japan.md]]`n" -Encoding utf8
+& $MemorBin --vault $otherVault scan 2>$null | Out-Null
+$registry = Join-Path ([System.IO.Path]::GetTempPath()) ("memor-ui-registry-" + [guid]::NewGuid().ToString("N") + ".json")
+& $MemorBin --registry $registry vaults add $liveVault --name "Alpha" 2>$null | Out-Null
+& $MemorBin --registry $registry vaults add $otherVault --name "Beta" 2>$null | Out-Null
+
 $port = Get-FreePort
 $cdp = Get-FreePort
 $profile = Join-Path ([System.IO.Path]::GetTempPath()) ("memor-ui-" + [guid]::NewGuid().ToString("N"))
 $log = Join-Path ([System.IO.Path]::GetTempPath()) "ui-browser-smoke-server.log"
+$savedMemorVault = $env:MEMOR_VAULT
+Remove-Item Env:MEMOR_VAULT -ErrorAction SilentlyContinue
 $server = Start-Process -FilePath $MemorBin `
-    -ArgumentList "--vault `"$vault`" serve --port $port" `
+    -ArgumentList "--registry `"$registry`" serve --port $port" `
     -RedirectStandardOutput $log -NoNewWindow -PassThru
+if ($null -ne $savedMemorVault) { $env:MEMOR_VAULT = $savedMemorVault }
 $code = 1
 $browser = $null
 try {
@@ -64,13 +79,16 @@ try {
         "--user-data-dir=$profile", "about:blank"
     ) -PassThru
     Start-Sleep -Seconds 2
-    node $driver "http://127.0.0.1:$port/" "http://127.0.0.1:$cdp"
+    node $driver "http://127.0.0.1:$port/" "http://127.0.0.1:$cdp" $MemorBin $liveVault $otherVault
     $code = $LASTEXITCODE
 } finally {
     if ($browser) { taskkill /PID $browser.Id /T /F 2>$null | Out-Null }
     Stop-Process -Id $server.Id -Force -ErrorAction SilentlyContinue
     Start-Sleep -Milliseconds 300
     Remove-Item -Recurse -Force $profile -ErrorAction SilentlyContinue
+    Remove-Item -Recurse -Force $liveVault -ErrorAction SilentlyContinue
+    Remove-Item -Recurse -Force $otherVault -ErrorAction SilentlyContinue
+    Remove-Item -Force $registry -ErrorAction SilentlyContinue
 }
 if ($code -ne 0) { exit 1 }
 Write-Host "UI browser smoke: all green"

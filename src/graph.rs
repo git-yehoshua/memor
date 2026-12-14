@@ -32,6 +32,10 @@ pub struct GraphNode {
     pub in_degree: usize,
     pub out_degree: usize,
     pub degree: usize,
+    /// Note mtime (RFC 3339) for grace-expiry scheduling in the client.
+    pub updated_at: Option<String>,
+    /// True when the node is shown only because of the grace window.
+    pub grace: bool,
     pub community: Option<String>,
     pub community_label: Option<String>,
 }
@@ -62,6 +66,9 @@ pub struct NodeSpec {
     pub stale: bool,
     pub ghost: bool,
     pub tags: Vec<String>,
+    pub updated_at: Option<chrono::DateTime<chrono::Utc>>,
+    /// Set by `project()` when the node is kept only by the grace window.
+    pub grace: bool,
     pub community: Option<String>,
     pub community_label: Option<String>,
 }
@@ -165,6 +172,8 @@ pub fn build(notes: &[Note], links: &[(String, String)]) -> Graph {
             stale: n.is_stale,
             ghost: false,
             tags: n.tags.clone(),
+            updated_at: Some(n.updated_at),
+            grace: false,
             community: None,
             community_label: None,
         })
@@ -882,6 +891,8 @@ pub fn build_layered_sized(nodes: &[NodeSpec], edges: &[EdgeSpec], w: f64, h: f6
             in_degree: indeg[i],
             out_degree: outdeg[i],
             degree: indeg[i] + outdeg[i],
+            updated_at: spec.updated_at.map(|u| u.to_rfc3339()),
+            grace: spec.grace,
             community: spec.community.clone(),
             community_label: spec.community_label.clone(),
         })
@@ -916,6 +927,9 @@ pub struct ProjectionQuery {
     pub local: Option<String>,
     pub depth: usize,
     pub dir: LocalDir,
+    /// When orphans are hidden, keep orphans updated within this many
+    /// minutes (new / just-edited notes light up instead of vanishing).
+    pub grace_minutes: u32,
 }
 
 impl Default for ProjectionQuery {
@@ -928,6 +942,7 @@ impl Default for ProjectionQuery {
             local: None,
             depth: 1,
             dir: LocalDir::Both,
+            grace_minutes: 0,
         }
     }
 }
@@ -978,14 +993,31 @@ pub fn project(
             }
         }
     }
+    let mut graced: HashSet<&str> = HashSet::new();
     if !query.include_orphans {
         let mut deg: HashMap<&str, usize> = HashMap::new();
         for e in &fedges {
             *deg.entry(e.source.as_str()).or_default() += 1;
             *deg.entry(e.target.as_str()).or_default() += 1;
         }
+        let cutoff = if query.grace_minutes > 0 {
+            Some(
+                chrono::Utc::now()
+                    - chrono::Duration::minutes(i64::from(query.grace_minutes.min(120))),
+            )
+        } else {
+            None
+        };
         for nd in nodes {
-            if !nd.ghost && deg.get(nd.id.as_str()).copied().unwrap_or(0) == 0 {
+            if nd.ghost || deg.get(nd.id.as_str()).copied().unwrap_or(0) > 0 {
+                continue;
+            }
+            let recent = cutoff
+                .zip(nd.updated_at)
+                .is_some_and(|(c, u)| u >= c);
+            if recent {
+                graced.insert(nd.id.as_str());
+            } else {
                 keep.remove(nd.id.as_str());
             }
         }
@@ -1051,11 +1083,18 @@ pub fn project(
     }
 
     fedges.retain(|e| keep.contains(e.source.as_str()) && keep.contains(e.target.as_str()));
-    let fnodes = nodes
+    let mut fnodes: Vec<NodeSpec> = nodes
         .iter()
         .filter(|n| keep.contains(n.id.as_str()))
         .cloned()
         .collect();
+    if !graced.is_empty() {
+        for n in &mut fnodes {
+            if graced.contains(n.id.as_str()) {
+                n.grace = true;
+            }
+        }
+    }
     (fnodes, fedges)
 }
 
@@ -1214,6 +1253,8 @@ mod tests {
             stale: false,
             ghost,
             tags: vec![],
+            updated_at: None,
+            grace: false,
             community: None,
             community_label: None,
         }
@@ -1653,6 +1694,36 @@ mod tests {
             }
         }
         assert!(min_d > 10.0, "3D nodes collapsed: {min_d}");
+    }
+
+    #[test]
+    fn project_grace_keeps_only_recent_orphans() {
+        let now = chrono::Utc::now();
+        let mut fresh = spec("fresh", "fresh.md", false);
+        fresh.updated_at = Some(now);
+        let mut stale = spec("stale", "stale.md", false);
+        stale.updated_at = Some(now - chrono::Duration::minutes(30));
+        let nodes = vec![fresh, stale, spec("a", "a.md", false), spec("b", "b.md", false)];
+        let edges = vec![edge("a", "b", "explicit", "link")];
+        let q = ProjectionQuery {
+            include_orphans: false,
+            grace_minutes: 10,
+            ..Default::default()
+        };
+        let (pn, _) = project(&nodes, &edges, &q);
+        let ids: Vec<&str> = pn.iter().map(|n| n.id.as_str()).collect();
+        assert!(ids.contains(&"fresh"), "recent orphan must be kept: {ids:?}");
+        assert!(!ids.contains(&"stale"), "old orphan must be dropped: {ids:?}");
+        assert!(
+            pn.iter().find(|n| n.id == "fresh").unwrap().grace,
+            "kept orphan must be marked grace"
+        );
+        let q0 = ProjectionQuery {
+            include_orphans: false,
+            ..Default::default()
+        };
+        let (pn0, _) = project(&nodes, &edges, &q0);
+        assert_eq!(pn0.len(), 2, "only the linked pair survives without grace");
     }
 
     #[test]

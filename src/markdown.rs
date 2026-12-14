@@ -442,7 +442,9 @@ pub fn find_mentions(text: &str, term: &str) -> Vec<u32> {
     lines
 }
 
-fn contains_mention(hay: &str, needle: &str) -> bool {
+/// True when `needle` occurs in `hay` with non-alphanumeric boundaries.
+/// Both must already be lowercase; `needle` should be whitespace-collapsed.
+pub(crate) fn contains_mention(hay: &str, needle: &str) -> bool {
     let mut from = 0;
     while let Some(pos) = hay[from..].find(needle) {
         let abs = from + pos;

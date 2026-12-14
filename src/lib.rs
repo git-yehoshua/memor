@@ -11,6 +11,7 @@
 pub mod embed;
 pub mod exclude;
 pub mod graph;
+pub mod vaults;
 pub mod markdown;
 pub mod mcp;
 pub mod model;

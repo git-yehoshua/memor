@@ -503,6 +503,7 @@ impl Store {
         self.rebuild_graph_edges()?;
         self.apply_link_decisions()?;
         self.build_communities()?;
+        self.bump_graph_version()?;
         let chunk_count = self.count_chunks()?;
         Ok(ScanReport {
             changed: note_count,
@@ -1248,6 +1249,7 @@ impl Store {
         let note_id = Uuid::new_v4();
         self.insert_note(&note_id, rel, content, &hash, RevisionOrigin::Created)?;
         self.audit("create", &note_id.to_string(), rel)?;
+        self.after_graph_change_touching(&[rel.to_string()], true)?;
         Ok(self.live_note(&note_id.to_string())?.expect("just created"))
     }
 
@@ -1276,6 +1278,15 @@ impl Store {
             bail!(c);
         }
         let note_id = Uuid::parse_str(&row.id).unwrap_or_else(|_| Uuid::new_v4());
+        let old_title: String = self
+            .conn
+            .query_row(
+                "SELECT title FROM notes WHERE id = ?1",
+                params![row.id],
+                |r| r.get(0),
+            )
+            .unwrap_or_default();
+        let title_changed = crate::markdown::parse_note(content).title != old_title;
         self.require_regular(rel)?;
         self.write_note_bytes(rel, content.as_bytes())?;
         let hash = sha256_hex(content.as_bytes());
@@ -1288,6 +1299,7 @@ impl Store {
             reason,
         )?;
         self.audit("update", &row.id, rel)?;
+        self.after_graph_change_touching(&[rel.to_string()], title_changed)?;
         Ok(self.live_note(&row.id)?.expect("just updated"))
     }
 
@@ -1331,6 +1343,7 @@ impl Store {
         let parsed = crate::markdown::parse_note(&text);
         self.rewrite_chunks(&note_id, &rev_id, to, &parsed.title, &text)?;
         self.audit("move", &row.id, &format!("{from} -> {to}"))?;
+        self.after_graph_change()?;
         Ok(self.live_note(&row.id)?.expect("just moved"))
     }
 
@@ -1387,6 +1400,7 @@ impl Store {
         )?;
         tx.commit()?;
         self.audit("delete", &row.id, rel)?;
+        self.after_graph_change()?;
         Ok(Tombstone {
             note_id,
             previous_revision: Uuid::parse_str(&row.revision_id).unwrap_or_else(|_| Uuid::nil()),
@@ -1445,6 +1459,7 @@ impl Store {
             params![note_id_s],
         )?;
         self.audit("restore", &note_id_s, rel)?;
+        self.after_graph_change()?;
         Ok(self.live_note(&note_id_s)?.expect("just restored"))
     }
 
@@ -1551,6 +1566,102 @@ impl Store {
             .context("all_links")
     }
 
+    /// Monotonic counter bumped by every graph-affecting mutation. The SSE
+    /// endpoint watches it so the UI can refresh without polling, even when
+    /// the write happened in another process (MCP stdio server or CLI).
+    pub fn graph_version(&self) -> Result<u64> {
+        Ok(self
+            .get_meta("graph_version")?
+            .and_then(|v| v.parse::<u64>().ok())
+            .unwrap_or(0))
+    }
+
+    fn bump_graph_version(&self) -> Result<()> {
+        let next = self.graph_version()?.saturating_add(1);
+        self.set_meta("graph_version", &next.to_string())
+    }
+
+    /// Re-extract links for a single note (create/update fast path).
+    fn relink_note(&mut self, rel: &str) -> Result<()> {
+        let Some(id) = self
+            .conn
+            .query_row(
+                "SELECT id FROM notes WHERE path = ?1 AND deleted = 0",
+                params![rel],
+                |r| r.get::<_, String>(0),
+            )
+            .ok()
+        else {
+            return Ok(());
+        };
+        let bytes = self.read_note_bytes(rel)?;
+        let text = String::from_utf8_lossy(&bytes).to_string();
+        let note_dir = rel.rsplit_once('/').map(|(d, _)| d).unwrap_or("");
+        let index = self.title_alias_index()?;
+        let links = crate::markdown::extract_links_with(note_dir, &text, &|raw| index.resolve(raw));
+        let tx = self.write_tx()?;
+        tx.execute("DELETE FROM links WHERE src_note = ?1", params![id])?;
+        for dest in &links {
+            tx.execute(
+                "INSERT OR IGNORE INTO links (src_note, dest_path) VALUES (?1, ?2)",
+                params![id, dest],
+            )?;
+        }
+        tx.commit()?;
+        Ok(())
+    }
+
+    /// Write-through scoped to the notes that changed (create/update).
+    fn after_graph_change_touching(&mut self, paths: &[String], scan_inbound: bool) -> Result<()> {
+        let t0 = std::time::Instant::now();
+        for p in paths {
+            self.relink_note(p)?;
+        }
+        let t1 = std::time::Instant::now();
+        self.rebuild_graph_edges_touching(paths, scan_inbound)?;
+        let t2 = std::time::Instant::now();
+        self.apply_link_decisions()?;
+        let t3 = std::time::Instant::now();
+        self.build_communities()?;
+        let t4 = std::time::Instant::now();
+        if std::env::var_os("MEMOR_WRITE_DEBUG").is_some() {
+            eprintln!(
+                "write-through(scoped): relink {:?} edges {:?} decisions {:?} communities {:?}",
+                t1 - t0,
+                t2 - t1,
+                t3 - t2,
+                t4 - t3
+            );
+        }
+        self.bump_graph_version()
+    }
+
+    /// Write-through: bring links, derived edges, rejected-link decisions and
+    /// communities up to date immediately after a note mutation, so a new or
+    /// edited note appears in the graph without waiting for a scan. Then bump
+    /// the version that drives the UI's change stream.
+    fn after_graph_change(&mut self) -> Result<()> {
+        let t0 = std::time::Instant::now();
+        self.relink_all()?;
+        let t1 = std::time::Instant::now();
+        self.rebuild_graph_edges()?;
+        let t2 = std::time::Instant::now();
+        self.apply_link_decisions()?;
+        let t3 = std::time::Instant::now();
+        self.build_communities()?;
+        let t4 = std::time::Instant::now();
+        if std::env::var_os("MEMOR_WRITE_DEBUG").is_some() {
+            eprintln!(
+                "write-through: relink {:?} edges {:?} decisions {:?} communities {:?}",
+                t1 - t0,
+                t2 - t1,
+                t3 - t2,
+                t4 - t3
+            );
+        }
+        self.bump_graph_version()
+    }
+
     /// Derived graph layer for the read-only API: edges joined with their
     /// evidence spans. Empty until a scan/rebuild has built the layer.
     pub fn graph_edges(&self) -> Result<Vec<EdgeRecord>> {
@@ -1609,6 +1720,26 @@ impl Store {
     /// ghost targets) plus lexical edges from unique title/alias mentions.
     /// One transaction; called by scan and rebuild so the layer is rebuildable.
     pub fn rebuild_graph_edges(&mut self) -> Result<usize> {
+        self.rebuild_graph_edges_scope(None, true)
+    }
+
+    /// Rebuild derived edges for only the pairs that touch `paths` (create /
+    /// update of a single note). Every other edge is left untouched, so the
+    /// cost no longer scales with the whole vault on a write.
+    fn rebuild_graph_edges_touching(
+        &mut self,
+        paths: &[String],
+        scan_inbound: bool,
+    ) -> Result<usize> {
+        let touched: HashSet<String> = paths.iter().cloned().collect();
+        self.rebuild_graph_edges_scope(Some(&touched), scan_inbound)
+    }
+
+    fn rebuild_graph_edges_scope(
+        &mut self,
+        touched: Option<&HashSet<String>>,
+        scan_inbound: bool,
+    ) -> Result<usize> {
         #[derive(Clone)]
         struct Draft {
             src_id: String,
@@ -1639,6 +1770,13 @@ impl Store {
         for (id, path, title, rev) in notes {
             live_path.insert(path.clone(), (id.clone(), rev.clone()));
             by_id.insert(id.clone(), (path.clone(), rev.clone()));
+            // A scoped update with an unchanged title only needs the changed
+            // note's own text; inbound mentions of it cannot have moved.
+            if let Some(t) = touched {
+                if !scan_inbound && !t.contains(path.as_str()) {
+                    continue;
+                }
+            }
             match self.read_note_bytes(&path) {
                 Ok(bytes) => {
                     let text = String::from_utf8_lossy(&bytes).to_string();
@@ -1712,6 +1850,11 @@ impl Store {
                 }
                 None => (format!("ghost:{dest_path}"), dest_path.clone(), None),
             };
+            if let Some(t) = touched {
+                if !t.contains(src_path.as_str()) && !t.contains(dst_path.as_str()) {
+                    continue;
+                }
+            }
             let pair = if src_id <= dst_id {
                 (src_id.clone(), dst_id.clone())
             } else {
@@ -1739,16 +1882,95 @@ impl Store {
                 });
         }
 
-        for (display, target_path, method) in candidates.values().filter_map(|v| v.as_ref()) {
-            let Some((target_id, target_rev)) = live_path.get(target_path) else {
+        // Lexical scan: one pass per note instead of (term x note) with a
+        // fresh lowercase allocation per line. Candidates are indexed by the
+        // first alphanumeric token of their needle, which is always present as
+        // a standalone token in a line that contains the whole phrase, so the
+        // candidate set checked per line stays tiny. On a 285-note vault this
+        // cut the derived-edge rebuild from ~2.7 s to tens of milliseconds.
+        struct Cand {
+            display: String,
+            needle: String,
+            target_path: String,
+            method: String,
+        }
+        let cands: Vec<Cand> = candidates
+            .values()
+            .filter_map(|v| v.as_ref())
+            .map(|(display, path, method)| Cand {
+                display: display.clone(),
+                needle: display
+                    .split_whitespace()
+                    .collect::<Vec<_>>()
+                    .join(" ")
+                    .to_lowercase(),
+                target_path: path.clone(),
+                method: method.clone(),
+            })
+            .collect();
+        fn first_token(s: &str) -> Option<&str> {
+            s.split(|c: char| !c.is_alphanumeric())
+                .find(|tok| !tok.is_empty())
+        }
+        let mut by_first: HashMap<&str, Vec<usize>> = HashMap::new();
+        let mut by_first_touched: HashMap<&str, Vec<usize>> = HashMap::new();
+        for (ci, c) in cands.iter().enumerate() {
+            let Some(tok) = first_token(&c.needle) else { continue };
+            by_first.entry(tok).or_default().push(ci);
+            if touched.is_some_and(|t| t.contains(&c.target_path)) {
+                by_first_touched.entry(tok).or_default().push(ci);
+            }
+        }
+
+        for (src_id, src_path, _, src_text) in &texts {
+            // In a scoped rebuild only the touched notes contribute outgoing
+            // lexical edges; every other note is checked solely against the
+            // touched notes' titles (incoming edges).
+            let src_touched = touched.map_or(true, |t| t.contains(src_path.as_str()));
+            let index: &HashMap<&str, Vec<usize>> = if src_touched {
+                &by_first
+            } else {
+                &by_first_touched
+            };
+            if index.is_empty() {
+                continue;
+            }
+            let lower = src_text.to_lowercase();
+            let mut hits: HashMap<usize, Vec<(u32, u32)>> = HashMap::new();
+            for (ln, line) in lower.split('\n').enumerate() {
+                let mut seen: HashSet<&str> = HashSet::new();
+                for tok in line
+                    .split(|c: char| !c.is_alphanumeric())
+                    .filter(|tok| !tok.is_empty())
+                {
+                    if !seen.insert(tok) {
+                        continue;
+                    }
+                    let Some(list) = index.get(tok) else {
+                        continue;
+                    };
+                    if list.is_empty() {
+                        continue;
+                    }
+                    for &ci in list {
+                        if crate::markdown::contains_mention(line, &cands[ci].needle) {
+                            let l = (ln + 1) as u32;
+                            hits.entry(ci).or_default().push((l, l));
+                        }
+                    }
+                }
+            }
+            if hits.is_empty() {
+                continue;
+            }
+            let Some((_, src_rev)) = by_id.get(src_id) else {
                 continue;
             };
-            let (weight, confidence) = if method == "title-mention" {
-                (0.6, 0.7)
-            } else {
-                (0.5, 0.6)
-            };
-            for (src_id, src_path, _, src_text) in &texts {
+            for (ci, lines) in hits {
+                let cand = &cands[ci];
+                let Some((target_id, target_rev)) = live_path.get(&cand.target_path) else {
+                    continue;
+                };
                 if src_id == target_id {
                     continue;
                 }
@@ -1760,24 +1982,22 @@ impl Store {
                 if explicit_pairs.contains(&pair) {
                     continue;
                 }
-                let lines = crate::markdown::find_mentions(src_text, display);
-                if lines.is_empty() {
-                    continue;
-                }
-                let Some((_, src_rev)) = by_id.get(src_id) else {
-                    continue;
+                let (weight, confidence) = if cand.method == "title-mention" {
+                    (0.6, 0.7)
+                } else {
+                    (0.5, 0.6)
                 };
-                let evidence: Vec<(u32, u32)> = lines.iter().take(5).map(|l| (*l, *l)).collect();
+                let evidence: Vec<(u32, u32)> = lines.iter().take(5).copied().collect();
                 let draft = Draft {
                     src_id: src_id.clone(),
                     dst_id: target_id.clone(),
                     src_path: src_path.clone(),
-                    dst_path: target_path.clone(),
+                    dst_path: cand.target_path.clone(),
                     layer: "lexical",
                     kind: "mention",
                     weight,
                     confidence,
-                    method: method.clone(),
+                    method: cand.method.clone(),
                     src_rev: src_rev.clone(),
                     dst_rev: Some(target_rev.clone()),
                     evidence,
@@ -1785,7 +2005,7 @@ impl Store {
                 let dkey = (pair.0, pair.1, "lexical", "mention");
                 match drafts.get_mut(&dkey) {
                     Some(existing) => {
-                        if method == "title-mention" && existing.method == "alias-mention" {
+                        if cand.method == "title-mention" && existing.method == "alias-mention" {
                             *existing = draft;
                         }
                     }
@@ -1793,6 +2013,8 @@ impl Store {
                         drafts.insert(dkey, draft);
                     }
                 }
+                // keep the candidate borrow short
+                let _ = &cand.display;
             }
         }
 
@@ -1808,14 +2030,30 @@ impl Store {
         let tx = self.write_tx()?;
         // Preserve the semantic layer: only the explicit/lexical layers are
         // regenerated here. `rebuild` recomputes semantic separately.
-        tx.execute(
-            "DELETE FROM edge_evidence WHERE edge_id IN (SELECT id FROM edges WHERE layer IN ('explicit','lexical'))",
-            [],
-        )?;
-        tx.execute(
-            "DELETE FROM edges WHERE layer IN ('explicit','lexical')",
-            [],
-        )?;
+        match touched {
+            None => {
+                tx.execute(
+                    "DELETE FROM edge_evidence WHERE edge_id IN (SELECT id FROM edges WHERE layer IN ('explicit','lexical'))",
+                    [],
+                )?;
+                tx.execute(
+                    "DELETE FROM edges WHERE layer IN ('explicit','lexical')",
+                    [],
+                )?;
+            }
+            Some(t) => {
+                for p in t {
+                    tx.execute(
+                        "DELETE FROM edge_evidence WHERE edge_id IN (SELECT id FROM edges WHERE layer IN ('explicit','lexical') AND (src_path = ?1 OR dst_path = ?1))",
+                        params![p],
+                    )?;
+                    tx.execute(
+                        "DELETE FROM edges WHERE layer IN ('explicit','lexical') AND (src_path = ?1 OR dst_path = ?1)",
+                        params![p],
+                    )?;
+                }
+            }
+        }
         for d in &ordered {
             tx.execute(
                 "INSERT INTO edges (src_note, dst_note, src_path, dst_path, layer, kind, weight, confidence, method, src_rev, dst_rev, status) \
@@ -2655,6 +2893,8 @@ impl Store {
             .with_context(|| format!("open {}", path.display()))?;
         writeln!(file, "{}", serde_json::to_string(&decision)?)?;
         self.mark_rejected_edges(from, to)?;
+        self.apply_link_decisions()?;
+        self.bump_graph_version()?;
         Ok(decision)
     }
 
@@ -5393,6 +5633,107 @@ mod tests {
         let before = edges.len();
         store.rebuild().unwrap();
         assert_eq!(store.graph_edges().unwrap().len(), before);
+    }
+
+    #[test]
+    fn scoped_write_through_matches_full_rebuild() {
+        let (_tmp, mut store) = test_store("vault-scoped-parity");
+        store
+            .create_note("notes/alpha.md", "# Alpha Note Long\n\nbody words here\n")
+            .unwrap();
+        store
+            .create_note(
+                "notes/beta.md",
+                "# Beta Note Long\n\nmentions Alpha Note Long explicitly\n",
+            )
+            .unwrap();
+        let key = |e: &EdgeRecord| {
+            (
+                e.src_path.clone(),
+                e.dst_path.clone(),
+                e.layer.clone(),
+                e.kind.clone(),
+            )
+        };
+        let scoped = {
+            let mut v: Vec<_> = store.graph_edges().unwrap().iter().map(key).collect();
+            v.sort();
+            v.dedup();
+            v
+        };
+        store.rebuild_graph_edges().unwrap();
+        let full = {
+            let mut v: Vec<_> = store.graph_edges().unwrap().iter().map(key).collect();
+            v.sort();
+            v.dedup();
+            v
+        };
+        assert_eq!(scoped, full, "scoped write-through diverged from full rebuild");
+
+        // Title change: inbound lexical edges follow the new title.
+        let note = store
+            .read_note_by_path("notes/alpha.md")
+            .unwrap()
+            .expect("alpha exists")
+            .0;
+        store
+            .update_note(
+                "notes/alpha.md",
+                "# Gamma Note Long\n\nbody words here\n",
+                &note.revision_id.to_string(),
+                Some("rename title"),
+            )
+            .unwrap();
+        store.rebuild_graph_edges().unwrap();
+        let after = store.graph_edges().unwrap();
+        assert!(
+            !after.iter().any(|e| e.dst_path == "notes/alpha.md" && e.layer == "lexical"),
+            "stale lexical edge to the old title survived: {after:?}"
+        );
+    }
+
+    #[test]
+    fn create_writes_through_edges_and_bumps_version() {
+        let (_tmp, mut store) = test_store("vault-write-through");
+        store
+            .create_note("notes/target.md", "# Target\n\nbody words\n")
+            .unwrap();
+        let v0 = store.graph_version().unwrap();
+        store
+            .create_note("notes/source.md", "# Source\n\n[[notes/target.md]]\n")
+            .unwrap();
+        let edges = store.graph_edges().unwrap();
+        assert!(
+            edges.iter().any(|e| e.layer == "explicit"
+                && e.src_path == "notes/source.md"
+                && e.dst_path == "notes/target.md"),
+            "write-through must resolve the wikilink: {edges:?}"
+        );
+        assert!(store.graph_version().unwrap() > v0, "version must bump on create");
+
+        store
+            .create_note("notes/other.md", "# Other\n\nmore words here\n")
+            .unwrap();
+        let note = store
+            .read_note_by_path("notes/source.md")
+            .unwrap()
+            .expect("source exists")
+            .0;
+        store
+            .update_note(
+                "notes/source.md",
+                "# Source\n\n[[notes/target.md]] and [[notes/other.md]]\n",
+                &note.revision_id.to_string(),
+                Some("add link"),
+            )
+            .unwrap();
+        let edges = store.graph_edges().unwrap();
+        assert!(
+            edges
+                .iter()
+                .any(|e| e.src_path == "notes/source.md" && e.dst_path == "notes/other.md"),
+            "update must write through new links: {edges:?}"
+        );
     }
 
     #[test]

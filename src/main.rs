@@ -25,12 +25,21 @@ struct Cli {
     #[arg(long, env = "MEMOR_VAULT", global = true)]
     vault: Option<PathBuf>,
 
+    /// Vault registry file (default: user config dir). Env: MEMOR_VAULT_REGISTRY.
+    #[arg(long = "registry", env = "MEMOR_VAULT_REGISTRY", global = true)]
+    registry: Option<PathBuf>,
+
     #[command(subcommand)]
     cmd: Cmd,
 }
 
 #[derive(Subcommand)]
 enum Cmd {
+    /// Manage the vault registry exposed by one `serve` UI.
+    Vaults {
+        #[command(subcommand)]
+        cmd: VaultsCmd,
+    },
     /// Create/open a vault and build the index.
     Init {
         /// Extra exclude patterns (same semantics as .memorignore; in-memory only).
@@ -273,6 +282,21 @@ fn vault_root(cli_vault: Option<PathBuf>) -> Result<PathBuf> {
     Ok(std::env::current_dir()?.join("vault"))
 }
 
+#[derive(Subcommand)]
+enum VaultsCmd {
+    /// List registered vaults.
+    List,
+    /// Register an initialized vault.
+    Add {
+        path: PathBuf,
+        /// Display name (default: folder name).
+        #[arg(long)]
+        name: Option<String>,
+    },
+    /// Remove a vault by id.
+    Remove { id: String },
+}
+
 #[tokio::main]
 async fn main() -> Result<()> {
     tracing_subscriber::fmt()
@@ -281,6 +305,7 @@ async fn main() -> Result<()> {
         .init();
 
     let cli = Cli::parse();
+    let session_vault = cli.vault.is_some();
     let root = vault_root(cli.vault)?;
 
     match cli.cmd {
@@ -369,12 +394,18 @@ async fn main() -> Result<()> {
                         fmt_eta(started, done, total)
                     );
                 }
+                // Fold semantic-edge refresh into embed so callers do not
+                // need a separate `graph build` before new notes join their
+                // semantic clusters.
+                let semantic_edges = s.rebuild_semantic_edges()?;
+                s.build_communities()?;
                 println!(
                     "{}",
                     serde_json::to_string_pretty(&serde_json::json!({
                         "embedded": done,
                         "vectors": s.vec_count()?,
                         "model": e.model_id(),
+                        "semantic_edges": semantic_edges,
                     }))?
                 );
             }
@@ -700,7 +731,66 @@ async fn main() -> Result<()> {
                 allow_remote,
                 read_only,
             };
-            memor::service::serve_http(root, &cfg).await?;
+            let reg_path = memor::vaults::registry_path(cli.registry.as_deref())?;
+            let reg = memor::vaults::load(&reg_path)?;
+            let mut set = memor::vaults::VaultSet::from_registry(&reg);
+            if session_vault {
+                let id = set.ensure(&root);
+                set.primary = id;
+            } else if set.entries.is_empty() {
+                set.ensure(&root);
+            }
+            let primary = set
+                .primary_entry()
+                .map(|e| e.path.clone())
+                .unwrap_or_else(|| root.clone());
+            memor::service::serve_http(primary, &cfg, set).await?;
+        }
+        Cmd::Vaults { cmd } => {
+            let path = memor::vaults::registry_path(cli.registry.as_deref())?;
+            let mut reg = memor::vaults::load(&path)?;
+            match cmd {
+                VaultsCmd::List => {
+                    let vaults: Vec<serde_json::Value> = reg
+                        .vaults
+                        .iter()
+                        .map(|e| {
+                            serde_json::json!({
+                                "id": e.id,
+                                "name": e.name,
+                                "path": e.path.display().to_string(),
+                                "available": memor::vaults::available(&e.path),
+                            })
+                        })
+                        .collect();
+                    println!(
+                        "{}",
+                        serde_json::to_string_pretty(&serde_json::json!({
+                            "registry": path.display().to_string(),
+                            "primary": reg.primary,
+                            "vaults": vaults,
+                        }))?
+                    );
+                }
+                VaultsCmd::Add { path: vpath, name } => {
+                    if !memor::vaults::available(&vpath) {
+                        anyhow::bail!(
+                            "not an initialized vault (no .memor/memor.db): {}",
+                            vpath.display()
+                        );
+                    }
+                    let id = memor::vaults::add(&mut reg, &vpath, name.as_deref())?;
+                    memor::vaults::save(&path, &reg)?;
+                    println!("registered {id} -> {}", vpath.display());
+                }
+                VaultsCmd::Remove { id } => {
+                    if !memor::vaults::remove(&mut reg, &id) {
+                        anyhow::bail!("no vault with id {id}");
+                    }
+                    memor::vaults::save(&path, &reg)?;
+                    println!("removed {id}");
+                }
+            }
         }
     }
     Ok(())

@@ -3,9 +3,13 @@
 //   node ui-browser-smoke.mjs <appUrl> <cdpUrl>
 // Exits non-zero on any failed check.
 import process from "node:process";
+import { execFileSync } from "node:child_process";
 
 const APP = process.argv[2];
 const CDP = process.argv[3] || "http://127.0.0.1:9333";
+const MEMOR_BIN = process.argv[4] || "";
+const LIVE_VAULT = process.argv[5] || "";
+const OTHER_VAULT = process.argv[6] || "";
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const fails = [];
 function check(name, cond, detail = "") {
@@ -131,6 +135,70 @@ async function main() {
 
   const esc = await evalJs("(()=>{document.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true}));return document.getElementById('drawer').classList.contains('open')})()");
   check("Escape closes drawer", esc === false, String(esc));
+
+
+  // ---- live arrival: write a note, expect a delta-merged node + branch ----
+  if (MEMOR_BIN && LIVE_VAULT) {
+    const beforeBox = await evalJs("document.getElementById('graphSvg').getAttribute('viewBox')");
+    const create = (path, content) => {
+      try {
+        execFileSync(MEMOR_BIN, ["--vault", LIVE_VAULT, "create", path, "--content", content], { stdio: "ignore" });
+        return true;
+      } catch { return false; }
+    };
+    const ok1 = create("notes/zz-live-smoke.md", "# Live smoke\n\nsee [[notes/travel/japan.md]]\n");
+    let arrived = false;
+    for (let i = 0; i < 40 && !arrived; i++) {
+      await sleep(250);
+      arrived = await evalJs("document.querySelectorAll('.gnode.is-new').length > 0");
+    }
+    const afterBox = await evalJs("document.getElementById('graphSvg').getAttribute('viewBox')");
+    const branch = await evalJs("document.querySelectorAll('.gedge.is-new').length");
+    const fx = await evalJs("({glow:document.querySelectorAll('.gnode.is-new .glow').length,ring:document.querySelectorAll('.gnode.is-new .glow-ring').length,fireflies:document.querySelectorAll('.newfx .firefly').length})");
+    check("new note arrives live", ok1 && arrived, "created=" + ok1 + " arrived=" + arrived);
+    check("arrival effects are present", fx.glow > 0 && fx.ring > 0, JSON.stringify(fx));
+    check("arrival keeps the camera", beforeBox === afterBox, beforeBox + " :: " + afterBox);
+    check("branch grows to the new node", branch > 0, String(branch));
+
+    const ok2 = create("notes/zz-grace-smoke.md", "# Grace smoke\n\nno links here at all\n");
+    let graced = false;
+    for (let i = 0; i < 40 && !graced; i++) {
+      await sleep(250);
+      graced = await evalJs("document.querySelectorAll('.gnode.grace').length > 0");
+    }
+    check("unlinked new note shows during grace", ok2 && graced, "created=" + ok2 + " graced=" + graced);
+  }
+
+  // ---- vault switcher: two registered vaults, switch changes the data ----
+  const vs = await evalJs("({items:document.querySelectorAll('#vaultMenu .vm-item').length,disabled:document.getElementById('vaultSwitch').disabled,name:document.querySelector('#vaultSwitch .vs-name').textContent})");
+  check("vault switcher lists every vault", vs.items === 2 && vs.disabled === false, JSON.stringify(vs));
+  const beforeNotes = await evalJs("document.getElementById('sideStatus').textContent");
+  const switched = await evalJs("(()=>{const items=[...document.querySelectorAll('#vaultMenu .vm-item')];const other=items.find(b=>!b.classList.contains('active'));if(!other)return null;other.click();return true})()");
+  await sleep(2000);
+  const afterSwitch = await evalJs("({status:document.getElementById('sideStatus').textContent,url:location.search,title:document.querySelector('#graphHead h2').textContent})");
+  check("switching vaults reloads the data", switched === true && afterSwitch.status !== beforeNotes, beforeNotes + " :: " + JSON.stringify(afterSwitch));
+  check("switched vault is in the URL", afterSwitch.url.includes("vault="), afterSwitch.url);
+
+  // ---- live arrival in the NON-primary vault (the switcher path) ----
+  if (OTHER_VAULT) {
+    const betaBefore = await evalJs("document.querySelectorAll('.gnode').length");
+    let created = false;
+    try {
+      execFileSync(MEMOR_BIN, ["--vault", OTHER_VAULT, "create", "notes/zz-vault-two-live.md", "--content", "# Vault two live\n\nsee [[notes/travel/japan.md]]\n"], { stdio: "ignore" });
+      created = true;
+    } catch {}
+    let arrived2 = false;
+    for (let i = 0; i < 40 && !arrived2; i++) {
+      await sleep(250);
+      arrived2 = await evalJs("document.querySelectorAll('.gnode.is-new').length > 0");
+    }
+    const betaAfter = await evalJs("document.querySelectorAll('.gnode').length");
+    check("arrival works in the selected non-primary vault", created && arrived2 && betaAfter > betaBefore, "created=" + created + " arrived=" + arrived2 + " " + betaBefore + "->" + betaAfter);
+  }
+
+  // ---- single-vault registry: the switcher hides itself ----
+  const single = await evalJs("(()=>{const saved=state.vaults;state.vaults={primary:'only',vaults:[{id:'only',name:'Only',notes:1,available:true}]};renderVaultSwitcher();const b=document.getElementById('vaultSwitch');const m=document.getElementById('vaultMenu');const out={disabled:b.disabled,hidden:m.hidden,chev:!!b.querySelector('.vs-chev')};state.vaults=saved;renderVaultSwitcher();return out;})()");
+  check("single vault hides the switcher", single.disabled === true && single.hidden === true && single.chev === false, JSON.stringify(single));
 
   check("no browser console errors", errors.length === 0, JSON.stringify(errors));
   ws.close();

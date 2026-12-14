@@ -1,0 +1,33 @@
+# AGENTS.md
+
+## Memor is mandatory, not opt-in
+
+This project's decisions, retros, and plans live in the configured Memor vault
+(MCP server `memor_*`), not only in git or in this file. Use it on every
+substantive task, without being asked:
+
+1. **Start** — call `memor_get_context` with the task topic (or `memor_search`
+   + `memor_get_backlinks` fan-out). State the prior decisions you found
+   *before* proposing options or writing code.
+2. **Before designing** — search the vault for an existing decision on the same
+   subject. A recorded constraint wins over fresh analysis; if you disagree
+   with it, say so explicitly and cite both notes.
+3. **During** — at every phase boundary, checkpoint a dated note
+   (`memor_create_note` / `memor_update_note`): date + reason header,
+   `[[wikilinks]]` to companions, Initial recommendations last.
+4. **End** — finalize the session note, verify with `memor_search` +
+   `memor_get_backlinks`, and report the note path unprompted.
+
+Do not wait for the user to say "memorize". If a decision was made, it is
+expected to be in the vault by the time you answer.
+
+Standing rules of record: `notes/2026-12-03-memor-standing-rules.md`
+(session ritual is rule 5).
+
+## Repo-specific gates
+
+- Never judge UI screenshots from a running `serve` without confirming the
+  installed binary is newer than the code under test; restart `serve` and
+  hard-refresh first.
+- `cargo test` and `eval/ui-browser-smoke.ps1` must be green before claiming a
+  UI change is done.
