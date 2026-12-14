@@ -106,8 +106,10 @@ async function main() {
   check("3D toggle orbits nodes", threeWasOn === "true" && threeA !== threeB && threeA !== "", String(threeWasOn) + " :: " + threeA + " :: " + threeB);
   await evalJs("(()=>{const b=document.getElementById('threeBtn');if(b)b.click();return true})()");
   await sleep(400);
-  const layerToggle = await evalJs("(()=>{const b=document.querySelector('[data-layer=\"semantic\"]');if(!b)return null;const before=b.getAttribute('aria-pressed');b.click();return before+'->'+b.getAttribute('aria-pressed');})()");
+  const layerToggle = await evalJs("(()=>{const b=document.querySelector('button[data-layer=\"semantic\"]');if(!b)return null;const before=b.getAttribute('aria-pressed');b.click();return before+'->'+b.getAttribute('aria-pressed');})()");
   check("semantic layer toggles", typeof layerToggle === "string" && layerToggle.includes("->") && layerToggle !== "true->true", String(layerToggle));
+  const layersPop = await evalJs("(()=>{const b=document.getElementById('layersBtn');if(!b)return false;b.click();const p=document.getElementById('layersPop');const opened=p&&!p.hidden;b.click();return opened&&p.hidden})()");
+  check("layers popover toggles", layersPop === true, String(layersPop));
 
   const orphan = await evalJs("(()=>{const b=[...document.querySelectorAll('.filter')].find(x=>x.dataset.f==='orphan');if(!b)return null;b.click();const on={active:!!document.querySelector('.filter[data-f=\"orphan\"].active'),flt:document.querySelectorAll('.gnode.flt').length,dim:document.querySelectorAll('.gnode.dim').length,nodes:document.querySelectorAll('.gnode').length};b.click();return on})()");
   check("orphan filter classifies nodes", orphan && orphan.active && orphan.nodes > 0 && orphan.flt + orphan.dim === orphan.nodes, JSON.stringify(orphan));
@@ -135,6 +137,13 @@ async function main() {
 
   const esc = await evalJs("(()=>{document.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true}));return document.getElementById('drawer').classList.contains('open')})()");
   check("Escape closes drawer", esc === false, String(esc));
+
+  const palette = await evalJs("(()=>{document.getElementById('paletteBtn').click();return {open:!document.getElementById('paletteBackdrop').hidden,groups:document.querySelectorAll('#dropdown .palette-group-label').length,recent:document.querySelectorAll('#dropdown .dd-item').length,focus:document.activeElement.id}})()");
+  check("palette opens with recency items", palette.open && palette.focus === "q" && palette.recent > 0, JSON.stringify(palette));
+  await evalJs("(()=>{document.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true}));return true})()");
+  await sleep(200);
+  const paletteClosed = await evalJs("document.getElementById('paletteBackdrop').hidden");
+  check("Escape closes palette", paletteClosed === true, String(paletteClosed));
 
 
   // ---- live arrival: write a note, expect a delta-merged node + branch ----
@@ -172,12 +181,17 @@ async function main() {
   // ---- vault switcher: two registered vaults, switch changes the data ----
   const vs = await evalJs("({items:document.querySelectorAll('#vaultMenu .vm-item').length,disabled:document.getElementById('vaultSwitch').disabled,name:document.querySelector('#vaultSwitch .vs-name').textContent})");
   check("vault switcher lists every vault", vs.items === 2 && vs.disabled === false, JSON.stringify(vs));
+  const brand = await evalJs("document.querySelector('.app-name')?.textContent");
+  check("sidebar shows app name", brand === "memor", String(brand));
+  const pop = await evalJs("(()=>{const b=document.getElementById('vaultSwitch');b.click();const m=document.getElementById('vaultMenu');const r=m.getBoundingClientRect();return {hidden:m.hidden,right:r.right,left:r.left,inner:innerWidth}})()");
+  check("vault popover fits viewport", pop.hidden === false && pop.left >= 0 && pop.right <= pop.inner, JSON.stringify(pop));
   const beforeNotes = await evalJs("document.getElementById('sideStatus').textContent");
   const switched = await evalJs("(()=>{const items=[...document.querySelectorAll('#vaultMenu .vm-item')];const other=items.find(b=>!b.classList.contains('active'));if(!other)return null;other.click();return true})()");
   await sleep(2000);
-  const afterSwitch = await evalJs("({status:document.getElementById('sideStatus').textContent,url:location.search,title:document.querySelector('#graphHead h2').textContent})");
+  const afterSwitch = await evalJs("({status:document.getElementById('sideStatus').textContent,url:location.search,title:document.querySelector('#graphHead').textContent,noSearchTrigger:!document.getElementById('searchTrigger')})");
   check("switching vaults reloads the data", switched === true && afterSwitch.status !== beforeNotes, beforeNotes + " :: " + JSON.stringify(afterSwitch));
   check("switched vault is in the URL", afterSwitch.url.includes("vault="), afterSwitch.url);
+  check("no topbar search trigger", afterSwitch.noSearchTrigger === true, JSON.stringify(afterSwitch));
 
   // ---- live arrival in the NON-primary vault (the switcher path) ----
   if (OTHER_VAULT) {
