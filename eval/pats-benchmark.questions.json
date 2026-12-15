@@ -1,0 +1,282 @@
+[
+  {
+    "id": "mh-01",
+    "category": "multi-hop",
+    "question": "What does D-127 define for pack configuration, and which later decision note supersedes its chaining rules?",
+    "expected_paths": [
+      "bnpi-pats-api/docs/superpowers/context/2026-12-11-pats-pack-definition-design.md",
+      "bnpi-pats-api/docs/superpowers/context/2026-12-14-pack-types-per-step-capacity.md"
+    ],
+    "answerable": true
+  },
+  {
+    "id": "mh-02",
+    "category": "multi-hop",
+    "question": "How do reusable per-step pack types change what the Batches section must show for each model and process?",
+    "expected_paths": [
+      "bnpi-pats-api/docs/superpowers/context/2026-12-14-pack-types-per-step-capacity.md",
+      "bnpi-pats-app/docs/architecture/2026-12-14-batches-section-collapsible-breakdown-design.md"
+    ],
+    "answerable": true
+  },
+  {
+    "id": "mh-03",
+    "category": "multi-hop",
+    "question": "In the Main Assembly pack output design, how do production-batch complete sets relate to the configured Main step pack capacity?",
+    "expected_paths": [
+      "bnpi-pats-app/docs/chats/2026-12-15-main-pack-output-design.md",
+      "bnpi-pats-api/docs/superpowers/context/2026-12-14-pack-types-per-step-capacity.md"
+    ],
+    "answerable": true
+  },
+  {
+    "id": "mh-04",
+    "category": "multi-hop",
+    "question": "Which packs-on-the-floor items were deferred by the pack definition design, and what are the next slice goals in the 2026-12-14 handoff?",
+    "expected_paths": [
+      "bnpi-pats-api/docs/superpowers/context/2026-12-11-pats-pack-definition-design.md",
+      "bnpi-pats-app/docs/chats/2026-12-14-pack-floor-handoff.md"
+    ],
+    "answerable": true
+  },
+  {
+    "id": "mh-05",
+    "category": "multi-hop",
+    "question": "How does the 2026-12-15 pack configuration note separate planning-level rules from floor execution, and how does that affect the packs-on-the-floor slice?",
+    "expected_paths": [
+      "bnpi-pats-app/docs/chats/2026-12-15-pack-config-planning-vs-floor.md",
+      "bnpi-pats-app/docs/chats/2026-12-14-pack-floor-handoff.md"
+    ],
+    "answerable": true
+  },
+  {
+    "id": "mh-06",
+    "category": "multi-hop",
+    "question": "What is the assembly set requirement's set/readiness rule, and how did the D-063 correction redirect the D-062 design chain?",
+    "expected_paths": [
+      "bnpi-pats-api/docs/superpowers/context/2026-10-16-assembly-set-requirement-context.md",
+      "bnpi-pats-api/docs/superpowers/chains/2026-10-16-assembly-set-requirement-chain.md"
+    ],
+    "answerable": true
+  },
+  {
+    "id": "mh-07",
+    "category": "multi-hop",
+    "question": "What must happen before schema or route work in the assembly set requirement plan, and what implementation status does its context document state?",
+    "expected_paths": [
+      "bnpi-pats-api/docs/superpowers/plans/2026-10-16-assembly-set-requirement-plan.md",
+      "bnpi-pats-api/docs/superpowers/context/2026-10-16-assembly-set-requirement-context.md"
+    ],
+    "answerable": true
+  },
+  {
+    "id": "mh-08",
+    "category": "multi-hop",
+    "question": "What did D-074 replace in D-073, and what four outcomes does the shared batch pool print-claim implementation plan target?",
+    "expected_paths": [
+      "bnpi-pats-api/docs/superpowers/plans/2026-10-22-shared-batch-pool-vs-route-start-allocation.md",
+      "bnpi-pats-api/docs/superpowers/plans/2026-10-22-shared-batch-pool-print-claim-implementation-plan.md"
+    ],
+    "answerable": true
+  },
+  {
+    "id": "mh-09",
+    "category": "multi-hop",
+    "question": "What root cause does the D-091 line operating scope plan identify, and where is the D-091 source decision recorded?",
+    "expected_paths": [
+      "bnpi-pats-api/docs/superpowers/plans/2026-10-29-line-operating-scope-plan.md",
+      "bnpi-pats-api/docs/decisions/2026-07-14-pats-api-design-decision-register.md"
+    ],
+    "answerable": true
+  },
+  {
+    "id": "mh-10",
+    "category": "multi-hop",
+    "question": "What does D-114 assembly consumption link into a finished pack, and what does D-115 change about Staging minting finished packs?",
+    "expected_paths": [
+      "bnpi-pats-api/docs/superpowers/plans/2026-11-17-pats-assembly-consumption-plan.md",
+      "bnpi-pats-api/docs/superpowers/plans/2026-11-19-pats-staging-create-output-plan.md"
+    ],
+    "answerable": true
+  },
+  {
+    "id": "mh-11",
+    "category": "multi-hop",
+    "question": "How does D-116 count qualified output in complete sets, and how does D-117 build finished packs atomically?",
+    "expected_paths": [
+      "bnpi-pats-api/docs/superpowers/plans/2026-11-20-pats-staging-complete-sets-plan.md",
+      "bnpi-pats-api/docs/superpowers/plans/2026-11-26-pats-staging-atomic-build-plan.md"
+    ],
+    "answerable": true
+  },
+  {
+    "id": "mh-12",
+    "category": "multi-hop",
+    "question": "Which processes does D-121's staged-output shared pool restrict itself to, and how does that pool relate to D-115's Staging output?",
+    "expected_paths": [
+      "bnpi-pats-api/docs/superpowers/plans/2026-11-27-pats-shared-pool-custody-plan.md",
+      "bnpi-pats-api/docs/superpowers/plans/2026-11-19-pats-staging-create-output-plan.md"
+    ],
+    "answerable": true
+  },
+  {
+    "id": "mh-13",
+    "category": "multi-hop",
+    "question": "What two independent QC access facts does the QC authority/users plan separate, and what proposed QC fail-flow capabilities does its plan cover?",
+    "expected_paths": [
+      "bnpi-pats-api/docs/superpowers/plans/2026-10-27-qc-authority-and-users-ui-plan.md",
+      "bnpi-pats-api/docs/superpowers/plans/2026-10-27-qc-fail-flow-plan.md"
+    ],
+    "answerable": true
+  },
+  {
+    "id": "mh-14",
+    "category": "multi-hop",
+    "question": "Where do the QC ticket series number and count come from, and what QC queue problem did the row provenance label solve?",
+    "expected_paths": [
+      "bnpi-pats-api/docs/decisions/2026-12-10-qc-ticket-series.md",
+      "bnpi-pats-api/docs/decisions/2026-12-09-qc-row-provenance-label.md"
+    ],
+    "answerable": true
+  },
+  {
+    "id": "mh-15",
+    "category": "multi-hop",
+    "question": "What target and status does the R1 thermal label printing architecture proposal state, and what objective does the 4x3 canonical bitmap plan set?",
+    "expected_paths": [
+      "bnpi-pats-api/docs/QR/BNPI_PATS_LABEL_PRINTING_ARCHITECTURE_AND_AGENT_GUIDE_R1.md",
+      "bnpi-pats-api/docs/superpowers/plans/2026-11-11-pats-label-bitmap-print-plan.md"
+    ],
+    "answerable": true
+  },
+  {
+    "id": "mh-16",
+    "category": "multi-hop",
+    "question": "How does the issuance label face spec define the QR payload and physical label stock, and what does the 4x3 bitmap plan make canonical?",
+    "expected_paths": [
+      "bnpi-pats-app/docs/architecture/2026-10-08-issuance-label-face-spec.md",
+      "bnpi-pats-api/docs/superpowers/plans/2026-11-11-pats-label-bitmap-print-plan.md"
+    ],
+    "answerable": true
+  },
+  {
+    "id": "mh-17",
+    "category": "multi-hop",
+    "question": "What finished-goods layer does the finished routing plan add, and what two-level routing direction does the product routing context record?",
+    "expected_paths": [
+      "bnpi-pats-api/docs/superpowers/plans/2026-11-06-pats-finished-routing-plan.md",
+      "bnpi-pats-api/docs/superpowers/context/2026-11-06-pats-product-routing-context.md"
+    ],
+    "answerable": true
+  },
+  {
+    "id": "mh-18",
+    "category": "multi-hop",
+    "question": "What did the inventory movement on receipt plan change about release and issuance, and what did the auto-release on QC pass plan implement for pre-route packs?",
+    "expected_paths": [
+      "bnpi-pats-api/docs/superpowers/plans/2026-11-04-pats-inventory-movement-on-receipt-plan.md",
+      "bnpi-pats-api/docs/superpowers/plans/2026-11-04-pats-auto-release-on-qc-pass-plan.md"
+    ],
+    "answerable": true
+  },
+  {
+    "id": "mh-19",
+    "category": "multi-hop",
+    "question": "How does the print-gated QC demand plan define QC Pending and line allocation, and what did D-074 replace in that allocation?",
+    "expected_paths": [
+      "bnpi-pats-api/docs/superpowers/plans/2026-10-22-print-gated-qc-and-line-allocation-plan.md",
+      "bnpi-pats-api/docs/superpowers/plans/2026-10-22-shared-batch-pool-vs-route-start-allocation.md"
+    ],
+    "answerable": true
+  },
+  {
+    "id": "mh-20",
+    "category": "multi-hop",
+    "question": "What event name must the floor invalidation stream emit and why did the app hear nothing, and what SSE fix scope does the floor realtime SSE plan cover?",
+    "expected_paths": [
+      "bnpi-pats-api/docs/floor-org/2026-11-10-floor-invalidation-named-event-contract.md",
+      "bnpi-pats-api/docs/superpowers/plans/2026-11-04-pats-floor-realtime-sse-fix-plan.md"
+    ],
+    "answerable": true
+  },
+  {
+    "id": "sh-01",
+    "category": "single-hop",
+    "question": "What status and date does the Pack Definition final project-level design carry, and which decision record does it name?",
+    "expected_paths": [
+      "bnpi-pats-api/docs/superpowers/context/2026-12-11-pats-pack-definition-design.md"
+    ],
+    "answerable": true
+  },
+  {
+    "id": "sh-02",
+    "category": "single-hop",
+    "question": "What status does the Shared Batch Pool versus Route-Start Allocation report carry and which decision does it record?",
+    "expected_paths": [
+      "bnpi-pats-api/docs/superpowers/plans/2026-10-22-shared-batch-pool-vs-route-start-allocation.md"
+    ],
+    "answerable": true
+  },
+  {
+    "id": "sh-03",
+    "category": "single-hop",
+    "question": "What status does the QC ticket series note carry and which endpoints does it scope?",
+    "expected_paths": [
+      "bnpi-pats-api/docs/decisions/2026-12-10-qc-ticket-series.md"
+    ],
+    "answerable": true
+  },
+  {
+    "id": "sh-04",
+    "category": "single-hop",
+    "question": "What status and objective does the 4x3 Label Print as Canonical Bitmap implementation plan state?",
+    "expected_paths": [
+      "bnpi-pats-api/docs/superpowers/plans/2026-11-11-pats-label-bitmap-print-plan.md"
+    ],
+    "answerable": true
+  },
+  {
+    "id": "sh-05",
+    "category": "single-hop",
+    "question": "Why does the 2026-12-15 pack configuration planning-vs-floor note exist and what does its planning-level section say about later steps reusing a pack?",
+    "expected_paths": [
+      "bnpi-pats-app/docs/chats/2026-12-15-pack-config-planning-vs-floor.md"
+    ],
+    "answerable": true
+  },
+  {
+    "id": "uq-01",
+    "category": "unanswerable",
+    "question": "What is the serial number of the HPRT Glory-L printer installed in the Cavite plant?",
+    "expected_paths": [],
+    "answerable": false
+  },
+  {
+    "id": "uq-02",
+    "category": "unanswerable",
+    "question": "What is the birthday of the PATS PRD document owner?",
+    "expected_paths": [],
+    "answerable": false
+  },
+  {
+    "id": "uq-03",
+    "category": "unanswerable",
+    "question": "Which courier company delivers finished goods to the Manila warehouse during rainy season?",
+    "expected_paths": [],
+    "answerable": false
+  },
+  {
+    "id": "uq-04",
+    "category": "unanswerable",
+    "question": "What is the phone number of the line leader for the B251 project?",
+    "expected_paths": [],
+    "answerable": false
+  },
+  {
+    "id": "uq-05",
+    "category": "unanswerable",
+    "question": "What is the hourly wage of QC operators at the San Pedro site?",
+    "expected_paths": [],
+    "answerable": false
+  }
+]

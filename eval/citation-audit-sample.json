@@ -1,0 +1,591 @@
+{
+  "vault": "C:\\Users\\Admin\\Documents\\Projects\\BANDAI PATS\\Bandai-Bnpi-Pats",
+  "date": "2026-12-15",
+  "method": "deterministic sample seed 20261215; checks that the cited evidence line contains the target filename (basename tier) or a D-NNN id (decision-id tier)",
+  "review": "agent-reviewed 2026-12-15; owner confirmation pending",
+  "summary": {
+    "basename-citation": {
+      "population": 365,
+      "sample_size": 30,
+      "reference_present": 30
+    },
+    "decision-id-citation": {
+      "population": 94,
+      "sample_size": 20,
+      "reference_present": 20
+    }
+  },
+  "sample": [
+    {
+      "edge_id": 3271,
+      "method": "basename-citation",
+      "source": "bnpi-pats-api/AGENTS.md",
+      "target": "bnpi-pats-api/docs/superpowers/chains/2026-07-15-pats-api-schema-normalization-revision-chain.md",
+      "lines": [
+        70
+      ],
+      "evidence": "- Active schema-normalization revision: `docs/superpowers/chains/2026-07-15-pats-api-schema-normalization-revision-chain.md`",
+      "reference_present": true
+    },
+    {
+      "edge_id": 3281,
+      "method": "basename-citation",
+      "source": "bnpi-pats-api/AGENTS.md",
+      "target": "bnpi-pats-api/docs/superpowers/prompts/2026-07-14-pats-api-design-handover.md",
+      "lines": [
+        65
+      ],
+      "evidence": "- Handover prompt: `docs/superpowers/prompts/2026-07-14-pats-api-design-handover.md`",
+      "reference_present": true
+    },
+    {
+      "edge_id": 3297,
+      "method": "basename-citation",
+      "source": "bnpi-pats-api/docs/api/2026-07-14-pats-api-contract-and-endpoint-catalog.md",
+      "target": "bnpi-pats-api/docs/superpowers/plans/2026-10-22-shared-batch-pool-print-claim-implementation-plan.md",
+      "lines": [
+        1176
+      ],
+      "evidence": "`docs/superpowers/plans/2026-10-22-shared-batch-pool-print-claim-implementation-plan.md`.",
+      "reference_present": true
+    },
+    {
+      "edge_id": 3305,
+      "method": "basename-citation",
+      "source": "bnpi-pats-api/docs/api/2026-07-14-pats-api-contract-and-endpoint-catalog.md",
+      "target": "bnpi-pats-api/docs/superpowers/plans/2026-11-04-pats-auto-release-on-qc-pass-plan.md",
+      "lines": [
+        1695
+      ],
+      "evidence": "Plan: `docs/superpowers/plans/2026-11-04-pats-auto-release-on-qc-pass-plan.md`.",
+      "reference_present": true
+    },
+    {
+      "edge_id": 3311,
+      "method": "basename-citation",
+      "source": "bnpi-pats-api/docs/api/2026-07-14-pats-api-contract-and-endpoint-catalog.md",
+      "target": "bnpi-pats-api/docs/superpowers/plans/2026-12-11-pats-pack-type-step-config-plan.md",
+      "lines": [
+        2206
+      ],
+      "evidence": "Decision entry: D-125 in `docs/decisions/2026-07-14-pats-api-design-decision-register.md`; contract frozen in `docs/superpowers/plans/2026-12-11-pats-pack-type-step-config-plan.md` \u00a74 after the v1.2.1 standards/principle/checklist + catalog",
+      "reference_present": true
+    },
+    {
+      "edge_id": 3322,
+      "method": "basename-citation",
+      "source": "bnpi-pats-api/docs/data/2026-07-14-pats-api-normalized-schema-design.md",
+      "target": "bnpi-pats-api/docs/superpowers/chains/2026-07-15-pats-api-single-operational-context-revision-chain.md",
+      "lines": [
+        13
+      ],
+      "evidence": "- `docs/superpowers/chains/2026-07-15-pats-api-single-operational-context-revision-chain.md`",
+      "reference_present": true
+    },
+    {
+      "edge_id": 3330,
+      "method": "basename-citation",
+      "source": "bnpi-pats-api/docs/decisions/2026-07-14-pats-api-design-decision-register.md",
+      "target": "bnpi-pats-api/docs/superpowers/context/2026-12-11-pats-pack-definition-design.md",
+      "lines": [
+        3770
+      ],
+      "evidence": "- **Design note:** `docs/superpowers/context/2026-12-11-pats-pack-definition-design.md` (terms, schema, worked example 1,000 / 200\u00d74 / 5-per-carton, rules, UI, deferred list).",
+      "reference_present": true
+    },
+    {
+      "edge_id": 3383,
+      "method": "basename-citation",
+      "source": "bnpi-pats-api/docs/superpowers/chains/2026-07-14-pats-api-design-chain.md",
+      "target": "bnpi-pats-api/docs/superpowers/chains/2026-07-14-pats-api-design-pass-03-data-model.md",
+      "lines": [
+        89
+      ],
+      "evidence": "- `2026-07-14-pats-api-design-pass-03-data-model.md`",
+      "reference_present": true
+    },
+    {
+      "edge_id": 3402,
+      "method": "basename-citation",
+      "source": "bnpi-pats-api/docs/superpowers/chains/2026-07-14-pats-api-schema-normalization-pass-03.md",
+      "target": "bnpi-pats-api/docs/data/2026-07-14-pats-api-normalized-schema-design.md",
+      "lines": [
+        11
+      ],
+      "evidence": "Extended `docs/data/2026-07-14-pats-api-normalized-schema-design.md` with:",
+      "reference_present": true
+    },
+    {
+      "edge_id": 3410,
+      "method": "basename-citation",
+      "source": "bnpi-pats-api/docs/superpowers/chains/2026-07-15-pats-api-client-evidence-reconciliation-chain.md",
+      "target": "bnpi-pats-api/docs/superpowers/prompts/2026-07-15-pats-api-client-evidence-pass-01-authority.md",
+      "lines": [
+        53
+      ],
+      "evidence": "- Pass 1: `docs/superpowers/prompts/2026-07-15-pats-api-client-evidence-pass-01-authority.md`",
+      "reference_present": true
+    },
+    {
+      "edge_id": 3415,
+      "method": "basename-citation",
+      "source": "bnpi-pats-api/docs/superpowers/chains/2026-07-15-pats-api-client-evidence-reconciliation-chain.md",
+      "target": "bnpi-pats-api/docs/superpowers/prompts/2026-07-15-pats-api-client-evidence-reconciliation-handover.md",
+      "lines": [
+        58
+      ],
+      "evidence": "- Handover: `docs/superpowers/prompts/2026-07-15-pats-api-client-evidence-reconciliation-handover.md`",
+      "reference_present": true
+    },
+    {
+      "edge_id": 3427,
+      "method": "basename-citation",
+      "source": "bnpi-pats-api/docs/superpowers/chains/2026-07-15-pats-api-gate-0-freeze-chain.md",
+      "target": "bnpi-pats-api/docs/superpowers/prompts/2026-07-15-pats-api-schema-normalization-revision-completion-handover.md",
+      "lines": [
+        34
+      ],
+      "evidence": "- `docs/superpowers/prompts/2026-07-15-pats-api-schema-normalization-revision-completion-handover.md`",
+      "reference_present": true
+    },
+    {
+      "edge_id": 3437,
+      "method": "basename-citation",
+      "source": "bnpi-pats-api/docs/superpowers/chains/2026-07-29-app-api-integration-mvp-chain.md",
+      "target": "bnpi-pats-api/docs/superpowers/plans/2026-07-29-app-api-integration-mvp-plan.md",
+      "lines": [
+        6,
+        7
+      ],
+      "evidence": "Companion plan: docs/superpowers/plans/2026-07-29-app-api-integration-mvp-plan.md | App plan/report: sibling repository bnpi-pats-app/.wwg/reports/2026-07-29-app-api-integration-mvp-plan.md",
+      "reference_present": true
+    },
+    {
+      "edge_id": 3464,
+      "method": "basename-citation",
+      "source": "bnpi-pats-api/docs/superpowers/plans/2026-07-14-pats-api-design-and-implementation-plan.md",
+      "target": "bnpi-pats-api/docs/data/2026-07-14-pats-api-data-model-design.md",
+      "lines": [
+        51
+      ],
+      "evidence": "**Deliverable:** `docs/data/2026-07-14-pats-api-data-model-design.md`.",
+      "reference_present": true
+    },
+    {
+      "edge_id": 3485,
+      "method": "basename-citation",
+      "source": "bnpi-pats-api/docs/superpowers/plans/2026-10-22-shared-batch-pool-print-claim-implementation-plan.md",
+      "target": "bnpi-pats-api/docs/superpowers/prompts/2026-10-22-shared-batch-pool-print-claim-handover.md",
+      "lines": [
+        15
+      ],
+      "evidence": "**Handover:** `docs/superpowers/prompts/2026-10-22-shared-batch-pool-print-claim-handover.md`.",
+      "reference_present": true
+    },
+    {
+      "edge_id": 3528,
+      "method": "basename-citation",
+      "source": "bnpi-pats-api/docs/superpowers/prompts/2026-07-14-pats-api-design-handover.md",
+      "target": "bnpi-pats-api/docs/superpowers/chains/2026-07-15-pats-api-client-evidence-decision-resolution.md",
+      "lines": [
+        41
+      ],
+      "evidence": "17. `docs/superpowers/chains/2026-07-15-pats-api-client-evidence-decision-resolution.md`",
+      "reference_present": true
+    },
+    {
+      "edge_id": 3549,
+      "method": "basename-citation",
+      "source": "bnpi-pats-api/docs/superpowers/prompts/2026-07-15-pats-api-claude-design-review-prompt.md",
+      "target": "bnpi-pats-api/docs/standards/endpoint-design-review-checklist.md",
+      "lines": [
+        43
+      ],
+      "evidence": "4. `docs/standards/endpoint-design-review-checklist.md`",
+      "reference_present": true
+    },
+    {
+      "edge_id": 3570,
+      "method": "basename-citation",
+      "source": "bnpi-pats-api/docs/superpowers/prompts/2026-07-15-pats-api-schema-normalization-revision-completion-handover.md",
+      "target": "bnpi-pats-api/docs/superpowers/chains/2026-07-15-pats-api-schema-normalization-revision-chain.md",
+      "lines": [
+        32
+      ],
+      "evidence": "- `docs/superpowers/chains/2026-07-15-pats-api-schema-normalization-revision-chain.md`",
+      "reference_present": true
+    },
+    {
+      "edge_id": 3572,
+      "method": "basename-citation",
+      "source": "bnpi-pats-api/docs/superpowers/prompts/2026-07-15-pats-api-schema-normalization-revision-completion-handover.md",
+      "target": "bnpi-pats-api/docs/superpowers/chains/2026-07-15-pats-api-schema-normalization-revision-pass-02.md",
+      "lines": [
+        25
+      ],
+      "evidence": "- `docs/superpowers/chains/2026-07-15-pats-api-schema-normalization-revision-pass-02.md`",
+      "reference_present": true
+    },
+    {
+      "edge_id": 3586,
+      "method": "basename-citation",
+      "source": "bnpi-pats-api/docs/superpowers/prompts/2026-07-15-pats-api-schema-normalization-revision-handover.md",
+      "target": "bnpi-pats-api/docs/superpowers/chains/2026-07-15-pats-api-client-evidence-reconciliation-chain.md",
+      "lines": [
+        53
+      ],
+      "evidence": "15. `docs/superpowers/chains/2026-07-15-pats-api-client-evidence-reconciliation-chain.md`",
+      "reference_present": true
+    },
+    {
+      "edge_id": 3593,
+      "method": "basename-citation",
+      "source": "bnpi-pats-api/docs/superpowers/prompts/2026-10-22-shared-batch-pool-print-claim-handover.md",
+      "target": "bnpi-pats-api/docs/standards/restful-endpoint-design-standards.md",
+      "lines": [
+        29
+      ],
+      "evidence": "2. `docs/standards/restful-endpoint-design-standards.md` (v1.2.1, mandatory)",
+      "reference_present": true
+    },
+    {
+      "edge_id": 3595,
+      "method": "basename-citation",
+      "source": "bnpi-pats-api/docs/superpowers/reports/2026-07-15-pats-api-claude-design-review-report.md",
+      "target": "bnpi-pats-api/docs/api/2026-07-14-pats-api-contract-and-endpoint-catalog.md",
+      "lines": [
+        124,
+        163,
+        176
+      ],
+      "evidence": "`docs/api/2026-07-14-pats-api-contract-and-endpoint-catalog.md`; compare `prisma/pats/schema.prisma` | `docs/api/2026-07-14-pats-api-contract-and-endpoint-catalog.md` (`GET /api/v1/users/me`). | - **Affected file:** `docs/api/2026-07-14-pats-api-contract-and-endpoint-catalog.md` (`DELETE",
+      "reference_present": true
+    },
+    {
+      "edge_id": 3597,
+      "method": "basename-citation",
+      "source": "bnpi-pats-api/docs/superpowers/reports/2026-07-15-pats-api-claude-design-review-report.md",
+      "target": "bnpi-pats-api/docs/data/2026-07-14-pats-api-normalized-schema-design.md",
+      "lines": [
+        77,
+        123,
+        162
+      ],
+      "evidence": "`docs/data/2026-07-14-pats-api-normalized-schema-design.md` (`subjects` table); schema-normalization | - **Affected files:** `docs/data/2026-07-14-pats-api-data-model-design.md`; `docs/data/2026-07-14-pats-api-normalized-schema-design.md`; | - **Affected files:** `docs/data/2026-07-14-pats-api-normalized-schema-design.md` (`subjects` table);",
+      "reference_present": true
+    },
+    {
+      "edge_id": 3600,
+      "method": "basename-citation",
+      "source": "bnpi-pats-api/docs/superpowers/reports/2026-07-15-pats-api-claude-design-review-report.md",
+      "target": "bnpi-pats-api/docs/standards/endpoint-design-review-checklist.md",
+      "lines": [
+        51
+      ],
+      "evidence": "- **Affected files:** `docs/standards/endpoint-design-review-checklist.md` (\"Security and tenancy\"",
+      "reference_present": true
+    },
+    {
+      "edge_id": 3610,
+      "method": "basename-citation",
+      "source": "bnpi-pats-api/docs/superpowers/reports/2026-10-27-pats-api-ci-migration-audit.md",
+      "target": "bnpi-pats-api/docs/operations/2026-07-15-pats-foundation-runbook.md",
+      "lines": [
+        137
+      ],
+      "evidence": "- `docs/operations/2026-07-15-pats-foundation-runbook.md`",
+      "reference_present": true
+    },
+    {
+      "edge_id": 3611,
+      "method": "basename-citation",
+      "source": "bnpi-pats-api/docs/superpowers/specs/2026-07-14-pats-api-target-design.md",
+      "target": "bnpi-pats-api/docs/api/2026-07-14-pats-api-contract-and-endpoint-catalog.md",
+      "lines": [
+        38
+      ],
+      "evidence": "| `docs/api/2026-07-14-pats-api-contract-and-endpoint-catalog.md` | versioned resource inventory and endpoint rules |",
+      "reference_present": true
+    },
+    {
+      "edge_id": 3620,
+      "method": "basename-citation",
+      "source": "bnpi-pats-app/docs/architecture/2026-07-05-pats-domain-foundation.md",
+      "target": "bnpi-pats-app/docs/architecture/2026-07-05-pats-reconciliation-packet.md",
+      "lines": [
+        6,
+        428
+      ],
+      "evidence": "Reconciliation baseline: `docs/architecture/2026-07-05-pats-reconciliation-packet.md` | - `docs/architecture/2026-07-05-pats-reconciliation-packet.md`",
+      "reference_present": true
+    },
+    {
+      "edge_id": 3629,
+      "method": "basename-citation",
+      "source": "bnpi-pats-app/docs/architecture/2026-07-06-pats-phase-0-floor-walkthrough-kit.md",
+      "target": "bnpi-pats-app/docs/architecture/2026-07-06-pats-phase-0-post-walkthrough-sync-template.md",
+      "lines": [
+        12,
+        194,
+        204
+      ],
+      "evidence": "**Output of running this kit:** a filled-in decision log (Part E) that feeds `docs/architecture/2026-07-06-pats-phase-0-post-walkthrough-sync-template.md` (Part F), which then syncs answers into `project-truth.md` and the reconciliation pac | Use `docs/architecture/2026-07-06-pats-phase-0-post-walkthrough-sync-template.md` to do this step \u2014 it has the exact edit shapes for `project-truth.md`, the reconciliation packet, and `terminology.md` so the sync doesn't have to be reinvent | - `docs/archit",
+      "reference_present": true
+    },
+    {
+      "edge_id": 3656,
+      "method": "basename-citation",
+      "source": "bnpi-pats-app/docs/architecture/2026-07-08-pats-planning-desk-v0-design.md",
+      "target": "bnpi-pats-app/docs/requirements/PATS-PRD.md",
+      "lines": [
+        14
+      ],
+      "evidence": "- `docs/requirements/PATS-PRD.md`",
+      "reference_present": true
+    },
+    {
+      "edge_id": 3674,
+      "method": "basename-citation",
+      "source": "bnpi-pats-app/docs/chats/2026-12-10-uat-promotion-release-handoff.md",
+      "target": "bnpi-pats-app/docs/chats/2026-12-08-uat-sync-completion-handoff.md",
+      "lines": [
+        123
+      ],
+      "evidence": "- `bnpi-pats-app/docs/chats/2026-12-08-uat-sync-completion-handoff.md` (now HISTORICAL)",
+      "reference_present": true
+    },
+    {
+      "edge_id": 3345,
+      "method": "decision-id-citation",
+      "source": "bnpi-pats-api/docs/decisions/2026-07-15-pats-api-gate-0-review-record.md",
+      "target": "bnpi-pats-api/docs/decisions/2026-07-14-pats-api-design-decision-register.md",
+      "lines": [
+        41,
+        81
+      ],
+      "evidence": "| D-030 controlled revisions | `PROPOSED` | Product Master, Parts List, and PMRS are distinct controlled revisions | Document Control owner confirms document-family identity, revision/supersession, approval, and source-asset lineage | `OPEN | - source-revision references for D-030/D-033/D-035 where applicable.",
+      "reference_present": true
+    },
+    {
+      "edge_id": 3347,
+      "method": "decision-id-citation",
+      "source": "bnpi-pats-api/docs/decisions/2026-09-23-pats-api-gate-1-catalog-product-create-review.md",
+      "target": "bnpi-pats-api/docs/decisions/2026-07-14-pats-api-design-decision-register.md",
+      "lines": [
+        64
+      ],
+      "evidence": "- Not blocking: D-005 ownership, D-030 revision lineage, D-033 Kuririn, Model 05 ECO.",
+      "reference_present": true
+    },
+    {
+      "edge_id": 3354,
+      "method": "decision-id-citation",
+      "source": "bnpi-pats-api/docs/decisions/2026-09-23-pats-api-gate-1-catalog-writes-part2-review.md",
+      "target": "bnpi-pats-api/docs/decisions/2026-07-14-pats-api-design-decision-register.md",
+      "lines": [
+        72
+      ],
+      "evidence": "- Not blocking: D-005 ownership, D-030 revision lineage, publish/retire transitions (no `POST .../publish` endpoint exists yet \u2014 future Gate 1 item).",
+      "reference_present": true
+    },
+    {
+      "edge_id": 3391,
+      "method": "decision-id-citation",
+      "source": "bnpi-pats-api/docs/superpowers/chains/2026-07-14-pats-api-design-pass-01-evidence.md",
+      "target": "bnpi-pats-api/docs/decisions/2026-07-14-pats-api-design-decision-register.md",
+      "lines": [
+        27
+      ],
+      "evidence": "| Conflicts have labels and evidence | PASS | Decision register D-001, D-005 through D-010, D-014, D-017, D-019 through D-023 |",
+      "reference_present": true
+    },
+    {
+      "edge_id": 3397,
+      "method": "decision-id-citation",
+      "source": "bnpi-pats-api/docs/superpowers/chains/2026-07-14-pats-api-design-pass-08-handover.md",
+      "target": "bnpi-pats-api/docs/decisions/2026-07-14-pats-api-design-decision-register.md",
+      "lines": [
+        41
+      ],
+      "evidence": "decision register items D-001, D-005, D-006, D-008, D-009, D-010, D-014, D-017, D-020, D-021,",
+      "reference_present": true
+    },
+    {
+      "edge_id": 3403,
+      "method": "decision-id-citation",
+      "source": "bnpi-pats-api/docs/superpowers/chains/2026-07-14-pats-api-schema-normalization-pass-03.md",
+      "target": "bnpi-pats-api/docs/decisions/2026-07-14-pats-api-design-decision-register.md",
+      "lines": [
+        46
+      ],
+      "evidence": "- D-014/D-027 asset ownership, retention, and backup;",
+      "reference_present": true
+    },
+    {
+      "edge_id": 3406,
+      "method": "decision-id-citation",
+      "source": "bnpi-pats-api/docs/superpowers/chains/2026-07-14-pats-api-schema-normalization-pass-05.md",
+      "target": "bnpi-pats-api/docs/decisions/2026-07-14-pats-api-design-decision-register.md",
+      "lines": [
+        43
+      ],
+      "evidence": "D-009, D-010, D-014, D-017, D-020, D-021, D-024, D-025, D-026, D-027, and D-028. Exact ID,",
+      "reference_present": true
+    },
+    {
+      "edge_id": 3418,
+      "method": "decision-id-citation",
+      "source": "bnpi-pats-api/docs/superpowers/chains/2026-07-15-pats-api-client-evidence-reconciliation-pass-02.md",
+      "target": "bnpi-pats-api/docs/decisions/2026-07-14-pats-api-design-decision-register.md",
+      "lines": [
+        24,
+        38
+      ],
+      "evidence": "- Added candidate decisions D-030 through D-033, all still `NEEDS_CONFIRMATION`. | | Kuririn Body cross-sheet mismatch | Preserve conflicting references; block effective executable publication under candidate D-033 | `CONFLICTING` |",
+      "reference_present": true
+    },
+    {
+      "edge_id": 3449,
+      "method": "decision-id-citation",
+      "source": "bnpi-pats-api/docs/superpowers/chains/2026-10-16-assembly-set-requirement-pass-04-coordination-handover.md",
+      "target": "bnpi-pats-api/docs/decisions/2026-07-14-pats-api-design-decision-register.md",
+      "lines": [
+        9
+      ],
+      "evidence": "- Assembly Staging: set selector \u2192 `completeSets/targetSets` headline, per-member shortfall rows, `Assemble` gate (`SET incomplete \u2014 <part> short by N` vs `Set complete \u2014 ready`). Floor reads `GET /assembly-set-statuses` under existing `exe",
+      "reference_present": true
+    },
+    {
+      "edge_id": 3465,
+      "method": "decision-id-citation",
+      "source": "bnpi-pats-api/docs/superpowers/plans/2026-07-14-pats-api-design-and-implementation-plan.md",
+      "target": "bnpi-pats-api/docs/decisions/2026-07-14-pats-api-design-decision-register.md",
+      "lines": [
+        133
+      ],
+      "evidence": "D-014, D-017, D-020, D-021, D-024, D-025, D-026, D-027, D-028, D-029, D-030, D-031, D-032,",
+      "reference_present": true
+    },
+    {
+      "edge_id": 3480,
+      "method": "decision-id-citation",
+      "source": "bnpi-pats-api/docs/superpowers/plans/2026-09-27-project-model-series-qc-implementation-plan.md",
+      "target": "bnpi-pats-api/docs/decisions/2026-07-14-pats-api-design-decision-register.md",
+      "lines": [
+        94
+      ],
+      "evidence": "- Preserve D-037: one Lot per Project.",
+      "reference_present": true
+    },
+    {
+      "edge_id": 3486,
+      "method": "decision-id-citation",
+      "source": "bnpi-pats-api/docs/superpowers/plans/2026-10-22-shared-batch-pool-vs-route-start-allocation.md",
+      "target": "bnpi-pats-api/docs/decisions/2026-07-14-pats-api-design-decision-register.md",
+      "lines": [
+        5,
+        15,
+        88,
+        240,
+        327
+      ],
+      "evidence": "**Status:** APPROVED 2026-10-22 \u2014 recorded as D-074 in the decision register. No code, schema, or OpenAPI change has been executed by this report; implementation is scoped in `2026-10-22-shared-batch-pool-print-claim-implementation-plan.md` | Approve **D-074**, which replaces **D-073 clause 5 only** \u2014 the release-time least-loaded balancer \u2014 with a **shared step pool plus a print-time line claim**. | **Adopt D-074: shared step pool + print-time claim. Retire the release-time balancer.** | - Reco",
+      "reference_present": true
+    },
+    {
+      "edge_id": 3492,
+      "method": "decision-id-citation",
+      "source": "bnpi-pats-api/docs/superpowers/plans/2026-10-27-qc-authority-and-users-ui-plan.md",
+      "target": "bnpi-pats-api/docs/decisions/2026-07-14-pats-api-design-decision-register.md",
+      "lines": [
+        23,
+        85
+      ],
+      "evidence": "- the enum is still named `QualityStageAssignmentStatus` after D-072 re-keyed to sections; | deployment; recorded as a scoped pre-production removal, the D-038/D-072 precedent. The",
+      "reference_present": true
+    },
+    {
+      "edge_id": 3509,
+      "method": "decision-id-citation",
+      "source": "bnpi-pats-api/docs/superpowers/plans/2026-11-19-pats-staging-create-output-plan.md",
+      "target": "bnpi-pats-api/docs/decisions/2026-07-14-pats-api-design-decision-register.md",
+      "lines": [
+        17
+      ],
+      "evidence": "Piece-pack minting changes; print/QC/seal/warehouse rule changes; undo/reversal; carton changes; transfer-resource work; the D-114 bulk link (stays as-is for pre-existing pre-minted lots); any legacy route change.",
+      "reference_present": true
+    },
+    {
+      "edge_id": 3510,
+      "method": "decision-id-citation",
+      "source": "bnpi-pats-api/docs/superpowers/plans/2026-11-20-pats-staging-complete-sets-plan.md",
+      "target": "bnpi-pats-api/docs/decisions/2026-07-14-pats-api-design-decision-register.md",
+      "lines": [
+        1,
+        5,
+        9,
+        25,
+        35
+      ],
+      "evidence": "# Staging Qualified Output Counts Complete Sets (D-116 Plan) | **Status:** PLANNED (counting logic D-116 approved; create-contract change not approved \u2014 Slice A may proceed, Slice B waits on the open items) | **Decision:** D-116 in `docs/decisions/2026-07-14-pats-api-design-decision-register.md` | ## 4. Slice A \u2014 desk counting fix (app-only, may proceed on D-116) | - **Contract shape if (a):** `POST /api/v1/finished-packs` keeps path/method/envelope/`201`+`Location`/auth/idempotency; `422` gains",
+      "reference_present": true
+    },
+    {
+      "edge_id": 3537,
+      "method": "decision-id-citation",
+      "source": "bnpi-pats-api/docs/superpowers/prompts/2026-07-14-pats-api-schema-normalization-handover.md",
+      "target": "bnpi-pats-api/docs/decisions/2026-07-14-pats-api-design-decision-register.md",
+      "lines": [
+        64
+      ],
+      "evidence": "`D-024`, `D-025`, `D-026`, `D-027`, `D-028`, and `D-029`.",
+      "reference_present": true
+    },
+    {
+      "edge_id": 3558,
+      "method": "decision-id-citation",
+      "source": "bnpi-pats-api/docs/superpowers/prompts/2026-07-15-pats-api-client-evidence-pass-03-pmrs-quantity-lifecycle.md",
+      "target": "bnpi-pats-api/docs/decisions/2026-07-14-pats-api-design-decision-register.md",
+      "lines": [
+        27
+      ],
+      "evidence": "- Effects on D-007, D-010, D-020, D-021, and D-024, plus any affected concurrency/idempotency rules.",
+      "reference_present": true
+    },
+    {
+      "edge_id": 3661,
+      "method": "decision-id-citation",
+      "source": "bnpi-pats-app/docs/chats/2026-12-04-main-model-outputs-build-plan.md",
+      "target": "bnpi-pats-api/docs/decisions/2026-07-14-pats-api-design-decision-register.md",
+      "lines": [
+        60,
+        62
+      ],
+      "evidence": "- **MAIN print-gate fix (user: Print refused \"Station ASM-L01-S05 does not perform the gate process\" \u2014 2026-12-04):** root cause: the finished route is STG(1)\u2192SUB(2)\u2192MNA(3)\u2192CAP\u2192AST\u2192PCK, so the pre-route gate (step 1 = Staging) could never b | - **MAIN issuance on-hand carve-out (user: printed+QC-passed label must reach Issuance, then arrive/receivable at next step \u2014 2026-12-04):** labels are minted, never received, so on-hand is permanently 0 and issuance 409s forever. Carve-out",
+      "reference_present": true
+    },
+    {
+      "edge_id": 3664,
+      "method": "decision-id-citation",
+      "source": "bnpi-pats-app/docs/chats/2026-12-09-print-evidence-hop-consolidation.md",
+      "target": "bnpi-pats-api/docs/decisions/2026-07-14-pats-api-design-decision-register.md",
+      "lines": [
+        24,
+        73
+      ],
+      "evidence": "- **D-121 hold-hop print identity** \u2014 the route's print sets were section-wide; a `holdHopPrints` carve-out | - D-078 (print evidence gate), D-094 (Section \u2192 Line \u2192 Station \u2192 Process), D-121/D-124 (pool custody)",
+      "reference_present": true
+    },
+    {
+      "edge_id": 3668,
+      "method": "decision-id-citation",
+      "source": "bnpi-pats-app/docs/chats/2026-12-09-qc-row-provenance-label.md",
+      "target": "bnpi-pats-api/docs/decisions/2026-07-14-pats-api-design-decision-register.md",
+      "lines": [
+        49
+      ],
+      "evidence": "queue row truth and the D-097 vocabulary (gate / originPrint / position).",
+      "reference_present": true
+    }
+  ]
+}

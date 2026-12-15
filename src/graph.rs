@@ -217,6 +217,7 @@ pub fn build(notes: &[Note], links: &[(String, String)]) -> Graph {
 fn spring_weight(e: &EdgeSpec) -> f64 {
     let base = match e.layer.as_str() {
         "explicit" => 1.0,
+        "citation" => 0.5,
         "lexical" => 0.333,
         // Audit ratio 3 : 1 : 0.3, normalized to explicit = 1.
         "semantic" => match e.kind.as_str() {
@@ -915,8 +916,8 @@ pub enum LocalDir {
 }
 
 /// Server-side projection constraints for `/api/graph`. `layers` names are
-/// `explicit`, `lexical`, `semantic` (semantic kind != `weak`), and `weak`
-/// (semantic kind == `weak`); `None` keeps every layer.
+/// `explicit`, `citation`, `lexical`, `semantic` (semantic kind != `weak`), and
+/// `weak` (semantic kind == `weak`); `None` keeps every layer.
 #[derive(Clone, Debug)]
 pub struct ProjectionQuery {
     pub layers: Option<HashSet<String>>,

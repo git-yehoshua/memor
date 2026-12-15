@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<link rel="icon" href="data:,">
+<link rel="icon" type="image/svg+xml" href="/brand/memor-logo.svg">
 <title>memor</title>
 <style>
 :root {
@@ -141,6 +141,9 @@ body.resizing-x { cursor: col-resize; user-select: none; }
 body.resizing-x .app { transition: none; }
 .side-head { display: flex; align-items: center; gap: 4px; }
 .app-name { flex: 1; min-width: 0; font-weight: 650; font-size: 1.05rem; letter-spacing: -0.01em; padding: 4px 2px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.app-word { display: block; height: 42px; width: auto; max-width: 100%; }
+.app-mark { display: none; height: 26px; width: auto; flex: none; }
+.app.collapsed .app-mark { display: block; }
 .side-head-actions { display: flex; gap: 2px; flex: none; }
 .side-group { display: flex; flex-direction: column; gap: 6px; min-height: 0; }
 .side-group-head {
@@ -243,6 +246,8 @@ body.resizing-x .app { transition: none; }
 .folder .fcount { margin-left: auto; opacity: 0.65; font-variant-numeric: tabular-nums; font-size: var(--fs-xs); flex: none; }
 .folder-clear { width: 100%; margin-bottom: 4px; justify-content: flex-start; }
 .side-status { margin-top: auto; font-size: 0.74rem; color: var(--muted); border-top: 1px solid var(--line); padding-top: 12px; }
+.side-banner { margin-top: 10px; padding: 8px 10px; border: 1px solid rgba(184,134,11,.45); border-radius: 6px; background: rgba(184,134,11,.12); color: var(--ink); font-size: 0.72rem; line-height: 1.35; }
+.side-banner code { font-size: 0.7rem; }
 
 /* Top bar */
 .topbar {
@@ -400,6 +405,7 @@ body.resizing-x .app { transition: none; }
 }
 .gedge.nb { stroke: #5a6572; }
 .gedge.lex { stroke: #4d5560; stroke-width: var(--w, 1.1); opacity: .8; }
+.gedge.cit { stroke: #8a7a5c; stroke-width: var(--w, 1.15); opacity: .85; }
 .gedge.lex.hit { stroke: rgba(184,134,11,.55); }
 .gedge.sem { stroke: #7f8b99; stroke-dasharray: 4 4; stroke-dashoffset: 0; animation: none; opacity: .45; }
 .gedge.sem.hit { stroke: rgba(184,134,11,.5); }
@@ -750,6 +756,7 @@ table.grid tbody tr:hover { background: var(--hover); }
 @media (max-width: 900px) {
   .app { --sidebar-w: 58px; }
   .vault-count, .folders, .side-status, .side-seg, .side-label, .side-group, .side-head-actions, .app-name { display: none; }
+  .app-mark { display: block; }
   .topbar-context .sub, .topbar-context .ctx-title { display: none; }
   .views button { padding: 6px 4px; }
   .drawer { width: 100vw; }
@@ -762,7 +769,8 @@ table.grid tbody tr:hover { background: var(--hover); }
   <aside class="sidebar" id="sidebar">
     <div class="sidebar-resize" id="sidebarResize" title="Drag to resize · double-click to reset" aria-hidden="true"></div>
     <div class="side-head">
-      <span class="app-name">memor</span>
+      <img class="app-mark" src="/brand/memor-logo.svg" alt="" aria-hidden="true">
+      <span class="app-name"><img class="app-word" src="/brand/memor-brand-name.svg" alt="memor"></span>
       <span class="side-head-actions">
         <button type="button" class="icon-btn" id="paletteBtn" title="Search (Ctrl K)" aria-label="Search"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg></button>
         <button type="button" class="icon-btn" id="collapseBtn" title="Collapse sidebar" aria-label="Collapse sidebar" aria-expanded="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M9.5 4v16"/></svg></button>
@@ -788,6 +796,7 @@ table.grid tbody tr:hover { background: var(--hover); }
       </div>
       <div class="folders" id="folders"></div>
     </div>
+    <div class="side-banner" id="sideBanner" hidden></div>
     <div class="side-status" id="sideStatus">Index &hellip;</div>
   </aside>
 
@@ -859,7 +868,7 @@ const state = {
   graph: null,
   graphEls: null,
   scope: "both",
-  layers: { explicit: true, lexical: true, semantic: true, weak: false, ghost: true },
+  layers: { explicit: true, citation: true, lexical: true, semantic: true, weak: false, ghost: true },
   labelsMode: "auto",
   colorMode: "folder",
   colorInit: false,
@@ -871,6 +880,10 @@ const state = {
   vaults: null,
   threeD: (() => { try { return localStorage.getItem("memor.threeD") !== "0"; } catch { return true; } })(),
   hideOrphans: (() => { try { return localStorage.getItem("memor.hideOrphans") !== "0"; } catch { return true; } })(),
+  hideOrphansExplicit: false,
+  lastGraphHide: null,
+  orphans: null,
+  orphanByPath: {},
   groupRules: null,
   filters: { folder: null, community: null, orphan: false, stale: false, conflict: false },
   searchError: "",
@@ -1073,13 +1086,52 @@ function switchVault(id) {
   loadGraph();
 }
 
+function intakeIncomplete(s = state.status) {
+  return !!(s && ((s.chunks_pending || 0) > 0 || s.semantic_stale));
+}
+function effectiveHideOrphans() {
+  if (!state.hideOrphans) return false;
+  if (!state.status) return false;
+  if (intakeIncomplete() && !state.hideOrphansExplicit) return false;
+  return true;
+}
+function updateHealthBanner() {
+  const el = $("sideBanner");
+  if (!el) return;
+  const s = state.status;
+  const hidden = effectiveHideOrphans();
+  const pendingNotes = s && s.orphan_states ? (s.orphan_states.pending || 0) : 0;
+  if (hidden && intakeIncomplete(s) && pendingNotes > 0) {
+    el.hidden = false;
+    el.innerHTML = `Hidden notes include unprocessed content (${pendingNotes} pending). Run <code>memor intake</code> or turn off Hide orphans.`;
+  } else {
+    el.hidden = true;
+    el.textContent = "";
+  }
+}
 async function loadStatus() {
   try {
-    state.status = await api("/api/status");
+    const [st, orph] = await Promise.all([
+      api("/api/status"),
+      api("/api/orphans").catch(() => null),
+    ]);
+    state.status = st;
+    if (orph) {
+      state.orphans = orph;
+      state.orphanByPath = {};
+      for (const n of orph.notes || []) state.orphanByPath[n.path] = n;
+    }
     const s = state.status;
     $("vaultCount").textContent = `${s.notes} notes`;
-    $("sideStatus").textContent = `Index fresh \u00b7 ${s.notes} notes`;
-  renderVaultSwitcher();
+    const incomplete = intakeIncomplete(s);
+    $("sideStatus").textContent = incomplete
+      ? `Needs intake \u00b7 ${s.notes} notes \u00b7 ${s.chunks_pending || 0} chunks pending`
+      : `Index fresh \u00b7 ${s.notes} notes \u00b7 ${s.orphan_total || 0} unlinked`;
+    renderVaultSwitcher();
+    updateHealthBanner();
+    if (state.view === "graph" && state.graph && state.lastGraphHide !== effectiveHideOrphans()) {
+      reloadGraphForLayers();
+    }
   } catch (e) {
     $("sideStatus").textContent = "Index unavailable";
   }
@@ -1122,13 +1174,15 @@ async function loadNotes() {
 function graphUrl() {
   const layers = [];
   if (state.layers.explicit) layers.push("explicit");
+  if (state.layers.citation) layers.push("citation");
   if (state.layers.lexical) layers.push("lexical");
   if (state.layers.semantic) layers.push("semantic");
   if (state.layers.weak) layers.push("weak");
   const q = new URLSearchParams();
   q.set("layers", layers.join(","));
   q.set("ghosts", state.layers.ghost ? "1" : "0");
-  q.set("orphans", state.hideOrphans ? "0" : "1");
+  state.lastGraphHide = effectiveHideOrphans();
+  q.set("orphans", state.lastGraphHide ? "0" : "1");
   const host = $("graphWrap") || $("stage");
   let gw = 1200, gh = 700;
   if (host) {
@@ -1357,6 +1411,7 @@ function graphToolbarHtml(layerCounts, ghostCount) {
     `<button type="button" class="gt-btn gt-main-btn" id="layersBtn" aria-haspopup="true" aria-expanded="false" title="Edge layers">Layers<span class="gt-count" id="layersCount"></span>${chev}</button>` +
     `<span class="gt-pop" id="layersPop" role="group" aria-label="Edge layers" hidden>` +
     layerRow("explicit", "Explicit", layerCounts.explicit) +
+    layerRow("citation", "Citation", layerCounts.citation) +
     layerRow("lexical", "Lexical", layerCounts.lexical) +
     layerRow("semantic", "Semantic", layerCounts.semantic) +
     layerRow("weak", "Weak", layerCounts.weak) +
@@ -1474,13 +1529,14 @@ function buildGraphSvg(opts = {}) {
     const d = edgePathD(from, to, bendF);
     const delay = Math.min(1.4, i * 0.045).toFixed(2);
     const lex = e.layer === "lexical";
+    const cit = e.layer === "citation";
     const sem = e.layer === "semantic";
     const pl = sem ? "" : ` pathLength="1"`;
     const arrowAttr = (state.arrows && e.layer === "explicit") ? ` marker-end="url(#garrow)"` : "";
-    const baseW = e.layer === "explicit" ? 1.5 : lex ? 1.05 : e.kind === "weak" ? 0.7 : 1.0;
+    const baseW = e.layer === "explicit" ? 1.5 : cit ? 1.2 : lex ? 1.05 : e.kind === "weak" ? 0.7 : 1.0;
     const ew = isNewEdge ? 2.6 : Math.max(0.7, Math.min(2.4, baseW * (0.75 + 0.35 * Math.min(Math.max(e.weight ?? 1, 0), 1.5) / 1.5)));
     const eid = isNewEdge ? ` id="gnew-${i}"` : "";
-    edgeSvg += `<path${eid} class="gedge${lex ? " lex" : ""}${sem ? " sem" : ""}${isNewEdge ? " is-new" : ""}" data-a="${escapeHtml(a.id)}" data-b="${escapeHtml(b.id)}" data-layer="${escapeHtml(e.layer || "explicit")}" data-kind="${escapeHtml(e.kind || "")}" data-bend="${bendF.toFixed(3)}" d="${d}"${pl}${arrowAttr} style="--d:${delay}s;--w:${ew.toFixed(2)}"></path>`;
+    edgeSvg += `<path${eid} class="gedge${cit ? " cit" : ""}${lex ? " lex" : ""}${sem ? " sem" : ""}${isNewEdge ? " is-new" : ""}" data-a="${escapeHtml(a.id)}" data-b="${escapeHtml(b.id)}" data-layer="${escapeHtml(e.layer || "explicit")}" data-kind="${escapeHtml(e.kind || "")}" data-bend="${bendF.toFixed(3)}" d="${d}"${pl}${arrowAttr} style="--d:${delay}s;--w:${ew.toFixed(2)}"></path>`;
   });
 
   let nodeSvg = "";
@@ -1497,7 +1553,7 @@ function buildGraphSvg(opts = {}) {
     labelSvg += `<text class="glabel" data-for="${escapeHtml(n.id)}" x="${(n.x + 8).toFixed(1)}" y="${(n.y + 3).toFixed(1)}">${escapeHtml(truncate(label))}</text>`;
   });
 
-  const layerCounts = { explicit: 0, lexical: 0, semantic: 0, weak: 0 };
+  const layerCounts = { explicit: 0, citation: 0, lexical: 0, semantic: 0, weak: 0 };
   for (const e of g.edges) {
     if (e.layer === "semantic") {
       if (e.kind === "weak") layerCounts.weak++;
@@ -1650,9 +1706,11 @@ function buildGraphSvg(opts = {}) {
   if (groupsBtn) groupsBtn.onclick = () => { closeToolbarPops(); openGroupsPanel(); syncHud(); };
   const orphansBtn = $("orphansBtn");
   if (orphansBtn) orphansBtn.onclick = () => {
-    state.hideOrphans = !state.hideOrphans;
+    state.hideOrphans = !effectiveHideOrphans();
+    state.hideOrphansExplicit = true;
     try { localStorage.setItem("memor.hideOrphans", state.hideOrphans ? "1" : "0"); } catch {}
     syncHud();
+    updateHealthBanner();
     reloadGraphForLayers();
   };
   const gpClose = $("gpClose");
@@ -1922,7 +1980,10 @@ function syncHud() {
     b.disabled = b.dataset.layer === "weak" && b.dataset.count === "0";
   });
   const lc = $("layersCount");
-  if (lc) lc.textContent = `${layersOn}/5`;
+  if (lc) {
+    const total = document.querySelectorAll("button[data-layer]").length;
+    lc.textContent = `${layersOn}/${total}`;
+  }
   document.querySelectorAll("[data-labels]").forEach(b => {
     const on = state.labelsMode === b.dataset.labels;
     b.classList.toggle("on", on);
@@ -1934,7 +1995,7 @@ function syncHud() {
   const arrowsBtn2 = $("arrowsBtn");
   if (arrowsBtn2) setPressed(arrowsBtn2, !!state.arrows);
   const orphansBtn2 = $("orphansBtn");
-  if (orphansBtn2) setPressed(orphansBtn2, !!state.hideOrphans);
+  if (orphansBtn2) setPressed(orphansBtn2, effectiveHideOrphans());
   const threeBtn2 = $("threeBtn");
   if (threeBtn2) setPressed(threeBtn2, !!state.threeD);
   const depth = state.localDepth || 1;
@@ -2318,10 +2379,12 @@ function showTip(id) {
   const deg = els.degree ? (els.degree.get(id) || 0) : 0;
   const ind = els.indeg ? (els.indeg.get(id) || 0) : 0;
   const outd = els.outdeg ? (els.outdeg.get(id) || 0) : 0;
+  const oi = state.orphanByPath && state.orphanByPath[n.path];
+  const stateLine = oi ? `<div class="gt-meta">${escapeHtml(oi.state)} \u00b7 ${escapeHtml(oi.why)}</div>` : "";
   tip.innerHTML =
     `<div class="gt-title">${escapeHtml(n.title || n.path)}${n.ghost ? ' <span class="gt-miss">(missing)</span>' : ""}</div>` +
     `<div class="gt-path">${escapeHtml(n.path)}</div>` +
-    `<div class="gt-meta">deg ${deg} \u00b7 in ${ind} \u00b7 out ${outd}${n.community_label ? ` \u00b7 ${escapeHtml(n.community_label)}` : ""}</div>`;
+    `<div class="gt-meta">deg ${deg} \u00b7 in ${ind} \u00b7 out ${outd}${n.community_label ? ` \u00b7 ${escapeHtml(n.community_label)}` : ""}</div>` + stateLine;
   tip.hidden = false;
   const svg = els.svg.getBoundingClientRect();
   const wrap = $("graphWrap").getBoundingClientRect();
@@ -2551,18 +2614,39 @@ function renderHealthView() {
   const stage = $("stage");
   const s = state.status;
   if (!s) { stage.innerHTML = `<div class="empty">Status unavailable.</div>`; return; }
+  const edges = s.edges_by_layer || {};
+  const states = s.orphan_states || {};
+  const incomplete = intakeIncomplete(s);
   const rows = [
-    ["Notes", s.notes], ["Chunks", s.chunks], ["Revisions", s.revisions],
-    ["Deleted", s.deleted], ["Links", s.links], ["DB size", fmtBytes(s.db_size_bytes)],
-    ["Schema", s.schema_version],
+    ["Notes", s.notes], ["Chunks", s.chunks],
+    ["Chunks embedded", `${s.chunks_embedded ?? 0}/${s.chunks ?? 0}`],
+    ["Pending embeddings", s.chunks_pending ?? 0],
+    ["Semantic layer", s.semantic_stale ? "stale" : "current"],
+    ["Semantic rebuilt", s.semantic_built_at ? fmtDate(s.semantic_built_at) : "\u2014"],
+    ["Last intake", s.last_intake_at ? fmtDate(s.last_intake_at) : "\u2014"],
+    ["Edges \u00b7 explicit", edges.explicit ?? 0], ["Edges \u00b7 lexical", edges.lexical ?? 0],
+    ["Edges \u00b7 semantic", edges.semantic ?? 0],
+    ["Revisions", s.revisions], ["Deleted", s.deleted], ["Links", s.links],
+    ["Unlinked notes", s.orphan_total ?? 0],
+    ["Orphans \u00b7 pending", states.pending ?? 0],
+    ["Orphans \u00b7 no candidate", states.no_candidate ?? 0],
+    ["Orphans \u00b7 candidate", states.candidate ?? 0],
+    ["Orphans \u00b7 rejected", states.rejected ?? 0],
+    ["Orphans \u00b7 standalone", states.standalone ?? 0],
+    ["Notes \u00b7 linked", states.linked ?? 0],
+    ["DB size", fmtBytes(s.db_size_bytes)], ["Schema", s.schema_version],
   ];
   let extra = "";
   if (s.skipped && typeof s.skipped === "object") {
     for (const [k, v] of Object.entries(s.skipped)) extra += `<tr><th>Skipped \u00b7 ${escapeHtml(k)}</th><td>${escapeHtml(v)}</td></tr>`;
   }
+  const verdictTitle = incomplete ? "Needs intake" : "Index ready";
+  const verdictDetail = incomplete
+    ? `${s.chunks_pending ?? 0} chunks pending embedding \u00b7 semantic ${s.semantic_stale ? "stale" : "current"} \u00b7 ${s.notes} notes`
+    : `${s.notes} notes \u00b7 ${s.chunks} chunks \u00b7 ${s.orphan_total ?? 0} unlinked \u00b7 schema ${s.schema_version}`;
   stage.innerHTML =
     `<div class="stage-head"><h2>Health</h2><span class="sub">index status</span></div>` +
-    `<div class="health-verdict"><span class="hv-dot" aria-hidden="true"></span><span><strong>Index ready</strong> \u00b7 ${s.notes} notes \u00b7 ${s.chunks} chunks \u00b7 schema ${escapeHtml(s.schema_version)}</span></div>` +
+    `<div class="health-verdict"><span class="hv-dot" aria-hidden="true"${incomplete ? ' style="background:#b8860b"' : ""}></span><span><strong>${verdictTitle}</strong> \u00b7 ${escapeHtml(verdictDetail)}</span></div>` +
     `<table class="kv">` + rows.map(([k, v]) => `<tr><th>${k}</th><td>${escapeHtml(v)}</td></tr>`).join("") + extra + `</table>`;
 }
 
@@ -2792,8 +2876,11 @@ function renderInfo(body) {
   const sel = state.selected;
   if (!sel) { body.innerHTML = `<div class="empty">Select a note.</div>`; return; }
   const m = sel.meta || {};
+  const oi = state.orphanByPath && state.orphanByPath[sel.path];
   const rows = [
     ["Path", sel.path],
+    ["Connection state", oi ? oi.state : "linked"],
+    ["Why isolated", oi ? oi.why : "linked in at least one layer"],
     ["Note ID", m.note_id],
     ["Revision", m.revision_id],
     ["Content hash", m.content_hash],

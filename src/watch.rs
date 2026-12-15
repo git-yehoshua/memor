@@ -183,6 +183,14 @@ fn reconcile(
     };
     #[cfg(not(feature = "embed"))]
     let embedded = 0;
+    // Close the seam: a watch pass that embedded new chunks must also refresh
+    // semantic edges + communities, or vectors would be fresh and edges stale.
+    #[cfg(feature = "embed")]
+    if embedded > 0 {
+        store.rebuild_semantic_edges()?;
+        store.build_communities()?;
+        store.bump_graph_version()?;
+    }
     let _ = embedded;
     println!(
         "reconciled: {} changed, {} chunks, {} purged, {} embedded",

@@ -58,8 +58,20 @@ enum Cmd {
         #[arg(long, default_value_t = false)]
         verbose: bool,
     },
-    /// Show note/chunk/revision counts.
+    /// Show note/chunk/revision counts plus embedding, semantic, edge and orphan health.
     Status,
+    /// List unlinked notes with their state and reason; optionally mark one intentionally standalone.
+    Orphans {
+        /// Print the full JSON report instead of the compact text list.
+        #[arg(long, default_value_t = false)]
+        json: bool,
+        /// Mark this vault-relative note path as intentionally standalone (persisted; note untouched).
+        #[arg(long)]
+        standalone: Option<String>,
+        /// Reason for the standalone decision (required with --standalone).
+        #[arg(long)]
+        reason: Option<String>,
+    },
     /// Hybrid search (FTS5 + vectors when embedded) with citations.
     Search {
         query: String,
@@ -89,6 +101,8 @@ enum Cmd {
         #[arg(long)]
         limit: Option<usize>,
     },
+    /// One-pass intake: scan -> embed pending -> rebuild semantic edges + communities -> health report.
+    Intake,
     /// Watch the vault and auto-rescan on changes (Ctrl-C to stop).
     Watch {
         /// Debounce window for coalescing rapid saves.
@@ -330,6 +344,13 @@ async fn main() -> Result<()> {
                 "scan complete: {} changed notes, {} total chunks",
                 report.changed, report.total_chunks
             );
+            if report.chunks_pending > 0 || report.semantic_stale {
+                println!(
+                    "health: {} chunks pending embedding, semantic layer {} \u{2014} run `memor intake`",
+                    report.chunks_pending,
+                    if report.semantic_stale { "stale" } else { "current" }
+                );
+            }
             print_skipped(&report, verbose);
         }
         Cmd::Status => {
@@ -337,6 +358,52 @@ async fn main() -> Result<()> {
             let s = Store::open_existing(&v)?;
             let st = s.status()?;
             println!("{}", serde_json::to_string_pretty(&st)?);
+        }
+        Cmd::Orphans {
+            json,
+            standalone,
+            reason,
+        } => {
+            let v = Vault::open_existing(&root)?;
+            let s = Store::open_existing(&v)?;
+            if let Some(path) = standalone {
+                v.resolve(&path)
+                    .with_context(|| format!("invalid path {path}"))?;
+                let reason = reason
+                    .filter(|r| !r.trim().is_empty())
+                    .ok_or_else(|| anyhow::anyhow!("--reason is required with --standalone"))?;
+                let decision = s.mark_standalone(&path, &reason)?;
+                println!("{}", serde_json::to_string_pretty(&decision)?);
+            } else {
+                let report = s.orphan_report()?;
+                if json {
+                    println!("{}", serde_json::to_string_pretty(&report)?);
+                } else {
+                    println!(
+                        "notes: {} \u{00b7} unlinked: {} \u{00b7} chunks embedded: {}/{} \u{00b7} semantic: {}",
+                        report.total_notes,
+                        report.orphan_total,
+                        report.embedded_chunks,
+                        report.chunks,
+                        if report.semantic_stale { "stale" } else { "current" }
+                    );
+                    for key in [
+                        "pending",
+                        "no_candidate",
+                        "candidate",
+                        "rejected",
+                        "standalone",
+                    ] {
+                        println!(
+                            "  {key}: {}",
+                            report.states.get(key).copied().unwrap_or(0)
+                        );
+                    }
+                    for n in &report.notes {
+                        println!("{}\t{}\t{}", n.state, n.path, n.why);
+                    }
+                }
+            }
         }
         Cmd::Search {
             query,
@@ -399,6 +466,7 @@ async fn main() -> Result<()> {
                 // semantic clusters.
                 let semantic_edges = s.rebuild_semantic_edges()?;
                 s.build_communities()?;
+                s.bump_graph_version()?;
                 println!(
                     "{}",
                     serde_json::to_string_pretty(&serde_json::json!({
@@ -413,6 +481,37 @@ async fn main() -> Result<()> {
             {
                 let _ = limit;
                 anyhow::bail!("embed support not compiled in; rebuild with --features embed");
+            }
+        }
+        Cmd::Intake => {
+            {
+                let gv = Vault::open_existing(&root)?;
+                Store::open_existing(&gv)?;
+            }
+            #[cfg(feature = "embed")]
+            {
+                let v = Vault::open_existing(&root)?;
+                let mut s = Store::open_existing(&v)?;
+                let mut e = memor::embed::fastembed_provider::BgeSmallEmbedder::load()?;
+                let report = s.intake(&mut e)?;
+                println!("{}", serde_json::to_string_pretty(&report)?);
+                if !report.completed {
+                    anyhow::bail!(
+                        "intake incomplete: {}",
+                        report.stop_reason.as_deref().unwrap_or("unknown")
+                    );
+                }
+            }
+            #[cfg(not(feature = "embed"))]
+            {
+                let v = Vault::open_existing(&root)?;
+                let mut s = Store::open_existing(&v)?;
+                let report = s.intake()?;
+                println!("{}", serde_json::to_string_pretty(&report)?);
+                anyhow::bail!(
+                    "intake incomplete: {}",
+                    report.stop_reason.as_deref().unwrap_or("unknown")
+                );
             }
         }
         Cmd::Read { path } => {

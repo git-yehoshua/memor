@@ -503,8 +503,13 @@ impl Store {
         self.rebuild_graph_edges()?;
         self.apply_link_decisions()?;
         self.build_communities()?;
+        if note_count > 0 || excluded_purged > 0 {
+            self.set_meta("semantic_dirty", "1")?;
+        }
         self.bump_graph_version()?;
         let chunk_count = self.count_chunks()?;
+        let (embedded, live_total) = self.live_embedding_counts()?;
+        let semantic_stale = self.is_semantic_stale()?;
         Ok(ScanReport {
             changed: note_count,
             total_chunks: chunk_count,
@@ -513,6 +518,9 @@ impl Store {
             skipped_paths: walk.skipped_paths,
             rechunked: 0,
             snapshot: None,
+            chunks_embedded: embedded,
+            chunks_pending: live_total.saturating_sub(embedded),
+            semantic_stale,
         })
     }
 
@@ -1141,6 +1149,294 @@ impl Store {
             .ok())
     }
 
+    /// Non-cfg table probe so health reporting works in non-embed builds.
+    fn has_vec_map_table(&self) -> Result<bool> {
+        let n: i64 = self.conn.query_row(
+            "SELECT COUNT(*) FROM sqlite_master WHERE name IN ('vec_chunks','vec_map')",
+            [],
+            |r| r.get(0),
+        )?;
+        Ok(n == 2)
+    }
+
+    /// Chunk totals: (embedded, total). Uses the vector map when present;
+    /// in a non-embed build every chunk counts as pending. Counts all rows in
+    /// `chunks` so it reconciles with `Status.chunks` and `memor embed`.
+    fn live_embedding_counts(&self) -> Result<(usize, usize)> {
+        let total: i64 = self
+            .conn
+            .query_row("SELECT COUNT(*) FROM chunks", [], |r| r.get(0))?;
+        let embedded: i64 = if self.has_vec_map_table()? {
+            self.conn.query_row(
+                "SELECT COUNT(*) FROM chunks c JOIN vec_map m ON m.chunk_id = c.id",
+                [],
+                |r| r.get(0),
+            )?
+        } else {
+            0
+        };
+        Ok((embedded.max(0) as usize, total.max(0) as usize))
+    }
+
+    /// True when the semantic layer is absent, dirty, or behind the latest
+    /// note changes / pending embeddings.
+    pub fn is_semantic_stale(&self) -> Result<bool> {
+        let (embedded, total) = self.live_embedding_counts()?;
+        if total.saturating_sub(embedded) > 0 {
+            return Ok(true);
+        }
+        if self.get_meta("semantic_dirty")?.as_deref() == Some("1") {
+            return Ok(true);
+        }
+        if total > 0 && self.get_meta("semantic_built_at")?.is_none() {
+            return Ok(true);
+        }
+        Ok(false)
+    }
+
+    /// Active (non-rejected) edge counts grouped by layer.
+    pub fn active_edges_by_layer(
+        &self,
+    ) -> Result<std::collections::BTreeMap<String, usize>> {
+        let mut out = std::collections::BTreeMap::new();
+        let mut stmt = self
+            .conn
+            .prepare("SELECT layer, COUNT(*) FROM edges WHERE status != 'rejected' GROUP BY layer")?;
+        let rows = stmt.query_map([], |r| {
+            Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?))
+        })?;
+        for row in rows {
+            let (layer, n) = row?;
+            out.insert(layer, n.max(0) as usize);
+        }
+        Ok(out)
+    }
+
+    fn standalone_decisions_path(&self) -> std::path::PathBuf {
+        self.vault_root
+            .join(".memor")
+            .join("standalone-decisions.jsonl")
+    }
+
+    /// Read persisted standalone decisions (stable note-id keyed). Malformed
+    /// lines are skipped with a warning; later entries for the same note win.
+    pub fn read_standalone_decisions(&self) -> Result<Vec<StandaloneDecision>> {
+        let path = self.standalone_decisions_path();
+        if !path.exists() {
+            return Ok(Vec::new());
+        }
+        let text =
+            std::fs::read_to_string(&path).with_context(|| format!("read {}", path.display()))?;
+        let mut out: Vec<StandaloneDecision> = Vec::new();
+        for line in text.lines() {
+            let line = line.trim();
+            if line.is_empty() {
+                continue;
+            }
+            match serde_json::from_str::<StandaloneDecision>(line) {
+                Ok(d) => {
+                    out.retain(|x| x.note_id != d.note_id);
+                    out.push(d);
+                }
+                Err(e) => tracing::warn!("skip malformed standalone decision: {e}"),
+            }
+        }
+        Ok(out)
+    }
+
+    /// Persist an "intentionally standalone" decision for a live note. Does
+    /// not edit the note; idempotent for an already-decided note.
+    pub fn mark_standalone(&self, rel: &str, reason: &str) -> Result<StandaloneDecision> {
+        check_rel(rel)?;
+        let reason = reason.split_whitespace().collect::<Vec<_>>().join(" ");
+        if reason.is_empty() {
+            bail!("reason is required");
+        }
+        let Some((note, _)) = self.read_note_by_path(rel)? else {
+            bail!("note not found: {rel}");
+        };
+        let note_id = note.id.to_string();
+        if let Some(existing) = self
+            .read_standalone_decisions()?
+            .into_iter()
+            .find(|d| d.note_id == note_id)
+        {
+            return Ok(existing);
+        }
+        let decision = StandaloneDecision {
+            note_id: note_id.clone(),
+            path: rel.to_string(),
+            reason,
+            at: Utc::now().to_rfc3339(),
+        };
+        let path = self.standalone_decisions_path();
+        if let Some(parent) = path.parent() {
+            std::fs::create_dir_all(parent)?;
+        }
+        use std::io::Write;
+        let mut file = std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(&path)
+            .with_context(|| format!("open {}", path.display()))?;
+        writeln!(file, "{}", serde_json::to_string(&decision)?)?;
+        self.audit(
+            "standalone",
+            &note_id,
+            &format!("{rel} marked intentionally standalone: {}", decision.reason),
+        )?;
+        Ok(decision)
+    }
+
+    /// Compute the per-note orphan state report on demand (no schema change).
+    /// `notes` contains only unlinked notes; counts cover all live notes.
+    pub fn orphan_report(&self) -> Result<OrphanReport> {
+        let (embedded_total, chunks_total) = self.live_embedding_counts()?;
+        let pending_chunks = chunks_total.saturating_sub(embedded_total);
+        let semantic_stale = self.is_semantic_stale()?;
+        let semantic_built_at = self.get_meta("semantic_built_at")?;
+        let last_intake_at = self.get_meta("last_intake_at")?;
+        let vec_ok = self.has_vec_map_table()?;
+        let embedded_expr = if vec_ok {
+            "(SELECT COUNT(*) FROM chunks c JOIN vec_map m ON m.chunk_id = c.id WHERE c.note_id = n.id)"
+        } else {
+            "0"
+        };
+        let sql = format!(
+            "SELECT n.id, n.path, n.title, n.updated_at, \
+                    (SELECT COUNT(*) FROM chunks c WHERE c.note_id = n.id), \
+                    {embedded_expr} \
+             FROM notes n WHERE n.deleted = 0 ORDER BY n.path"
+        );
+        let rows: Vec<(String, String, String, String, i64, i64)> = self
+            .conn
+            .prepare(&sql)?
+            .query_map([], |r| {
+                Ok((
+                    r.get(0)?,
+                    r.get(1)?,
+                    r.get(2)?,
+                    r.get(3)?,
+                    r.get(4)?,
+                    r.get(5)?,
+                ))
+            })?
+            .collect::<std::result::Result<Vec<_>, _>>()?;
+
+        let mut degree: HashMap<String, usize> = HashMap::new();
+        {
+            let mut stmt = self
+                .conn
+                .prepare("SELECT src_note, dst_note FROM edges WHERE status != 'rejected'")?;
+            let edges = stmt.query_map([], |r| {
+                Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))
+            })?;
+            for row in edges {
+                let (src, dst) = row?;
+                *degree.entry(src).or_default() += 1;
+                *degree.entry(dst).or_default() += 1;
+            }
+        }
+        let decisions = self.read_link_decisions()?;
+        let standalone: HashMap<String, StandaloneDecision> = self
+            .read_standalone_decisions()?
+            .into_iter()
+            .map(|d| (d.note_id.clone(), d))
+            .collect();
+        let mut states: std::collections::BTreeMap<String, usize> =
+            std::collections::BTreeMap::new();
+        for key in [
+            "candidate",
+            "linked",
+            "no_candidate",
+            "pending",
+            "rejected",
+            "standalone",
+        ] {
+            states.insert(key.to_string(), 0);
+        }
+        let total_notes = rows.len();
+        let mut notes: Vec<OrphanNote> = Vec::new();
+        for (note_id, path, title, updated_at, total_i, embedded_i) in rows {
+            let total = total_i.max(0) as usize;
+            let embedded = embedded_i.max(0) as usize;
+            let edges = degree.get(&note_id).copied().unwrap_or(0);
+            let (state, why) = if edges > 0 {
+                ("linked", String::new())
+            } else if let Some(d) = standalone.get(&note_id) {
+                (
+                    "standalone",
+                    format!("marked intentionally standalone: {}", d.reason),
+                )
+            } else if !decisions
+                .iter()
+                .filter(|d| d.from == path || d.to == path)
+                .collect::<Vec<_>>()
+                .is_empty()
+            {
+                let reasons: Vec<&str> = decisions
+                    .iter()
+                    .filter(|d| d.from == path || d.to == path)
+                    .map(|d| d.reason.as_str())
+                    .collect();
+                (
+                    "rejected",
+                    format!(
+                        "{} rejected link decision(s): {}",
+                        reasons.len(),
+                        reasons.iter().take(2).cloned().collect::<Vec<_>>().join("; ")
+                    ),
+                )
+            } else if embedded < total || semantic_stale {
+                let mut parts: Vec<String> = Vec::new();
+                if embedded < total {
+                    parts.push(format!("{} of {} chunks await embedding", total - embedded, total));
+                }
+                if semantic_stale {
+                    parts.push("semantic layer stale (not rebuilt after latest changes)".to_string());
+                }
+                if parts.is_empty() {
+                    parts.push("processing pending".to_string());
+                }
+                ("pending", parts.join("; "))
+            } else {
+                (
+                    "no_candidate",
+                    format!(
+                        "processed: {embedded}/{total} chunks embedded, semantic current, 0 edges in all layers"
+                    ),
+                )
+            };
+            *states.entry(state.to_string()).or_default() += 1;
+            if state != "linked" {
+                notes.push(OrphanNote {
+                    note_id,
+                    path,
+                    title,
+                    state: state.to_string(),
+                    why,
+                    chunks: total,
+                    embedded_chunks: embedded,
+                    edges,
+                    updated_at,
+                });
+            }
+        }
+        let linked = states.get("linked").copied().unwrap_or(0);
+        Ok(OrphanReport {
+            total_notes,
+            orphan_total: total_notes.saturating_sub(linked),
+            states,
+            notes,
+            chunks: chunks_total,
+            embedded_chunks: embedded_total,
+            pending_chunks,
+            semantic_stale,
+            semantic_built_at,
+            last_intake_at,
+        })
+    }
+
     pub fn status(&self) -> Result<Status> {
         let notes: i64 =
             self.conn
@@ -1175,6 +1471,10 @@ impl Store {
         let skipped = walk_vault(&self.vault_root, &excludes, false)
             .map(|w| w.skipped)
             .unwrap_or_default();
+        let (embedded, total_live) = self.live_embedding_counts()?;
+        let semantic_stale = self.is_semantic_stale()?;
+        let edges_by_layer = self.active_edges_by_layer()?;
+        let orphan = self.orphan_report()?;
         Ok(Status {
             notes: notes as usize,
             chunks: chunks as usize,
@@ -1184,6 +1484,14 @@ impl Store {
             db_size_bytes: self.db_bytes(),
             schema_version,
             skipped,
+            chunks_embedded: embedded,
+            chunks_pending: total_live.saturating_sub(embedded),
+            semantic_stale,
+            semantic_built_at: self.get_meta("semantic_built_at")?,
+            edges_by_layer,
+            orphan_states: orphan.states,
+            orphan_total: orphan.orphan_total,
+            last_intake_at: orphan.last_intake_at,
         })
     }
 
@@ -1576,7 +1884,7 @@ impl Store {
             .unwrap_or(0))
     }
 
-    fn bump_graph_version(&self) -> Result<()> {
+    pub fn bump_graph_version(&self) -> Result<()> {
         let next = self.graph_version()?.saturating_add(1);
         self.set_meta("graph_version", &next.to_string())
     }
@@ -1623,6 +1931,7 @@ impl Store {
         self.apply_link_decisions()?;
         let t3 = std::time::Instant::now();
         self.build_communities()?;
+        self.set_meta("semantic_dirty", "1")?;
         let t4 = std::time::Instant::now();
         if std::env::var_os("MEMOR_WRITE_DEBUG").is_some() {
             eprintln!(
@@ -1649,6 +1958,7 @@ impl Store {
         self.apply_link_decisions()?;
         let t3 = std::time::Instant::now();
         self.build_communities()?;
+        self.set_meta("semantic_dirty", "1")?;
         let t4 = std::time::Instant::now();
         if std::env::var_os("MEMOR_WRITE_DEBUG").is_some() {
             eprintln!(
@@ -2018,6 +2328,211 @@ impl Store {
             }
         }
 
+        // Citation tier (Phase 2): deterministic authorial references that are
+        // neither Markdown links nor full-title mentions. Two sources:
+        //   1. unique Markdown filenames (`foo.md`, stem >= 8 chars) appearing
+        //      with word-boundary matching. Requiring the `.md` suffix avoids
+        //      English-word false positives like "deployment" -> DEPLOYMENT.md;
+        //   2. decision IDs (D-127) resolving to ONE definition site, where a
+        //      definition is a heading containing the id or a table row whose
+        //      first cell is exactly the id. Multiple candidate sites prefer a
+        //      single decision-path enumerator; otherwise the id is ambiguous
+        //      and produces no edge.
+        // Derived and proposed only; never written into notes.
+        let mut citation_terms: HashMap<String, Option<(String, String, String)>> = HashMap::new();
+        {
+            let mut add_cit = |raw: &str, path: &str, method: &str| {
+                let display = raw.trim().to_string();
+                let key = display.to_ascii_lowercase();
+                if display.is_empty() || !live_path.contains_key(path) {
+                    return;
+                }
+                let value = (display, path.to_string(), method.to_string());
+                match citation_terms.get_mut(&key) {
+                    None => {
+                        citation_terms.insert(key, Some(value));
+                    }
+                    Some(slot) => {
+                        if slot.as_ref().map(|(_, p, _)| p.as_str()) != Some(path) {
+                            *slot = None;
+                        }
+                    }
+                }
+            };
+            for path in live_path.keys() {
+                let base = path.rsplit('/').next().unwrap_or(path);
+                if let Some(stem) = base.strip_suffix(".md") {
+                    if stem.chars().count() >= 8 {
+                        add_cit(base, path, "basename-citation");
+                    }
+                }
+            }
+            let mut def_sites: HashMap<String, HashSet<String>> = HashMap::new();
+            let mut stmt = self.conn.prepare(
+                "SELECT n.path, c.heading_path, c.text FROM chunks c JOIN notes n ON n.id = c.note_id WHERE n.deleted = 0",
+            )?;
+            let rows = stmt.query_map([], |r| {
+                Ok((
+                    r.get::<_, String>(0)?,
+                    r.get::<_, String>(1)?,
+                    r.get::<_, String>(2)?,
+                ))
+            })?;
+            for row in rows {
+                let (path, heading_json, text) = row?;
+                if let Ok(headings) = serde_json::from_str::<Vec<String>>(&heading_json) {
+                    for h in headings {
+                        for id in crate::markdown::extract_decision_ids(&h) {
+                            def_sites.entry(id).or_default().insert(path.clone());
+                        }
+                    }
+                }
+                for line in text.lines() {
+                    let t = line.trim();
+                    let Some(rest) = t.strip_prefix('|') else { continue };
+                    let first = rest.split('|').next().unwrap_or("").trim();
+                    let ids = crate::markdown::extract_decision_ids(first);
+                    if ids.len() == 1 {
+                        let cleaned = first.trim_matches(|c: char| {
+                            c == '`' || c == '*' || c.is_whitespace()
+                        });
+                        if cleaned.eq_ignore_ascii_case(&ids[0]) {
+                            def_sites.entry(ids[0].clone()).or_default().insert(path.clone());
+                        }
+                    }
+                }
+            }
+            drop(stmt);
+            for (id, sites) in def_sites {
+                let chosen = if sites.len() == 1 {
+                    sites.iter().next().cloned()
+                } else {
+                    let preferred: Vec<&String> = sites
+                        .iter()
+                        .filter(|p| p.to_ascii_lowercase().contains("decision"))
+                        .collect();
+                    if preferred.len() == 1 {
+                        Some(preferred[0].clone())
+                    } else {
+                        None
+                    }
+                };
+                if let Some(path) = chosen {
+                    add_cit(&id, &path, "decision-id-citation");
+                }
+            }
+        }
+        struct CitCand {
+            needle: String,
+            target_path: String,
+            method: String,
+        }
+        let cit_cands: Vec<CitCand> = citation_terms
+            .values()
+            .filter_map(|v| v.as_ref())
+            .map(|(display, path, method)| CitCand {
+                needle: display.to_lowercase(),
+                target_path: path.clone(),
+                method: method.clone(),
+            })
+            .collect();
+        let mut cit_by_first: HashMap<&str, Vec<usize>> = HashMap::new();
+        let mut cit_by_first_touched: HashMap<&str, Vec<usize>> = HashMap::new();
+        for (ci, c) in cit_cands.iter().enumerate() {
+            let Some(tok) = first_token(&c.needle) else { continue };
+            cit_by_first.entry(tok).or_default().push(ci);
+            if touched.is_some_and(|t| t.contains(&c.target_path)) {
+                cit_by_first_touched.entry(tok).or_default().push(ci);
+            }
+        }
+        if !cit_cands.is_empty() {
+            for (src_id, src_path, _, src_text) in &texts {
+                let src_touched = touched.map_or(true, |t| t.contains(src_path.as_str()));
+                let index: &HashMap<&str, Vec<usize>> = if src_touched {
+                    &cit_by_first
+                } else {
+                    &cit_by_first_touched
+                };
+                if index.is_empty() {
+                    continue;
+                }
+                let lower = src_text.to_lowercase();
+                let mut hits: HashMap<usize, Vec<(u32, u32)>> = HashMap::new();
+                let mut in_fence = false;
+                for (ln, line) in lower.split('\n').enumerate() {
+                    let trimmed = line.trim_start();
+                    if trimmed.starts_with("```") || trimmed.starts_with("~~~") {
+                        in_fence = !in_fence;
+                        continue;
+                    }
+                    if in_fence {
+                        continue;
+                    }
+                    let mut seen: HashSet<&str> = HashSet::new();
+                    for tok in line
+                        .split(|c: char| !c.is_alphanumeric())
+                        .filter(|tok| !tok.is_empty())
+                    {
+                        if !seen.insert(tok) {
+                            continue;
+                        }
+                        let Some(list) = index.get(tok) else { continue };
+                        for &ci in list {
+                            if crate::markdown::contains_mention(line, &cit_cands[ci].needle) {
+                                let l = (ln + 1) as u32;
+                                hits.entry(ci).or_default().push((l, l));
+                            }
+                        }
+                    }
+                }
+                if hits.is_empty() {
+                    continue;
+                }
+                let Some((_, src_rev)) = by_id.get(src_id) else {
+                    continue;
+                };
+                for (ci, lines) in hits {
+                    let cand = &cit_cands[ci];
+                    let Some((target_id, target_rev)) = live_path.get(&cand.target_path) else {
+                        continue;
+                    };
+                    if src_id == target_id {
+                        continue;
+                    }
+                    let pair = if src_id <= target_id {
+                        (src_id.clone(), target_id.clone())
+                    } else {
+                        (target_id.clone(), src_id.clone())
+                    };
+                    if explicit_pairs.contains(&pair) {
+                        continue;
+                    }
+                    let (weight, confidence) = if cand.method == "decision-id-citation" {
+                        (0.75, 0.70)
+                    } else {
+                        (0.70, 0.65)
+                    };
+                    let evidence: Vec<(u32, u32)> = lines.iter().take(5).copied().collect();
+                    let draft = Draft {
+                        src_id: src_id.clone(),
+                        dst_id: target_id.clone(),
+                        src_path: src_path.clone(),
+                        dst_path: cand.target_path.clone(),
+                        layer: "citation",
+                        kind: "cites",
+                        weight,
+                        confidence,
+                        method: cand.method.clone(),
+                        src_rev: src_rev.clone(),
+                        dst_rev: Some(target_rev.clone()),
+                        evidence,
+                    };
+                    let dkey = (pair.0, pair.1, "citation", "cites");
+                    drafts.entry(dkey).or_insert(draft);
+                }
+            }
+        }
+
         let mut ordered: Vec<&Draft> = drafts.values().collect();
         ordered.sort_by(|a, b| {
             (a.layer, a.src_path.as_str(), a.dst_path.as_str()).cmp(&(
@@ -2033,22 +2548,22 @@ impl Store {
         match touched {
             None => {
                 tx.execute(
-                    "DELETE FROM edge_evidence WHERE edge_id IN (SELECT id FROM edges WHERE layer IN ('explicit','lexical'))",
+                    "DELETE FROM edge_evidence WHERE edge_id IN (SELECT id FROM edges WHERE layer IN ('explicit','lexical','citation'))",
                     [],
                 )?;
                 tx.execute(
-                    "DELETE FROM edges WHERE layer IN ('explicit','lexical')",
+                    "DELETE FROM edges WHERE layer IN ('explicit','lexical','citation')",
                     [],
                 )?;
             }
             Some(t) => {
                 for p in t {
                     tx.execute(
-                        "DELETE FROM edge_evidence WHERE edge_id IN (SELECT id FROM edges WHERE layer IN ('explicit','lexical') AND (src_path = ?1 OR dst_path = ?1))",
+                        "DELETE FROM edge_evidence WHERE edge_id IN (SELECT id FROM edges WHERE layer IN ('explicit','lexical','citation') AND (src_path = ?1 OR dst_path = ?1))",
                         params![p],
                     )?;
                     tx.execute(
-                        "DELETE FROM edges WHERE layer IN ('explicit','lexical') AND (src_path = ?1 OR dst_path = ?1)",
+                        "DELETE FROM edges WHERE layer IN ('explicit','lexical','citation') AND (src_path = ?1 OR dst_path = ?1)",
                         params![p],
                     )?;
                 }
@@ -2497,6 +3012,8 @@ impl Store {
             written += 1;
         }
         tx.commit()?;
+        self.set_meta("semantic_built_at", &Utc::now().to_rfc3339())?;
+        self.set_meta("semantic_dirty", "0")?;
         Ok(written)
     }
 
@@ -3155,7 +3672,88 @@ impl Store {
                 done += 1;
             }
         }
+        if done > 0 {
+            self.set_meta("semantic_dirty", "1")?;
+        }
         Ok(done)
+    }
+
+    /// One-pass intake: scan -> embed all pending chunks -> rebuild semantic
+    /// edges + communities -> report health. Idempotent; reports the stage it
+    /// stopped at instead of claiming success with pending vectors.
+    #[cfg(feature = "embed")]
+    pub fn intake(
+        &mut self,
+        provider: &mut dyn crate::embed::EmbeddingProvider,
+    ) -> Result<IntakeReport> {
+        let scan = self.scan_with_excludes(&[], false)?;
+        let total_pending = self.vec_pending_count()?;
+        let mut embedded = 0usize;
+        loop {
+            let n = self.embed_pending(provider, 1000)?;
+            if n == 0 {
+                break;
+            }
+            embedded += n;
+        }
+        let pending_after = self.vec_pending_count()?;
+        let stalled = pending_after > 0;
+        let semantic_edges = self.rebuild_semantic_edges()?;
+        let communities = self.build_communities()?;
+        self.bump_graph_version()?;
+        let completed = !stalled;
+        let stop_reason = if stalled {
+            Some(format!(
+                "embed stalled with {pending_after} chunk(s) pending (of {total_pending})"
+            ))
+        } else {
+            None
+        };
+        if completed {
+            self.set_meta("last_intake_at", &Utc::now().to_rfc3339())?;
+        }
+        let status = self.status()?;
+        let orphan_total = status.orphan_total;
+        let orphan_states = status.orphan_states.clone();
+        Ok(IntakeReport {
+            completed,
+            stop_reason,
+            changed_notes: scan.changed,
+            embedded_chunks: embedded,
+            semantic_edges,
+            communities,
+            notes: status.notes,
+            chunks: status.chunks,
+            orphan_total,
+            orphan_states,
+            status,
+        })
+    }
+
+    /// Scan-only fallback for builds without the `embed` feature. Always
+    /// reports `completed: false` with the stage that could not run.
+    #[cfg(not(feature = "embed"))]
+    pub fn intake(&mut self) -> Result<IntakeReport> {
+        let scan = self.scan_with_excludes(&[], false)?;
+        let communities = self.community_count()?;
+        let status = self.status()?;
+        let orphan_total = status.orphan_total;
+        let orphan_states = status.orphan_states.clone();
+        Ok(IntakeReport {
+            completed: false,
+            stop_reason: Some(
+                "embed support not compiled in; rebuild with --features embed".to_string(),
+            ),
+            changed_notes: scan.changed,
+            embedded_chunks: 0,
+            semantic_edges: 0,
+            communities,
+            notes: status.notes,
+            chunks: status.chunks,
+            orphan_total,
+            orphan_states,
+            status,
+        })
     }
 
     /// Embed all chunks missing vectors, looping in `batch`-sized passes until
@@ -3791,6 +4389,75 @@ pub struct Status {
     /// by reason (recomputed on demand; no new table).
     #[serde(default)]
     pub skipped: SkippedCounts,
+    /// Live chunks that have a stored embedding vector.
+    pub chunks_embedded: usize,
+    /// Live chunks still awaiting embedding.
+    pub chunks_pending: usize,
+    /// True when the semantic edge layer is missing, dirty, or behind the
+    /// latest note changes / pending embeddings.
+    pub semantic_stale: bool,
+    pub semantic_built_at: Option<String>,
+    pub edges_by_layer: std::collections::BTreeMap<String, usize>,
+    /// Unlinked notes split by state: pending, no_candidate, candidate,
+    /// rejected, standalone. `linked` is the remainder.
+    pub orphan_states: std::collections::BTreeMap<String, usize>,
+    pub orphan_total: usize,
+    pub last_intake_at: Option<String>,
+}
+
+/// A persisted decision that an unlinked note is intentionally standalone.
+/// Keyed by stable note id; stored in `.memor/standalone-decisions.jsonl`.
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+pub struct StandaloneDecision {
+    pub note_id: String,
+    pub path: String,
+    pub reason: String,
+    pub at: String,
+}
+
+/// One unlinked note with its state and plain-language reason.
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct OrphanNote {
+    pub note_id: String,
+    pub path: String,
+    pub title: String,
+    pub state: String,
+    pub why: String,
+    pub chunks: usize,
+    pub embedded_chunks: usize,
+    pub edges: usize,
+    pub updated_at: String,
+}
+
+/// Health + state report for unlinked notes (no-link notes only in `notes`).
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct OrphanReport {
+    pub total_notes: usize,
+    pub orphan_total: usize,
+    pub states: std::collections::BTreeMap<String, usize>,
+    pub notes: Vec<OrphanNote>,
+    pub chunks: usize,
+    pub embedded_chunks: usize,
+    pub pending_chunks: usize,
+    pub semantic_stale: bool,
+    pub semantic_built_at: Option<String>,
+    pub last_intake_at: Option<String>,
+}
+
+/// Result of one `memor intake` pass: scan -> embed -> semantic -> communities.
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct IntakeReport {
+    pub completed: bool,
+    pub stop_reason: Option<String>,
+    pub changed_notes: usize,
+    pub embedded_chunks: usize,
+    pub semantic_edges: usize,
+    pub communities: usize,
+    pub notes: usize,
+    pub chunks: usize,
+    pub orphan_total: usize,
+    pub orphan_states: std::collections::BTreeMap<String, usize>,
+    pub status: Status,
 }
 
 /// Extended result of `scan_with_excludes`: index deltas plus skip and purge
@@ -3810,6 +4477,13 @@ pub struct ScanReport {
     /// DB snapshot taken before the rebuild (rebuild only).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub snapshot: Option<std::path::PathBuf>,
+    /// Live chunks that have a stored embedding vector.
+    pub chunks_embedded: usize,
+    /// Live chunks still awaiting embedding.
+    pub chunks_pending: usize,
+    /// True when the semantic edge layer is missing, dirty, or behind the
+    /// latest note changes / pending embeddings.
+    pub semantic_stale: bool,
 }
 
 fn is_zero(n: &usize) -> bool {
@@ -5958,5 +6632,172 @@ mod tests {
         let st = store.status().expect("read-only status under write lock");
         assert_eq!(st.notes, 1);
         h.join().expect("holder done");
+    }
+
+    #[test]
+    fn orphan_report_linked_pending_standalone_and_rejected_states() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let vault_path = dir.path().join("orphans");
+        let vault = Vault::open(&vault_path).expect("open vault");
+        let mut store = Store::open(&vault).expect("open store");
+        store.create_note("a.md", "# A\n\nalpha body\n").unwrap();
+        store
+            .create_note("b.md", "# B\n\nsee [[a.md]]\n")
+            .unwrap();
+        store.create_note("c.md", "# C\n\nlonely body\n").unwrap();
+        store.create_note("d.md", "# D\n\nother lonely\n").unwrap();
+
+        let report = store.orphan_report().unwrap();
+        assert_eq!(report.total_notes, 4);
+        assert_eq!(report.states.get("linked").copied(), Some(2));
+        assert_eq!(report.states.get("pending").copied(), Some(2));
+        assert!(report.notes.iter().all(|n| n.path == "c.md" || n.path == "d.md"));
+        let c = report.notes.iter().find(|n| n.path == "c.md").unwrap();
+        assert_eq!(c.state, "pending");
+        assert!(c.why.contains("await embedding") || c.why.contains("semantic layer stale"), "{}", c.why);
+
+        // Standalone decision persists and overrides pending.
+        let d = store.mark_standalone("c.md", "one-off runbook").unwrap();
+        assert_eq!(d.reason, "one-off runbook");
+        let report2 = store.orphan_report().unwrap();
+        let c2 = report2.notes.iter().find(|n| n.path == "c.md").unwrap();
+        assert_eq!(c2.state, "standalone");
+        assert!(c2.why.contains("one-off runbook"), "{}", c2.why);
+
+        // Rejection decision surfaces on the pair's remaining isolated note.
+        store.reject_link("d.md", "a.md", "unrelated").unwrap();
+        let report3 = store.orphan_report().unwrap();
+        let d3 = report3.notes.iter().find(|n| n.path == "d.md").unwrap();
+        assert_eq!(d3.state, "rejected");
+        assert!(d3.why.contains("unrelated"), "{}", d3.why);
+
+        // Reopen from disk: the standalone sidecar survives.
+        drop(store);
+        let vault2 = Vault::open(&vault_path).expect("reopen vault");
+        let store2 = Store::open(&vault2).expect("reopen store");
+        let report4 = store2.orphan_report().unwrap();
+        let c4 = report4.notes.iter().find(|n| n.path == "c.md").unwrap();
+        assert_eq!(c4.state, "standalone");
+    }
+
+    #[test]
+    fn status_and_scan_report_health_fields() {
+        let (_tmp, mut store) = test_store("health-fields");
+        store.create_note("a.md", "# A\n\nalpha body\n").unwrap();
+        store
+            .create_note("b.md", "# B\n\nsee [[a.md]]\n")
+            .unwrap();
+        let st = store.status().unwrap();
+        assert_eq!(st.notes, 2);
+        assert_eq!(st.edges_by_layer.get("explicit").copied(), Some(1));
+        assert!(st.chunks_pending >= 1);
+        assert!(st.semantic_stale);
+        assert_eq!(st.orphan_total, st.orphan_states.values().sum::<usize>() - st.orphan_states.get("linked").copied().unwrap_or(0));
+        let scan = store.scan_with_excludes(&[], false).unwrap();
+        assert!(scan.semantic_stale);
+        assert!(scan.chunks_pending >= 1);
+    }
+
+    #[cfg(feature = "embed")]
+    #[test]
+    fn intake_embeds_reports_no_candidate_for_isolated_note() {
+        use crate::embed::StubEmbedder;
+        let (_tmp, mut store) = test_store("vault-intake");
+        store.create_note("a.md", "# A\n\nalpha body only\n").unwrap();
+        let mut stub = StubEmbedder;
+        let rep = store.intake(&mut stub).unwrap();
+        assert!(rep.completed, "{rep:?}");
+        assert_eq!(rep.status.chunks_pending, 0);
+        assert!(!rep.status.semantic_stale);
+        assert!(rep.status.semantic_built_at.is_some());
+        assert!(rep.status.last_intake_at.is_some());
+        assert_eq!(rep.orphan_states.get("no_candidate").copied(), Some(1));
+        assert_eq!(rep.orphan_total, 1);
+        let report = store.orphan_report().unwrap();
+        let a = report.notes.iter().find(|n| n.path == "a.md").unwrap();
+        assert_eq!(a.state, "no_candidate");
+        assert!(a.why.contains("processed"), "{}", a.why);
+    }
+
+    #[test]
+    fn citation_edges_basename_decision_id_and_ambiguity() {
+        let (_tmp, mut store) = test_store("citation-tier");
+        store
+            .create_note(
+                "docs/decisions/register.md",
+                "# Register\n\n## D-127 — Pack decision\n\nbody\n",
+            )
+            .unwrap();
+        store
+            .create_note(
+                "docs/2026-12-14-unique-target-note.md",
+                "# Unique target\n\nbody\n",
+            )
+            .unwrap();
+        store
+            .create_note(
+                "notes/source.md",
+                "# Source\n\nSee `docs/2026-12-14-unique-target-note.md` and D-127.\n\n## D-200 — Candidate A\n\ntext\n",
+            )
+            .unwrap();
+        store
+            .create_note("notes/other.md", "# Other\n\n## D-200 — Candidate B\n\ntext\n")
+            .unwrap();
+        store
+            .create_note(
+                "notes/fenced.md",
+                "# Fenced\n\n```\ndocs/2026-12-14-unique-target-note.md\n```\n",
+            )
+            .unwrap();
+        store.scan_with_excludes(&[], false).unwrap();
+        let edges = store.graph_edges().unwrap();
+        let cit: Vec<_> = edges.iter().filter(|e| e.layer == "citation").collect();
+        assert!(
+            cit.iter().any(|e| {
+                e.src_path == "notes/source.md"
+                    && e.dst_path == "docs/2026-12-14-unique-target-note.md"
+                    && e.kind == "cites"
+                    && e.method == "basename-citation"
+                    && !e.evidence.is_empty()
+            }),
+            "{cit:?}"
+        );
+        assert!(
+            cit.iter().any(|e| {
+                e.src_path == "notes/source.md"
+                    && e.dst_path == "docs/decisions/register.md"
+                    && e.method == "decision-id-citation"
+            }),
+            "{cit:?}"
+        );
+        // Ambiguous D-200 (two definition sites, neither a decision path) creates no edge.
+        assert!(
+            cit.iter().all(|e| !(e.src_path == "notes/source.md" && e.dst_path == "notes/other.md")),
+            "{cit:?}"
+        );
+        // Fenced code block mention is ignored.
+        assert!(
+            cit.iter().all(|e| e.src_path != "notes/fenced.md"),
+            "{cit:?}"
+        );
+        // Rejection of a citation edge survives a rebuild (D7 sidecar).
+        store
+            .reject_link(
+                "notes/source.md",
+                "docs/2026-12-14-unique-target-note.md",
+                "not a real relation",
+            )
+            .unwrap();
+        store.scan_with_excludes(&[], false).unwrap();
+        let after = store.graph_edges().unwrap();
+        let rej = after
+            .iter()
+            .find(|e| {
+                e.layer == "citation"
+                    && e.src_path == "notes/source.md"
+                    && e.dst_path == "docs/2026-12-14-unique-target-note.md"
+            })
+            .expect("rejected citation edge row remains for audit");
+        assert_eq!(rej.status, "rejected");
     }
 }

@@ -470,6 +470,38 @@ pub(crate) fn contains_mention(hay: &str, needle: &str) -> bool {
     false
 }
 
+/// Decision-id tokens like `D-127` (case-insensitive D, 2-4 digits, alphanumeric
+/// boundaries). Returned normalized uppercase and deduplicated in first-seen order.
+pub fn extract_decision_ids(text: &str) -> Vec<String> {
+    let bytes = text.as_bytes();
+    let mut out: Vec<String> = Vec::new();
+    let mut i = 0usize;
+    while i + 3 < bytes.len() {
+        let is_d = bytes[i] == b'D' || bytes[i] == b'd';
+        let prev_ok = i == 0
+            || (!bytes[i - 1].is_ascii_alphanumeric() && bytes[i - 1] != b'-');
+        if is_d && bytes[i + 1] == b'-' && prev_ok {
+            let mut j = i + 2;
+            while j < bytes.len() && bytes[j].is_ascii_digit() {
+                j += 1;
+            }
+            let digits = j - (i + 2);
+            let next_ok = j >= bytes.len()
+                || (!bytes[j].is_ascii_alphanumeric() && bytes[j] != b'-');
+            if (2..=4).contains(&digits) && next_ok {
+                let id = format!("D-{}", &text[i + 2..j]);
+                if !out.iter().any(|x| x == &id) {
+                    out.push(id);
+                }
+                i = j;
+                continue;
+            }
+        }
+        i += 1;
+    }
+    out
+}
+
 fn normalize_link_target(note_dir: &str, raw: &str) -> Option<String> {
     let raw = raw.trim();
     if raw.is_empty() || raw.starts_with('#') {
@@ -947,6 +979,17 @@ mod tests {
     fn finds_word_boundary_mentions_case_insensitive() {
         let text = "Alpha\nBeta Note Long here\nxBeta Note Longy\nbeta note long\n";
         assert_eq!(find_mentions(text, "Beta Note Long"), vec![2, 4]);
+    }
+
+    #[test]
+    fn extracts_decision_ids_with_boundaries() {
+        let text = "See D-127, d-045 and AD-D-999 plus D-12x and D-127 again.";
+        assert_eq!(
+            extract_decision_ids(text),
+            vec!["D-127".to_string(), "D-045".to_string()]
+        );
+        assert!(extract_decision_ids("### D-062 Decision Lock").contains(&"D-062".to_string()));
+        assert!(extract_decision_ids("D-1 too short D-12345 too long").is_empty());
     }
 
     #[test]

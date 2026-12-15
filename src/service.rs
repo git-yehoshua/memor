@@ -155,6 +155,11 @@ async fn guard_middleware(
 /// `Store` calls as the CLI (no new query engine).
 const UI_HTML: &str = include_str!("ui.html");
 
+/// Canonical branding assets (`assets/branding/` is the single source of
+/// truth; served compiled-in so the binary works from any cwd).
+const BRAND_LOGO_SVG: &str = include_str!("../assets/branding/memor-logo.svg");
+const BRAND_NAME_SVG: &str = include_str!("../assets/branding/memor-brand-name.svg");
+
 #[derive(Clone)]
 struct UiState {
     /// Vaults this server exposes (registry + session vault). Requests name a
@@ -188,6 +193,32 @@ fn resolve_vault(
 
 async fn ui_index() -> axum::response::Html<&'static str> {
     axum::response::Html(UI_HTML)
+}
+
+async fn brand_logo() -> impl axum::response::IntoResponse {
+    (
+        [
+            (
+                axum::http::header::CONTENT_TYPE,
+                "image/svg+xml; charset=utf-8",
+            ),
+            (axum::http::header::CACHE_CONTROL, "public, max-age=3600"),
+        ],
+        BRAND_LOGO_SVG,
+    )
+}
+
+async fn brand_name() -> impl axum::response::IntoResponse {
+    (
+        [
+            (
+                axum::http::header::CONTENT_TYPE,
+                "image/svg+xml; charset=utf-8",
+            ),
+            (axum::http::header::CACHE_CONTROL, "public, max-age=3600"),
+        ],
+        BRAND_NAME_SVG,
+    )
 }
 
 #[derive(serde::Deserialize)]
@@ -277,6 +308,21 @@ async fn api_status(
     .await
     .map_err(ui_err)?
     .map(|st| axum::Json(serde_json::to_value(&st).unwrap_or(serde_json::Value::Null)))
+}
+
+async fn api_orphans(
+    axum::extract::State(state): axum::extract::State<UiState>,
+    axum::extract::Query(p): axum::extract::Query<StatusParams>,
+) -> Result<axum::Json<serde_json::Value>, (axum::http::StatusCode, String)> {
+    let (_vault_id, root) = resolve_vault(&state, p.vault.as_deref())?;
+    tokio::task::spawn_blocking(move || {
+        let v = crate::vault::Vault::open_existing(&root).map_err(ui_err)?;
+        let s = crate::store::Store::open_existing(&v).map_err(ui_err)?;
+        s.orphan_report().map_err(ui_err)
+    })
+    .await
+    .map_err(ui_err)?
+    .map(|report| axum::Json(serde_json::to_value(&report).unwrap_or(serde_json::Value::Null)))
 }
 
 async fn api_search(
@@ -784,7 +830,10 @@ pub async fn serve_http(
     };
     let app = axum::Router::new()
         .route("/", axum::routing::get(ui_index))
+        .route("/brand/memor-logo.svg", axum::routing::get(brand_logo))
+        .route("/brand/memor-brand-name.svg", axum::routing::get(brand_name))
         .route("/api/status", axum::routing::get(api_status))
+        .route("/api/orphans", axum::routing::get(api_orphans))
         .route("/api/search", axum::routing::get(api_search))
         .route("/api/read", axum::routing::get(api_read))
         .route("/api/read-section", axum::routing::get(api_read_section))

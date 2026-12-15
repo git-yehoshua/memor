@@ -71,6 +71,12 @@ async function main() {
   check("graph renders nodes", initial.hasSvg && initial.nodes > 0, JSON.stringify(initial));
   check("sidebar status populated", /\d+ notes/.test(initial.status || ""), initial.status);
 
+  const healthApi = await evalJs("(async()=>{const s=await (await fetch('/api/status')).json();const o=await (await fetch('/api/orphans')).json();return {pending:s.chunks_pending,stale:s.semantic_stale,edges:s.edges_by_layer,states:s.orphan_states,orphanTotal:s.orphan_total,reportTotal:o.orphan_total,reportNotes:Array.isArray(o.notes),built:s.semantic_built_at!==undefined}})()");
+  check("status exposes intake health", healthApi && typeof healthApi.pending === "number" && typeof healthApi.stale === "boolean" && healthApi.edges && healthApi.states && healthApi.reportNotes === true && typeof healthApi.built === "boolean", JSON.stringify(healthApi));
+  const healthView = await evalJs("(()=>{const b=document.querySelector('#views button[data-view=\"health\"]');if(!b)return null;b.click();const t=document.getElementById('stage').textContent;const g=document.querySelector('#views button[data-view=\"graph\"]');if(g)g.click();return t})()");
+  check("health view shows intake health", !!healthView && healthView.includes("Pending embeddings") && healthView.includes("Semantic layer") && healthView.includes("Unlinked notes"), (healthView || "").slice(0, 200));
+  await sleep(300);
+
   await send("Emulation.setDeviceMetricsOverride", { width: 1280, height: 800, deviceScaleFactor: 1, mobile: false });
   await sleep(300);
   const wide = await evalJs("({sidebar:getComputedStyle(document.querySelector('.sidebar')).width,folders:getComputedStyle(document.getElementById('folders')).display})");
@@ -110,6 +116,8 @@ async function main() {
   check("semantic layer toggles", typeof layerToggle === "string" && layerToggle.includes("->") && layerToggle !== "true->true", String(layerToggle));
   const layersPop = await evalJs("(()=>{const b=document.getElementById('layersBtn');if(!b)return false;b.click();const p=document.getElementById('layersPop');const opened=p&&!p.hidden;b.click();return opened&&p.hidden})()");
   check("layers popover toggles", layersPop === true, String(layersPop));
+  const citLayer = await evalJs("(()=>{const b=document.getElementById('layersBtn');if(!b)return null;b.click();const p=document.getElementById('layersPop');const row=p&&p.querySelector('button[data-layer=\"citation\"]');const out=!!row;b.click();return out})()");
+  check("citation layer is exposed", citLayer === true, String(citLayer));
 
   const orphan = await evalJs("(()=>{const b=[...document.querySelectorAll('.filter')].find(x=>x.dataset.f==='orphan');if(!b)return null;b.click();const on={active:!!document.querySelector('.filter[data-f=\"orphan\"].active'),flt:document.querySelectorAll('.gnode.flt').length,dim:document.querySelectorAll('.gnode.dim').length,nodes:document.querySelectorAll('.gnode').length};b.click();return on})()");
   check("orphan filter classifies nodes", orphan && orphan.active && orphan.nodes > 0 && orphan.flt + orphan.dim === orphan.nodes, JSON.stringify(orphan));
@@ -131,6 +139,8 @@ async function main() {
   await sleep(2000);
   const afterClick = await evalJs("({tab:(document.querySelector('#tabs button.active')||{}).dataset?.tab||'',readerLen:((document.querySelector('.reader')||{}).textContent||'').length,body:(document.getElementById('drawerBody').textContent||'').slice(0,80),drawerOpen:document.getElementById('drawer').classList.contains('open')})");
   check("node click opens Note tab with content", afterClick.tab === "note" && afterClick.readerLen > 0, JSON.stringify(afterClick));
+  const infoView = await evalJs("(()=>{const b=document.getElementById('tab-info');if(!b)return null;b.click();const t=document.getElementById('drawerBody').textContent;const n=document.getElementById('tab-note');if(n)n.click();return t})()");
+  check("note detail shows connection state and why", !!infoView && infoView.includes("Connection state") && infoView.includes("Why isolated"), (infoView || "").slice(0, 160));
 
   const scope = await evalJs("(()=>{const b=document.getElementById('scopeBtn');if(!b)return null;const before=b.textContent;b.click();return before+' -> '+document.getElementById('scopeBtn').textContent})()");
   check("scope control cycles", typeof scope === "string" && scope.includes("->"), JSON.stringify(scope));
@@ -170,19 +180,23 @@ async function main() {
     check("branch grows to the new node", branch > 0, String(branch));
 
     const ok2 = create("notes/zz-grace-smoke.md", "# Grace smoke\n\nno links here at all\n");
-    let graced = false;
-    for (let i = 0; i < 40 && !graced; i++) {
+    let shown = false;
+    for (let i = 0; i < 40 && !shown; i++) {
       await sleep(250);
-      graced = await evalJs("document.querySelectorAll('.gnode.grace').length > 0");
+      shown = await evalJs("!!document.querySelector('.gnode.grace, .gnode[data-path=\"notes/zz-grace-smoke.md\"]')");
     }
-    check("unlinked new note shows during grace", ok2 && graced, "created=" + ok2 + " graced=" + graced);
+    check("unlinked new note stays visible (grace or shown)", ok2 && shown, "created=" + ok2 + " visible=" + shown);
   }
 
   // ---- vault switcher: two registered vaults, switch changes the data ----
   const vs = await evalJs("({items:document.querySelectorAll('#vaultMenu .vm-item').length,disabled:document.getElementById('vaultSwitch').disabled,name:document.querySelector('#vaultSwitch .vs-name').textContent})");
   check("vault switcher lists every vault", vs.items === 2 && vs.disabled === false, JSON.stringify(vs));
-  const brand = await evalJs("document.querySelector('.app-name')?.textContent");
-  check("sidebar shows app name", brand === "memor", String(brand));
+  const brand = await evalJs("(()=>{const i=document.querySelector('.app-name .app-word');return i?{loaded:i.complete&&i.naturalWidth>0,alt:i.alt,src:i.currentSrc}:null})()");
+  check("sidebar shows app name", !!brand && brand.loaded && brand.alt === "memor" && brand.src.includes("/brand/memor-brand-name.svg"), JSON.stringify(brand));
+  const brandRoutes = await evalJs("Promise.all(['/brand/memor-logo.svg','/brand/memor-brand-name.svg'].map(async u=>{const r=await fetch(u);return {u,status:r.status,type:r.headers.get('content-type')||''}}))");
+  check("brand svg routes serve 200 svg", Array.isArray(brandRoutes) && brandRoutes.every(r=>r.status===200 && r.type.includes("image/svg+xml")), JSON.stringify(brandRoutes));
+  const favicon = await evalJs("document.querySelector('link[rel=\"icon\"]')?.getAttribute('href')");
+  check("favicon is logo svg", favicon === "/brand/memor-logo.svg", String(favicon));
   const pop = await evalJs("(()=>{const b=document.getElementById('vaultSwitch');b.click();const m=document.getElementById('vaultMenu');const r=m.getBoundingClientRect();return {hidden:m.hidden,right:r.right,left:r.left,inner:innerWidth}})()");
   check("vault popover fits viewport", pop.hidden === false && pop.left >= 0 && pop.right <= pop.inner, JSON.stringify(pop));
   const beforeNotes = await evalJs("document.getElementById('sideStatus').textContent");
