@@ -1,4 +1,10 @@
-# Memor
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="assets/branding/memor-logo-name-dark.svg">
+    <source media="(prefers-color-scheme: light)" srcset="assets/branding/memor-logo-name.svg">
+    <img src="assets/branding/memor-logo-name.svg" alt="Memor" width="280">
+  </picture>
+</p>
 
 Memor is a second brain for one person: your Markdown notes, searchable by you and by your AI agent.
 It exists so your agent finds what you already wrote instead of guessing or asking you again.
