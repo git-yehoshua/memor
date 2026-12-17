@@ -1495,6 +1495,18 @@ impl Store {
         })
     }
 
+    /// Cheap counts for the vault switcher / boot: no filesystem walk, no
+    /// orphan report, no semantic checks. Safe to call on every vault.
+    pub fn quick_counts(&self) -> Result<(usize, usize)> {
+        let notes: i64 = self
+            .conn
+            .query_row("SELECT COUNT(*) FROM notes WHERE deleted = 0", [], |r| r.get(0))?;
+        let chunks: i64 = self
+            .conn
+            .query_row("SELECT COUNT(*) FROM chunks", [], |r| r.get(0))?;
+        Ok((notes.max(0) as usize, chunks.max(0) as usize))
+    }
+
     /// On-disk size of the derived database (main + WAL + SHM).
     fn db_bytes(&self) -> u64 {
         let base = self.vault_root.join(".memor").join("memor.db");
@@ -6689,6 +6701,9 @@ mod tests {
             .unwrap();
         let st = store.status().unwrap();
         assert_eq!(st.notes, 2);
+        let (quick_notes, quick_chunks) = store.quick_counts().unwrap();
+        assert_eq!(quick_notes, st.notes);
+        assert_eq!(quick_chunks, st.chunks);
         assert_eq!(st.edges_by_layer.get("explicit").copied(), Some(1));
         assert!(st.chunks_pending >= 1);
         assert!(st.semantic_stale);

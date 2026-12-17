@@ -126,6 +126,7 @@ memor duplicates [--limit 20]             # janitor: merge/dedupe candidates (re
 memor embed [--limit 1000]             # embed build only
 memor watch [--embed]                 # auto-rescan on save (Ctrl-C to stop)
 memor serve [--port 8931]             # persistent localhost MCP service + read-only web UI at /
+memor serve --end                     # stop every running `memor serve` process (any port); no vault needed
 memor doctor                          # deep consistency check
 memor rebuild
 memor validate

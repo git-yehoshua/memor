@@ -10,7 +10,7 @@
 //! - Never binds 0.0.0.0 unless explicitly requested with a token.
 
 use crate::mcp::MemorService;
-use anyhow::{Result, anyhow, bail};
+use anyhow::{Context, Result, anyhow, bail};
 use std::net::{IpAddr, SocketAddr};
 use std::sync::Arc;
 
@@ -697,20 +697,17 @@ async fn api_vaults(
                         "id": e.id, "name": e.name, "path": path,
                         "available": false, "error": format!("{err:#}"),
                     }),
-                    Ok(s) => match s.status() {
+                    Ok(s) => match s.quick_counts() {
                         Err(err) => serde_json::json!({
                             "id": e.id, "name": e.name, "path": path,
                             "available": false, "error": format!("{err:#}"),
                         }),
-                        Ok(st) => {
-                            let val = serde_json::to_value(&st).unwrap_or_default();
-                            serde_json::json!({
-                                "id": e.id, "name": e.name, "path": path,
-                                "notes": val.get("notes").cloned().unwrap_or_default(),
-                                "chunks": val.get("chunks").cloned().unwrap_or_default(),
-                                "available": true,
-                            })
-                        }
+                        Ok((notes, chunks)) => serde_json::json!({
+                            "id": e.id, "name": e.name, "path": path,
+                            "notes": notes,
+                            "chunks": chunks,
+                            "available": true,
+                        }),
                     },
                 },
             };
@@ -753,7 +750,12 @@ async fn api_events(
             .ok()
             .flatten()
             .unwrap_or(0);
-            if last != Some(v) {
+            if last.is_none() {
+                // Establish the baseline without pushing an initial event:
+                // the UI loads its graph on boot, so an initial push only
+                // caused a duplicate /api/graph request.
+                last = Some(v);
+            } else if last != Some(v) {
                 last = Some(v);
                 if tx.send(v).await.is_err() {
                     break; // client disconnected
@@ -779,6 +781,155 @@ async fn api_events(
     > = Box::pin(stream);
     Ok(axum::response::sse::Sse::new(boxed)
         .keep_alive(axum::response::sse::KeepAlive::default()))
+}
+
+/// True when a process command line runs the `serve` subcommand.
+///
+/// Token-based, not substring: the value of a value-taking flag
+/// (`--vault`, `--registry`, `--bind`, `--port`, `--token`) is skipped, so
+/// e.g. `memor --vault serve mcp` (a vault literally named "serve") does
+/// not match, and neither do `memor watch` / `memor mcp` processes.
+pub fn is_serve_command_line(cmd: &str) -> bool {
+    // First token is the executable path (possibly quoted, possibly split
+    // by whitespace when it contains spaces — harmless: a split remainder
+    // like `Files\memor.exe"` is never the bare token `serve`).
+    let mut tokens = cmd.split_whitespace();
+    if tokens.next().is_none() {
+        return false;
+    }
+    let mut skip_value = false;
+    for tok in tokens {
+        let t = tok.trim_matches('"');
+        if skip_value {
+            skip_value = false;
+            continue;
+        }
+        match t {
+            "--vault" | "--registry" | "--bind" | "--port" | "--token" => {
+                skip_value = true;
+            }
+            "serve" => return true,
+            _ => {}
+        }
+    }
+    false
+}
+
+/// Parse `"<pid> <command line>"` / `"<pid>\t<command line>"` listing lines
+/// into `(pid, command_line)` pairs for serve processes only, excluding
+/// `own_pid` (the `memor serve --end` invocation matches itself otherwise).
+pub fn parse_serve_targets(listing: &str, own_pid: u32) -> Vec<(u32, String)> {
+    listing
+        .lines()
+        .filter_map(|line| {
+            let line = line.trim();
+            let split = line.find(|c: char| c.is_whitespace())?;
+            let pid: u32 = line[..split].parse().ok()?;
+            let cmd = line[split..].trim();
+            if pid == own_pid || !is_serve_command_line(cmd) {
+                return None;
+            }
+            Some((pid, cmd.to_string()))
+        })
+        .collect()
+}
+
+/// List `memor` processes as `"<pid>\t<command line>"` lines.
+#[cfg(windows)]
+fn list_memor_processes() -> Result<String> {
+    let out = std::process::Command::new("powershell")
+        .args([
+            "-NoProfile",
+            "-NonInteractive",
+            "-Command",
+            "Get-CimInstance Win32_Process -Filter \"Name='memor.exe'\" | \
+             ForEach-Object { \"$($_.ProcessId)`t$($_.CommandLine)\" }",
+        ])
+        .output()
+        .context("failed to enumerate memor processes via PowerShell")?;
+    anyhow::ensure!(
+        out.status.success(),
+        "process enumeration failed: {}",
+        String::from_utf8_lossy(&out.stderr).trim()
+    );
+    Ok(String::from_utf8_lossy(&out.stdout).into_owned())
+}
+
+/// List `memor` processes as `"<pid> <command line>"` lines.
+#[cfg(not(windows))]
+fn list_memor_processes() -> Result<String> {
+    let out = std::process::Command::new("ps")
+        .args(["-eo", "pid=,args="])
+        .output()
+        .context("failed to enumerate processes via ps")?;
+    anyhow::ensure!(
+        out.status.success(),
+        "process enumeration failed: {}",
+        String::from_utf8_lossy(&out.stderr).trim()
+    );
+    Ok(String::from_utf8_lossy(&out.stdout)
+        .lines()
+        .filter(|l| {
+            // basename of argv[0] is memor (allow an .exe suffix)
+            l.trim().split_whitespace().next().is_some_and(|argv0| {
+                let base = argv0.rsplit('/').next().unwrap_or(argv0);
+                base == "memor" || base == "memor.exe"
+            })
+        })
+        .collect::<Vec<_>>()
+        .join("\n"))
+}
+
+#[cfg(windows)]
+fn kill_process(pid: u32) {
+    // TerminateProcess: a console process started hidden has no window for
+    // a graceful close, and Ctrl-C cannot be sent cross-process.
+    let _ = std::process::Command::new("taskkill")
+        .args(["/PID", &pid.to_string(), "/F"])
+        .output();
+}
+
+#[cfg(not(windows))]
+fn kill_process(pid: u32) {
+    // SIGTERM default action terminates; in-flight SQLite work is WAL-safe.
+    let _ = std::process::Command::new("kill")
+        .arg(pid.to_string())
+        .output();
+}
+
+/// Stop every running `memor serve` process (any port/vault), returning the
+/// PIDs confirmed gone. Empty when nothing was running (idempotent success).
+/// Never touches `memor mcp` / `memor watch` / one-shot commands.
+pub fn stop_all_serve_processes() -> Result<Vec<u32>> {
+    let own_pid = std::process::id();
+    let targets = parse_serve_targets(&list_memor_processes()?, own_pid);
+    if targets.is_empty() {
+        return Ok(Vec::new());
+    }
+    let pids: Vec<u32> = targets.iter().map(|(pid, _)| *pid).collect();
+    for pid in &pids {
+        kill_process(*pid);
+    }
+    // Wait briefly for exits to become visible before reporting.
+    let mut remaining = pids.clone();
+    for _ in 0..20 {
+        std::thread::sleep(std::time::Duration::from_millis(100));
+        if let Ok(listing) = list_memor_processes() {
+            let alive: std::collections::HashSet<u32> = parse_serve_targets(&listing, own_pid)
+                .into_iter()
+                .map(|(pid, _)| pid)
+                .collect();
+            remaining.retain(|pid| alive.contains(pid));
+        }
+        if remaining.is_empty() {
+            break;
+        }
+    }
+    anyhow::ensure!(
+        remaining.is_empty(),
+        "could not stop memor serve process(es): {remaining:?}"
+    );
+    Ok(pids)
 }
 
 /// Run the persistent MCP service until Ctrl-C.
@@ -916,5 +1067,34 @@ mod tests {
         assert!(!token_valid(Some("s3cret"), Some("Bearer wrong")));
         assert!(token_valid(Some("s3cret"), Some("Bearer s3cret")));
         assert!(!token_valid(Some("s3cret"), Some("Bearer s3cre")));
+    }
+
+    #[test]
+    fn serve_command_line_matching() {
+        assert!(is_serve_command_line(
+            r"C:\Users\Admin\.cargo\bin\memor.exe serve"
+        ));
+        assert!(is_serve_command_line("memor serve --port 8932 --read-only"));
+        assert!(is_serve_command_line("memor --vault C:\\Notes serve"));
+        assert!(is_serve_command_line("memor serve --end"));
+        // Never mcp/watch/one-shot, even when serve appears inside a path.
+        assert!(!is_serve_command_line("memor mcp --read-only"));
+        assert!(!is_serve_command_line("memor watch"));
+        assert!(!is_serve_command_line("memor status"));
+        assert!(!is_serve_command_line(r"memor --vault C:\serve\notes mcp"));
+        // A vault literally named "serve" is a flag value, not the subcommand.
+        assert!(!is_serve_command_line("memor --vault serve mcp"));
+        assert!(!is_serve_command_line("memor --vault=serve mcp"));
+    }
+
+    #[test]
+    fn parse_serve_targets_excludes_self_and_non_serve() {
+        let listing = "71252\t\"C:\\\\memor.exe\" serve\n\
+                       999\tmemor mcp --read-only\n\
+                       1000\tmemor serve --end\n\
+                       1001\tmemor watch\n";
+        let targets = parse_serve_targets(listing, 1000);
+        assert_eq!(targets.len(), 1);
+        assert_eq!(targets[0].0, 71252);
     }
 }

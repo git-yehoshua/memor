@@ -104,6 +104,18 @@ memor serve --port 8931
 - MCP is unchanged: each MCP server is bound to one vault (project configs pin
   theirs). The registry is a UI concern.
 
+### Stopping serve
+
+```powershell
+memor serve --end        # stop ALL serve processes (any port/vault), then exit
+.\scripts\stop-serve.ps1 # same, works against older installed binaries too
+.\scripts\stop-serve.ps1 -Port 8932 -WhatIf   # list one port's serve, don't stop it
+```
+
+Neither touches `memor mcp` / `memor watch` processes. (The upgrade
+procedure above still stops everything — a running `memor.exe` locks the
+binary file on Windows, which serve-only stopping does not release.)
+
 ## Write-through cost (why a write feels instant)
 
 `create` / `update` rebuild only the derived edges that touch the changed

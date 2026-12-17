@@ -136,6 +136,11 @@ enum Cmd {
         /// Hide + reject the 8 mutating MCP tools server-side.
         #[arg(long, default_value_t = false)]
         read_only: bool,
+        /// Stop every running `memor serve` process (any port/vault) and exit
+        /// without starting a server. Other serve flags are ignored; no vault
+        /// needed. Never touches `memor mcp` or `memor watch`.
+        #[arg(long = "end", default_value_t = false)]
+        end: bool,
     },
     /// Read a note by vault-relative path.
     Read { path: String },
@@ -822,7 +827,21 @@ async fn main() -> Result<()> {
             token,
             allow_remote,
             read_only,
+            end,
         } => {
+            if end {
+                // Stop path deliberately runs before any vault/registry/bind
+                // work: it must succeed from any cwd, with no vault at all.
+                let stopped = memor::service::stop_all_serve_processes()?;
+                if stopped.is_empty() {
+                    println!("no running `memor serve` process found");
+                } else {
+                    for pid in stopped {
+                        println!("stopped memor serve (PID {pid})");
+                    }
+                }
+                return Ok(());
+            }
             let cfg = memor::service::ServeConfig {
                 bind_ip: bind,
                 port,
