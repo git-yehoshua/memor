@@ -64,11 +64,13 @@ async function main() {
   let ready = false;
   for (let i = 0; i < 80; i++) {
     await sleep(250);
-    try { ready = await evalJs("!!document.getElementById('graphSvg') && document.querySelectorAll('.gnode').length>0"); } catch {}
+    try { ready = await evalJs("!!document.getElementById('graphCanvas') && document.querySelectorAll('.gnode').length>0 && !!window.__graphDebug() && !!state.status && state.notesLoaded && !!state.vaults && !document.querySelector('.graph-loading')"); } catch {}
     if (ready) break;
   }
-  const initial = await evalJs("({nodes:document.querySelectorAll('.gnode').length,edges:document.querySelectorAll('.gedge').length,hasSvg:!!document.getElementById('graphSvg'),status:document.getElementById('sideStatus').textContent})");
-  check("graph renders nodes", initial.hasSvg && initial.nodes > 0, JSON.stringify(initial));
+  const initial = await evalJs("({nodes:document.querySelectorAll('.gnode').length,edges:window.__graphDebug().edges,hasCanvas:!!document.getElementById('graphCanvas'),status:document.getElementById('sideStatus').textContent})");
+  check("graph renders nodes", initial.hasCanvas && initial.nodes > 0 && initial.edges > 0, JSON.stringify(initial));
+  const bootHtml = await evalJs("fetch('/').then(r=>r.text())");
+  check("loading UI present in boot HTML", typeof bootHtml === "string" && bootHtml.includes('id="graphLoading"') && bootHtml.includes('class="logo-loader"') && bootHtml.includes("sk-recent") && bootHtml.includes("sk-folder"), String(typeof bootHtml));
   check("sidebar status populated", /\d+ notes/.test(initial.status || ""), initial.status);
 
   const healthApi = await evalJs("(async()=>{const s=await (await fetch('/api/status')).json();const o=await (await fetch('/api/orphans')).json();return {pending:s.chunks_pending,stale:s.semantic_stale,edges:s.edges_by_layer,states:s.orphan_states,orphanTotal:s.orphan_total,reportTotal:o.orphan_total,reportNotes:Array.isArray(o.notes),built:s.semantic_built_at!==undefined}})()");
@@ -94,21 +96,21 @@ async function main() {
   const rove = await evalJs("(()=>{const first=document.querySelector('.gnode[tabindex=\"0\"]');first.focus();first.dispatchEvent(new KeyboardEvent('keydown',{key:'ArrowRight',bubbles:true}));const a=document.activeElement;return {isNode:!!(a&&a.classList&&a.classList.contains('gnode')),moved:a!==first,roving:document.querySelectorAll('.gnode[tabindex=\"0\"]').length};})()");
   check("arrow keys move focus between nodes", rove.isNode && rove.moved && rove.roving === 1, JSON.stringify(rove));
 
-  const labelsFit = await evalJs("document.querySelectorAll('.glabel.show').length");
+  const labelsFit = await evalJs("window.__graphDebug().labelsShown");
   check("labels capped at fit", labelsFit <= 16 && labelsFit < initial.nodes, String(labelsFit));
   await evalJs("(()=>{const a=document.getElementById('zoomIn');if(a){a.click();a.click();}return true})()");
   await sleep(600);
-  const labelsZoom = await evalJs("({n:document.querySelectorAll('.glabel.show').length,pct:document.getElementById('zoomPct').textContent})");
+  const labelsZoom = await evalJs("({n:window.__graphDebug().labelsShown,pct:document.getElementById('zoomPct').textContent})");
   check("zoom reveals capped labels", labelsZoom.n <= 25 && parseInt(labelsZoom.pct) > 100, JSON.stringify(labelsZoom));
   await evalJs("(()=>{const f=document.getElementById('fitBtn');if(f)f.click();return true})()");
   await sleep(400);
   const threeWasOn = await evalJs("document.getElementById('threeBtn')?.getAttribute('aria-pressed')");
   if (threeWasOn !== "true") await evalJs("(()=>{const b=document.getElementById('threeBtn');if(b)b.click();return true})()");
   await sleep(400);
-  const threeA = await evalJs("([...document.querySelectorAll('.gnode')].slice(0,5).map(e=>e.getAttribute('transform')).join('|'))");
-  await evalJs("(()=>{const s=document.getElementById('graphSvg');if(!s)return false;s.dispatchEvent(new PointerEvent('pointerdown',{bubbles:true,clientX:640,clientY:400,button:0,pointerId:7}));for(let i=1;i<=6;i++){s.dispatchEvent(new PointerEvent('pointermove',{bubbles:true,clientX:640+i*20,clientY:400+i*10,pointerId:7}));}s.dispatchEvent(new PointerEvent('pointerup',{bubbles:true,pointerId:7}));return true})()");
+  const threeA = await evalJs("window.__graphDebug().projected.map(p=>p.join(',')).join('|')");
+  await evalJs("(()=>{const s=document.getElementById('graphCanvas');if(!s)return false;const r=s.getBoundingClientRect();let bx=r.left+r.width-40,by=r.top+40;for(let gx=r.left+20;gx<r.right-20;gx+=25){let found=false;for(let gy=r.top+20;gy<r.bottom-20;gy+=25){if(!state.graphEls.hitTest(gx,gy)){bx=gx;by=gy;found=true;break;}}if(found)break;}s.dispatchEvent(new PointerEvent('pointerdown',{bubbles:true,clientX:bx,clientY:by,button:0,pointerId:7}));for(let i=1;i<=6;i++){s.dispatchEvent(new PointerEvent('pointermove',{bubbles:true,clientX:bx+i*20,clientY:by+i*10,pointerId:7}));}s.dispatchEvent(new PointerEvent('pointerup',{bubbles:true,pointerId:7}));return true})()");
   await sleep(300);
-  const threeB = await evalJs("([...document.querySelectorAll('.gnode')].slice(0,5).map(e=>e.getAttribute('transform')).join('|'))");
+  const threeB = await evalJs("window.__graphDebug().projected.map(p=>p.join(',')).join('|')");
   check("3D toggle orbits nodes", threeWasOn === "true" && threeA !== threeB && threeA !== "", String(threeWasOn) + " :: " + threeA + " :: " + threeB);
   await evalJs("(()=>{const b=document.getElementById('threeBtn');if(b)b.click();return true})()");
   await sleep(400);
@@ -139,6 +141,8 @@ async function main() {
   await sleep(2000);
   const afterClick = await evalJs("({tab:(document.querySelector('#tabs button.active')||{}).dataset?.tab||'',readerLen:((document.querySelector('.reader')||{}).textContent||'').length,body:(document.getElementById('drawerBody').textContent||'').slice(0,80),drawerOpen:document.getElementById('drawer').classList.contains('open')})");
   check("node click opens Note tab with content", afterClick.tab === "note" && afterClick.readerLen > 0, JSON.stringify(afterClick));
+  const noteTools = await evalJs("(()=>{const c=document.getElementById('copyNote'),d=document.getElementById('downloadNote'),p=document.getElementById('copyPath');return {copy:!!c,dl:!!d,path:!!p,labels:(c?c.textContent:'')+'|'+(d?d.textContent:'')}})()");
+  check("note toolbar exposes copy note + download", noteTools && noteTools.copy && noteTools.dl && noteTools.path && noteTools.labels.includes("Copy note") && noteTools.labels.includes("Download .md"), JSON.stringify(noteTools));
   const infoView = await evalJs("(()=>{const b=document.getElementById('tab-info');if(!b)return null;b.click();const t=document.getElementById('drawerBody').textContent;const n=document.getElementById('tab-note');if(n)n.click();return t})()");
   check("note detail shows connection state and why", !!infoView && infoView.includes("Connection state") && infoView.includes("Why isolated"), (infoView || "").slice(0, 160));
 
@@ -158,7 +162,7 @@ async function main() {
 
   // ---- live arrival: write a note, expect a delta-merged node + branch ----
   if (MEMOR_BIN && LIVE_VAULT) {
-    const beforeBox = await evalJs("document.getElementById('graphSvg').getAttribute('viewBox')");
+    const beforeBox = await evalJs("JSON.stringify(window.__graphDebug().camera)");
     const create = (path, content) => {
       try {
         execFileSync(MEMOR_BIN, ["--vault", LIVE_VAULT, "create", path, "--content", content], { stdio: "ignore" });
@@ -171,11 +175,11 @@ async function main() {
       await sleep(250);
       arrived = await evalJs("document.querySelectorAll('.gnode.is-new').length > 0");
     }
-    const afterBox = await evalJs("document.getElementById('graphSvg').getAttribute('viewBox')");
-    const branch = await evalJs("document.querySelectorAll('.gedge.is-new').length");
-    const fx = await evalJs("({glow:document.querySelectorAll('.gnode.is-new .glow').length,ring:document.querySelectorAll('.gnode.is-new .glow-ring').length,fireflies:document.querySelectorAll('.newfx .firefly').length})");
+    const afterBox = await evalJs("JSON.stringify(window.__graphDebug().camera)");
+    const branch = await evalJs("window.__graphDebug().newEdges");
+    const fx = await evalJs("(()=>{const d=window.__graphDebug();return {glow:d.fx.glow,ring:d.fx.ring,fireflies:d.fx.fireflies};})()");
     check("new note arrives live", ok1 && arrived, "created=" + ok1 + " arrived=" + arrived);
-    check("arrival effects are present", fx.glow > 0 && fx.ring > 0, JSON.stringify(fx));
+    check("arrival effects are present", fx.glow > 0 && fx.ring > 0 && fx.fireflies > 0, JSON.stringify(fx));
     check("arrival keeps the camera", beforeBox === afterBox, beforeBox + " :: " + afterBox);
     check("branch grows to the new node", branch > 0, String(branch));
 
