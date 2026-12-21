@@ -312,11 +312,7 @@ pub fn build_layered_sized(nodes: &[NodeSpec], edges: &[EdgeSpec], w: f64, h: f6
             deg[tg] += 1;
         }
     }
-    let connected: Vec<usize> = live_idx
-        .iter()
-        .copied()
-        .filter(|&gi| deg[gi] > 0)
-        .collect();
+    let connected: Vec<usize> = live_idx.iter().copied().filter(|&gi| deg[gi] > 0).collect();
     let orphans: Vec<usize> = live_idx
         .iter()
         .copied()
@@ -451,10 +447,22 @@ pub fn build_layered_sized(nodes: &[NodeSpec], edges: &[EdgeSpec], w: f64, h: f6
         let centroids: Vec<(f64, f64)> = if layouts.len() == 1 {
             // Single component: fill the zone aspect-preserved (no packing).
             let lay = &layouts[0];
-            let sx = if lay.span_x > 1e-9 { zone_w / lay.span_x } else { f64::INFINITY };
-            let sy = if lay.span_y > 1e-9 { zone_h / lay.span_y } else { f64::INFINITY };
+            let sx = if lay.span_x > 1e-9 {
+                zone_w / lay.span_x
+            } else {
+                f64::INFINITY
+            };
+            let sy = if lay.span_y > 1e-9 {
+                zone_h / lay.span_y
+            } else {
+                f64::INFINITY
+            };
             let scale = sx.min(sy).min(1e9);
-            let scale = if scale.is_finite() && scale > 0.0 { scale } else { 1.0 };
+            let scale = if scale.is_finite() && scale > 0.0 {
+                scale
+            } else {
+                1.0
+            };
             for (li, &gi) in lay.members.iter().enumerate() {
                 let (ux, uy) = lay.unit[li];
                 final_pos[gi] = (zone_cx + ux * scale, zone_cy + uy * scale);
@@ -472,13 +480,16 @@ pub fn build_layered_sized(nodes: &[NodeSpec], edges: &[EdgeSpec], w: f64, h: f6
                 lay.radius = (0.5 * scale * lay.span_x.max(lay.span_y)).max(18.0) + 10.0;
             }
             // Shrink uniformly if the bounding circles exceed the zone area.
-            let area: f64 = layouts.iter().map(|l| std::f64::consts::PI * l.radius * l.radius).sum();
+            let area: f64 = layouts
+                .iter()
+                .map(|l| std::f64::consts::PI * l.radius * l.radius)
+                .sum();
             let zone_area = zone_w * zone_h;
             if area > 0.92 * zone_area {
                 let shrink = (0.92 * zone_area / area).sqrt();
                 scale *= shrink;
                 for lay in &mut layouts {
-                    lay.radius = lay.radius * shrink;
+                    lay.radius *= shrink;
                 }
             }
             // Deterministic phyllotaxis seed, largest first.
@@ -555,7 +566,6 @@ pub fn build_layered_sized(nodes: &[NodeSpec], edges: &[EdgeSpec], w: f64, h: f6
         let _ = centroids;
     }
 
-
     // True 3D layout for the client's orbit view: per-component 3D FR, then
     // rigid-body packing of bounding spheres in the zone volume. Additive:
     // the 2D layout above is untouched.
@@ -603,15 +613,22 @@ pub fn build_layered_sized(nodes: &[NodeSpec], edges: &[EdgeSpec], w: f64, h: f6
             let (mut miny, mut maxy) = (f64::INFINITY, f64::NEG_INFINITY);
             let (mut minz, mut maxz) = (f64::INFINITY, f64::NEG_INFINITY);
             for (x, y, z) in &pos {
-                minx = minx.min(*x); maxx = maxx.max(*x);
-                miny = miny.min(*y); maxy = maxy.max(*y);
-                minz = minz.min(*z); maxz = maxz.max(*z);
+                minx = minx.min(*x);
+                maxx = maxx.max(*x);
+                miny = miny.min(*y);
+                maxy = maxy.max(*y);
+                minz = minz.min(*z);
+                maxz = maxz.max(*z);
             }
             let span_x = maxx - minx;
             let span_y = maxy - miny;
             let span_z = maxz - minz;
             let s = 1.0 / span_x.max(span_y).max(span_z).max(1e-9);
-            let (cx, cy, cz) = ((minx + maxx) / 2.0, (miny + maxy) / 2.0, (minz + maxz) / 2.0);
+            let (cx, cy, cz) = (
+                (minx + maxx) / 2.0,
+                (miny + maxy) / 2.0,
+                (minz + maxz) / 2.0,
+            );
             let unit_pos: Vec<(f64, f64, f64)> = pos
                 .iter()
                 .map(|(x, y, z)| ((x - cx) * s, (y - cy) * s, (z - cz) * s))
@@ -640,11 +657,27 @@ pub fn build_layered_sized(nodes: &[NodeSpec], edges: &[EdgeSpec], w: f64, h: f6
         let depth_d = (h * 0.9).min(w * 0.6);
         if layouts3.len() == 1 {
             let lay = &layouts3[0];
-            let sx = if lay.span_x > 1e-9 { (zx1 - zx0) / lay.span_x } else { f64::INFINITY };
-            let sy = if lay.span_y > 1e-9 { (zy1 - zy0) / lay.span_y } else { f64::INFINITY };
-            let sz = if lay.span_z > 1e-9 { depth_d / lay.span_z } else { f64::INFINITY };
+            let sx = if lay.span_x > 1e-9 {
+                (zx1 - zx0) / lay.span_x
+            } else {
+                f64::INFINITY
+            };
+            let sy = if lay.span_y > 1e-9 {
+                (zy1 - zy0) / lay.span_y
+            } else {
+                f64::INFINITY
+            };
+            let sz = if lay.span_z > 1e-9 {
+                depth_d / lay.span_z
+            } else {
+                f64::INFINITY
+            };
             let scale = sx.min(sy).min(sz).min(1e9);
-            let scale = if scale.is_finite() && scale > 0.0 { scale } else { 1.0 };
+            let scale = if scale.is_finite() && scale > 0.0 {
+                scale
+            } else {
+                1.0
+            };
             for (li, &gi) in lay.members.iter().enumerate() {
                 let (ux, uy, uz) = lay.unit[li];
                 pos3[gi] = (zcx + ux * scale, zcy + uy * scale, uz * scale);
@@ -758,7 +791,7 @@ pub fn build_layered_sized(nodes: &[NodeSpec], edges: &[EdgeSpec], w: f64, h: f6
         // All-orphan vault: a deterministic jittered grid over the stage.
         let m = orphans.len();
         let cols = (((m as f64) * w / h).sqrt().ceil() as usize).max(1);
-        let rows = (m + cols - 1) / cols;
+        let rows = m.div_ceil(cols);
         let cell_w = (w - 2.0 * PAD) / cols as f64;
         let cell_h = (h - 2.0 * PAD) / rows as f64;
         for (i, &gi) in orphans.iter().enumerate() {
@@ -905,7 +938,6 @@ pub fn build_layered_sized(nodes: &[NodeSpec], edges: &[EdgeSpec], w: f64, h: f6
     }
 }
 
-
 /// Direction for local-graph expansion.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum LocalDir {
@@ -1013,9 +1045,7 @@ pub fn project(
             if nd.ghost || deg.get(nd.id.as_str()).copied().unwrap_or(0) > 0 {
                 continue;
             }
-            let recent = cutoff
-                .zip(nd.updated_at)
-                .is_some_and(|(c, u)| u >= c);
+            let recent = cutoff.zip(nd.updated_at).is_some_and(|(c, u)| u >= c);
             if recent {
                 graced.insert(nd.id.as_str());
             } else {
@@ -1052,13 +1082,17 @@ pub fn project(
             }
             match query.dir {
                 LocalDir::Both | LocalDir::Out => {
-                    adj.entry(e.source.as_str()).or_default().push(e.target.as_str());
+                    adj.entry(e.source.as_str())
+                        .or_default()
+                        .push(e.target.as_str());
                 }
                 _ => {}
             }
             match query.dir {
                 LocalDir::Both | LocalDir::In => {
-                    adj.entry(e.target.as_str()).or_default().push(e.source.as_str());
+                    adj.entry(e.target.as_str())
+                        .or_default()
+                        .push(e.source.as_str());
                 }
                 _ => {}
             }
@@ -1099,7 +1133,6 @@ pub fn project(
     (fnodes, fedges)
 }
 
-
 /// Fruchterman-Reingold in 3D (same force model as [`layout`], unit-volume
 /// ideal distance): repulsion between every pair, weighted springs, mild
 /// centre pull, soft unit-cube box.
@@ -1109,39 +1142,67 @@ fn layout3d(pos: &mut [(f64, f64, f64)], edges: &[(usize, usize, f64)]) {
         return;
     }
     let k = (1.0 / n as f64).powf(1.0 / 3.0);
-    let iters = if n <= 200 { 320 } else if n <= 600 { 220 } else { 140 };
+    let iters = if n <= 200 {
+        320
+    } else if n <= 600 {
+        220
+    } else {
+        140
+    };
     let mut temp = 0.5f64;
 
     for _ in 0..iters {
         let mut disp = vec![(0.0f64, 0.0f64, 0.0f64); n];
         for i in 0..n {
             for j in (i + 1)..n {
-                let (dx, dy, dz) = (pos[i].0 - pos[j].0, pos[i].1 - pos[j].1, pos[i].2 - pos[j].2);
+                let (dx, dy, dz) = (
+                    pos[i].0 - pos[j].0,
+                    pos[i].1 - pos[j].1,
+                    pos[i].2 - pos[j].2,
+                );
                 let d = (dx * dx + dy * dy + dz * dz).sqrt().max(1e-6);
                 let f = k * k / d;
                 let (ux, uy, uz) = (dx / d, dy / d, dz / d);
-                disp[i].0 += ux * f; disp[i].1 += uy * f; disp[i].2 += uz * f;
-                disp[j].0 -= ux * f; disp[j].1 -= uy * f; disp[j].2 -= uz * f;
+                disp[i].0 += ux * f;
+                disp[i].1 += uy * f;
+                disp[i].2 += uz * f;
+                disp[j].0 -= ux * f;
+                disp[j].1 -= uy * f;
+                disp[j].2 -= uz * f;
             }
         }
         for &(a, b, wgt) in edges {
-            let (dx, dy, dz) = (pos[a].0 - pos[b].0, pos[a].1 - pos[b].1, pos[a].2 - pos[b].2);
+            let (dx, dy, dz) = (
+                pos[a].0 - pos[b].0,
+                pos[a].1 - pos[b].1,
+                pos[a].2 - pos[b].2,
+            );
             let d = (dx * dx + dy * dy + dz * dz).sqrt().max(1e-6);
             let f = wgt * d * d / k;
             let (ux, uy, uz) = (dx / d, dy / d, dz / d);
-            disp[a].0 -= ux * f; disp[a].1 -= uy * f; disp[a].2 -= uz * f;
-            disp[b].0 += ux * f; disp[b].1 += uy * f; disp[b].2 += uz * f;
+            disp[a].0 -= ux * f;
+            disp[a].1 -= uy * f;
+            disp[a].2 -= uz * f;
+            disp[b].0 += ux * f;
+            disp[b].1 += uy * f;
+            disp[b].2 += uz * f;
         }
         for i in 0..n {
             disp[i].0 -= pos[i].0 * 0.03;
             disp[i].1 -= pos[i].1 * 0.03;
             disp[i].2 -= pos[i].2 * 0.03;
             let bx = pos[i].0.abs() - 0.5;
-            if bx > 0.0 { disp[i].0 -= pos[i].0.signum() * bx * 3.0; }
+            if bx > 0.0 {
+                disp[i].0 -= pos[i].0.signum() * bx * 3.0;
+            }
             let by = pos[i].1.abs() - 0.5;
-            if by > 0.0 { disp[i].1 -= pos[i].1.signum() * by * 3.0; }
+            if by > 0.0 {
+                disp[i].1 -= pos[i].1.signum() * by * 3.0;
+            }
             let bz = pos[i].2.abs() - 0.5;
-            if bz > 0.0 { disp[i].2 -= pos[i].2.signum() * bz * 3.0; }
+            if bz > 0.0 {
+                disp[i].2 -= pos[i].2.signum() * bz * 3.0;
+            }
         }
         for i in 0..n {
             let d = (disp[i].0 * disp[i].0 + disp[i].1 * disp[i].1 + disp[i].2 * disp[i].2).sqrt();
@@ -1163,7 +1224,13 @@ fn layout(pos: &mut [(f64, f64)], edges: &[(usize, usize, f64)]) {
         return;
     }
     let k = (1.0 / n as f64).sqrt();
-    let iters = if n <= 200 { 320 } else if n <= 600 { 220 } else { 140 };
+    let iters = if n <= 200 {
+        320
+    } else if n <= 600 {
+        220
+    } else {
+        140
+    };
     let mut temp = 0.5f64;
 
     for _ in 0..iters {
@@ -1317,8 +1384,16 @@ mod tests {
         ];
         let g = build(&notes, &links);
         assert_eq!(g.edges.len(), 2);
-        assert!(g.edges.iter().any(|e| e.source.ends_with("0001") && e.target.ends_with("0002")));
-        assert!(g.edges.iter().any(|e| e.source.ends_with("0002") && e.target.ends_with("0001")));
+        assert!(
+            g.edges
+                .iter()
+                .any(|e| e.source.ends_with("0001") && e.target.ends_with("0002"))
+        );
+        assert!(
+            g.edges
+                .iter()
+                .any(|e| e.source.ends_with("0002") && e.target.ends_with("0001"))
+        );
     }
 
     #[test]
@@ -1468,24 +1543,38 @@ mod tests {
         let g = build_layered(&nodes, &edges);
         assert_eq!(g.nodes.len(), nodes.len());
         for n in &g.nodes {
-            assert!(n.x >= 0.0 && n.x <= W && n.y >= 0.0 && n.y <= H, "out of stage: {n:?}");
+            assert!(
+                n.x >= 0.0 && n.x <= W && n.y >= 0.0 && n.y <= H,
+                "out of stage: {n:?}"
+            );
         }
         // Orphans (the last five created) must sit in the periphery band,
         // outside the connected zone inset.
-        for n in g.nodes.iter().filter(|n| matches!(n.id.as_str(), "n23" | "n24" | "n25" | "n26" | "n27")) {
+        for n in g
+            .nodes
+            .iter()
+            .filter(|n| matches!(n.id.as_str(), "n23" | "n24" | "n25" | "n26" | "n27"))
+        {
             assert!(
-                n.x < ZONE_INSET || n.x > W - ZONE_INSET || n.y < ZONE_INSET || n.y > H - ZONE_INSET,
+                n.x < ZONE_INSET
+                    || n.x > W - ZONE_INSET
+                    || n.y < ZONE_INSET
+                    || n.y > H - ZONE_INSET,
                 "orphan {:?} not in band: ({}, {})",
-                n.id, n.x, n.y
+                n.id,
+                n.x,
+                n.y
             );
         }
-        let conn: Vec<_> = g.nodes.iter().filter(|n| !matches!(n.id.as_str(), "n23" | "n24" | "n25" | "n26" | "n27")).collect();
+        let conn: Vec<_> = g
+            .nodes
+            .iter()
+            .filter(|n| !matches!(n.id.as_str(), "n23" | "n24" | "n25" | "n26" | "n27"))
+            .collect();
         let mut min_d = f64::INFINITY;
         for i in 0..conn.len() {
             for j in (i + 1)..conn.len() {
-                let d = ((conn[i].x - conn[j].x).powi(2)
-                    + (conn[i].y - conn[j].y).powi(2))
-                .sqrt();
+                let d = ((conn[i].x - conn[j].x).powi(2) + (conn[i].y - conn[j].y).powi(2)).sqrt();
                 min_d = min_d.min(d);
             }
         }
@@ -1497,13 +1586,15 @@ mod tests {
         }
         chain_len /= (chain.len() - 1) as f64;
         eprintln!("min pairwise {min_d:.1} avg chain edge {chain_len:.1}");
-        assert!(min_d > 25.0, "nodes collapsed on top of each other: {min_d}");
+        assert!(
+            min_d > 25.0,
+            "nodes collapsed on top of each other: {min_d}"
+        );
         assert!(
             chain_len > 30.0 && chain_len < 300.0,
             "chain knotted or stretched across stage: {chain_len}"
         );
     }
-
 
     #[test]
     fn directed_explicit_mixed_with_undirected_derived() {
@@ -1516,14 +1607,24 @@ mod tests {
             edge("a", "b", "explicit", "link"),
         ];
         let g = build_layered(&nodes, &edges);
-        assert_eq!(g.edges.len(), 3, "2 directed explicit + 1 undirected semantic: {:?}", g.edges);
+        assert_eq!(
+            g.edges.len(),
+            3,
+            "2 directed explicit + 1 undirected semantic: {:?}",
+            g.edges
+        );
     }
 
     #[test]
     fn visible_degrees_reflect_filtered_projection() {
         let mut hub = spec("hub", "hub.md", false);
         hub.tags = vec!["core".into()];
-        let nodes = vec![hub, spec("a", "a.md", false), spec("b", "b.md", false), spec("o", "o.md", false)];
+        let nodes = vec![
+            hub,
+            spec("a", "a.md", false),
+            spec("b", "b.md", false),
+            spec("o", "o.md", false),
+        ];
         let edges = vec![
             edge("a", "hub", "explicit", "link"),
             edge("b", "hub", "semantic", "related"),
@@ -1545,7 +1646,11 @@ mod tests {
 
     #[test]
     fn project_weak_is_separate_from_semantic() {
-        let nodes = vec![spec("a", "a.md", false), spec("b", "b.md", false), spec("c", "c.md", false)];
+        let nodes = vec![
+            spec("a", "a.md", false),
+            spec("b", "b.md", false),
+            spec("c", "c.md", false),
+        ];
         let edges = vec![
             edge("a", "b", "semantic", "related"),
             edge("a", "c", "semantic", "weak"),
@@ -1564,7 +1669,11 @@ mod tests {
 
     #[test]
     fn project_local_depth_and_direction() {
-        let mk = |ids: &[&str]| ids.iter().map(|id| spec(id, &format!("{id}.md"), false)).collect::<Vec<_>>();
+        let mk = |ids: &[&str]| {
+            ids.iter()
+                .map(|id| spec(id, &format!("{id}.md"), false))
+                .collect::<Vec<_>>()
+        };
         let nodes = mk(&["a", "b", "c", "d"]);
         let edges = vec![
             edge("a", "b", "explicit", "link"),
@@ -1617,7 +1726,11 @@ mod tests {
         };
         let (pn, pe) = project(&nodes, &edges, &q);
         let ids: Vec<&str> = pn.iter().map(|n| n.id.as_str()).collect();
-        assert_eq!(ids, vec!["t", "x"], "ghostless+orphanless keeps only t,x: {ids:?}");
+        assert_eq!(
+            ids,
+            vec!["t", "x"],
+            "ghostless+orphanless keeps only t,x: {ids:?}"
+        );
         assert_eq!(pe.len(), 1);
 
         let q2 = ProjectionQuery {
@@ -1644,7 +1757,10 @@ mod tests {
         let g = build_layered_sized(&nodes, &edges, 1600.0, 500.0);
         assert_eq!(g.nodes.len(), 3);
         for n in &g.nodes {
-            assert!(n.x >= 0.0 && n.x <= 1600.0 && n.y >= 0.0 && n.y <= 500.0, "out of sized stage: {n:?}");
+            assert!(
+                n.x >= 0.0 && n.x <= 1600.0 && n.y >= 0.0 && n.y <= 500.0,
+                "out of sized stage: {n:?}"
+            );
         }
         let span_x = g.nodes.iter().map(|n| n.x).fold(0.0f64, f64::max)
             - g.nodes.iter().map(|n| n.x).fold(f64::INFINITY, f64::min);
@@ -1678,12 +1794,27 @@ mod tests {
         let g1 = build_layered(&nodes, &edges);
         let g2 = build_layered(&nodes, &edges);
         for (x, y) in g1.nodes.iter().zip(g2.nodes.iter()) {
-            assert_eq!((x.x3, x.y3, x.z3), (y.x3, y.y3, y.z3), "3D layout must be deterministic");
-            assert!(x.x3 >= 0.0 && x.x3 <= W && x.y3 >= 0.0 && x.y3 <= H, "3D out of stage: {x:?}");
+            assert_eq!(
+                (x.x3, x.y3, x.z3),
+                (y.x3, y.y3, y.z3),
+                "3D layout must be deterministic"
+            );
+            assert!(
+                x.x3 >= 0.0 && x.x3 <= W && x.y3 >= 0.0 && x.y3 <= H,
+                "3D out of stage: {x:?}"
+            );
         }
         let zmin = g1.nodes.iter().map(|n| n.z3).fold(f64::INFINITY, f64::min);
-        let zmax = g1.nodes.iter().map(|n| n.z3).fold(f64::NEG_INFINITY, f64::max);
-        assert!(zmax - zmin > 80.0, "3D layout must be volumetric: z span {}", zmax - zmin);
+        let zmax = g1
+            .nodes
+            .iter()
+            .map(|n| n.z3)
+            .fold(f64::NEG_INFINITY, f64::max);
+        assert!(
+            zmax - zmin > 80.0,
+            "3D layout must be volumetric: z span {}",
+            zmax - zmin
+        );
         let mut min_d = f64::INFINITY;
         for i in 0..g1.nodes.len() {
             for j in (i + 1)..g1.nodes.len() {
@@ -1704,7 +1835,12 @@ mod tests {
         fresh.updated_at = Some(now);
         let mut stale = spec("stale", "stale.md", false);
         stale.updated_at = Some(now - chrono::Duration::minutes(30));
-        let nodes = vec![fresh, stale, spec("a", "a.md", false), spec("b", "b.md", false)];
+        let nodes = vec![
+            fresh,
+            stale,
+            spec("a", "a.md", false),
+            spec("b", "b.md", false),
+        ];
         let edges = vec![edge("a", "b", "explicit", "link")];
         let q = ProjectionQuery {
             include_orphans: false,
@@ -1713,8 +1849,14 @@ mod tests {
         };
         let (pn, _) = project(&nodes, &edges, &q);
         let ids: Vec<&str> = pn.iter().map(|n| n.id.as_str()).collect();
-        assert!(ids.contains(&"fresh"), "recent orphan must be kept: {ids:?}");
-        assert!(!ids.contains(&"stale"), "old orphan must be dropped: {ids:?}");
+        assert!(
+            ids.contains(&"fresh"),
+            "recent orphan must be kept: {ids:?}"
+        );
+        assert!(
+            !ids.contains(&"stale"),
+            "old orphan must be dropped: {ids:?}"
+        );
         assert!(
             pn.iter().find(|n| n.id == "fresh").unwrap().grace,
             "kept orphan must be marked grace"

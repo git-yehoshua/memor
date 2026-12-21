@@ -65,16 +65,19 @@ mutators open to the build agent).
 ## 1c. Read-only mode (kept in code, not wired)
 
 `memor mcp --read-only` (and `memor serve --read-only`) still exists for
-a future client that must never write. In read-only mode the server
-lists only the 10 non-mutating tools (`status`, `list_notes`, `audit_log`,
-`read_note`, `read_section`, `search`, `scan_vault`, `get_backlinks`,
-`initialize_vault`, `propose_link`); the 8 mutators (`create/update/move/
-delete/restore/supersede_note/accept_link/reject_link`) are hidden from
-`tools/list` (and `get_tool` returns
-`None`) and direct `tools/call` fails with a structured JSON-RPC
-`-32602` error (`tool '<name>' is disabled in read-only mode`).
-No OpenCode entry uses it today — the single `memor` server above is
-full, and the build agent's 8-mutator deny list (§3) is the guard.
+a future client that must never write note content. In read-only mode the
+server lists 14 tools: the 8 note-mutators
+(`create/update/move/delete/restore/supersede_note/accept_link/reject_link`)
+are hidden from `tools/list` (and `get_tool` returns `None`) and direct
+`tools/call` fails with a structured JSON-RPC `-32602` error
+(`tool '<name>' is disabled in read-only mode`). Derived-index sync
+(`scan_vault`, `intake_vault`, `checkpoint`) stays available, so an adopted
+project vault can still be processed, verified, and checkpointed through the
+sanctioned structured checkpoint API (CAS on updates).
+No OpenCode entry uses it in the global setup today, but project vaults
+such as Bandai PATS pin `--read-only` in their project config; the single
+`memor` server above is full, and the build agent's 8-mutator deny list (§3)
+is the guard.
 
 ## 2. Notes agent (`~/.config/opencode/agents/notes.md`)
 

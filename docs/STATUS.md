@@ -83,11 +83,13 @@ background (auto re-index + incremental embed on every save).
   Leiden communities are stored at three resolutions with stable ids and
   deterministic labels. `memor graph build | status` rebuilds/inspects the
   layer.
-- 18 MCP tools expose the same surface to AI agents over stdio
+- 22 MCP tools expose the same surface to AI agents over stdio
   (`memor mcp`) or HTTP (`memor serve` → `http://127.0.0.1:8931/mcp`).
-  Both transports accept `--read-only`: the 8 mutating tools disappear
+  Both transports accept `--read-only`: the 8 note-mutating tools disappear
   from `tools/list` and direct calls fail with a structured `-32602`
-  error — enforced server-side, not just by agent config.
+  error — enforced server-side, not just by agent config. `scan_vault`,
+  `intake_vault`, and `memor_checkpoint` (structured CAS checkpoint note
+  path + sync/verify) remain available; direct note mutators stay hidden.
 
 ### 5. Write safely (nothing silently lost)
 
@@ -132,9 +134,9 @@ background (auto re-index + incremental embed on every save).
   vault; `eval/run.ps1` replays FTS vs vector vs hybrid and checks
   citations and headings.
 - `eval/mcp-smoke.ps1` and `eval/http-smoke.ps1` prove both transports
-  end-to-end against real servers (including read-only blocks: 10-tool list,
-  mutators hidden, direct mutator calls rejected with a structured error on
-  each transport). `http-smoke` also asserts the web UI shell, `/api/graph`
+  end-to-end against real servers (including read-only blocks: 14-tool list,
+  note-mutators hidden, derived sync kept, direct mutator calls rejected with
+  a structured error on each transport). `http-smoke` also asserts the web UI shell, `/api/graph`
   node/edge shape, in-viewbox positions, and position stability.
 - `eval/ui-browser-smoke.ps1` is an opt-in headless Chrome/Edge test that
   drives the real UI (graph render, filters, search highlighting, drawer,

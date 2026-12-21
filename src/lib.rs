@@ -11,7 +11,6 @@
 pub mod embed;
 pub mod exclude;
 pub mod graph;
-pub mod vaults;
 pub mod markdown;
 pub mod mcp;
 pub mod model;
@@ -19,6 +18,7 @@ pub mod retrieval;
 pub mod service;
 pub mod store;
 pub mod vault;
+pub mod vaults;
 pub mod watch;
 
 pub use model::{Chunk, Note, Revision};

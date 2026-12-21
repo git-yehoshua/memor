@@ -67,8 +67,9 @@ env var remains as an explicit override (existing MCP entries keep it).
 - Find notes by exact words, and by meaning once local embeddings are enabled.
 - Read notes and sections, list notes, and follow links between notes.
 - Write through guarded tools: creates refuse overwrites, edits need the current version.
-- Give an agent the same tools, or read-only tools that cannot change anything.
-- Check health with `status`, `doctor`, and `validate`; review every change with `audit`.
+- Give an agent the same tools, or read-only tools that cannot change note content.
+- Checkpoint with `memor checkpoint`: scan + intake + verified status, failing while embeddings are pending or semantic data is stale; optionally writes a checkpoint note with commit, branch, verification, and follow-ups.
+- Check health with `status` (summary first: reliable recall, blockers, last intake), `doctor`, and `validate`; review every change with `audit`.
 
 ## How it fits together
 
@@ -82,7 +83,7 @@ still edit the same files, and outside edits are detected and reconciled.
 Guarded against silent overwrites: updates need the current revision, deletes need confirmation
 and park notes in trash where `restore` can bring them back, outside edits are detected and
 reconciled rather than clobbered, and agents that should only look get a read-only mode
-where the changing tools are hidden and rejected.
+where direct note-changing tools are hidden and rejected; `memor_checkpoint` stays available as the single structured, CAS-guarded checkpoint note path plus sync/verify.
 
 ## Honest limitations
 

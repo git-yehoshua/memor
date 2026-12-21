@@ -108,12 +108,12 @@ try {
     $rList = Post '{"jsonrpc":"2.0","id":10,"method":"tools/list","params":{}}' @{ "Mcp-Session-Id" = $session }
     $listMsg = RpcData $rList
     $names = @($listMsg.result.tools | ForEach-Object { $_.name })
-    Check "normal mode lists 18 tools" ($names.Count -eq 18)
+    Check "normal mode lists 22 tools" ($names.Count -eq 22)
 
     # 6. Read-only local web UI + deterministic graph endpoint (same process).
     $uiUrl = "http://127.0.0.1:$port/"
     $ui = Invoke-WebRequest -Uri $uiUrl -UseBasicParsing
-    Check "UI / serves HTML shell" ($ui.StatusCode -eq 200 -and $ui.Content -match 'id="drawer"' -and $ui.Content -match 'graphSvg')
+    Check "UI / serves HTML shell" ($ui.StatusCode -eq 200 -and $ui.Content -match 'id="drawer"' -and $ui.Content -match 'graphCanvas')
     Check "UI has graph filters" ($ui.Content -match 'data-f="orphan"')
     $g = Invoke-WebRequest -Uri ("${uiUrl}api/graph") -UseBasicParsing
     $graph = $g.Content | ConvertFrom-Json
@@ -178,12 +178,14 @@ try {
     $rL = Post3 '{"jsonrpc":"2.0","id":2,"method":"tools/list","params":{}}' @{ "Mcp-Session-Id" = $sess3 }
     $lm = RpcData3 $rL
     $roNames = @($lm.result.tools | ForEach-Object { $_.name })
-    Check "read-only lists 10 tools" ($roNames.Count -eq 10)
+    Check "read-only lists 14 tools" ($roNames.Count -eq 14)
     Check "read-only hides create_note" (-not ($roNames -contains "create_note"))
     Check "read-only hides delete_note" (-not ($roNames -contains "delete_note"))
     Check "read-only hides accept_link" (-not ($roNames -contains "accept_link"))
     Check "read-only hides reject_link" (-not ($roNames -contains "reject_link"))
     Check "read-only keeps propose_link" ($roNames -contains "propose_link")
+    Check "read-only keeps intake_vault" ($roNames -contains "intake_vault")
+    Check "read-only keeps checkpoint sync" ($roNames -contains "checkpoint")
     $rS = Post3 '{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"search","arguments":{"query":"roses pruning","limit":3}}}' @{ "Mcp-Session-Id" = $sess3 }
     $sm = RpcData3 $rS
     $stext = ($sm.result.content | ForEach-Object { $_.text }) -join "`n"

@@ -47,11 +47,7 @@ impl VaultSet {
     /// Add a session vault if it is not already present; returns its id.
     pub fn ensure(&mut self, path: &Path) -> String {
         let canon = canonical(path);
-        if let Some(e) = self
-            .entries
-            .iter()
-            .find(|e| canonical(&e.path) == canon)
-        {
+        if let Some(e) = self.entries.iter().find(|e| canonical(&e.path) == canon) {
             return e.id.clone();
         }
         let name = path
@@ -120,8 +116,7 @@ pub fn load(path: &Path) -> Result<Registry> {
 /// Write the registry atomically (temp file + rename).
 pub fn save(path: &Path, reg: &Registry) -> Result<()> {
     if let Some(parent) = path.parent() {
-        std::fs::create_dir_all(parent)
-            .with_context(|| format!("create {}", parent.display()))?;
+        std::fs::create_dir_all(parent).with_context(|| format!("create {}", parent.display()))?;
     }
     let tmp = path.with_extension("json.tmp");
     std::fs::write(&tmp, serde_json::to_vec_pretty(reg)?)
@@ -147,14 +142,12 @@ pub fn add(reg: &mut Registry, path: &Path, name: Option<&str>) -> Result<String
         }
         return Ok(e.id.clone());
     }
-    let display = name
-        .map(|s| s.to_string())
-        .unwrap_or_else(|| {
-            path.file_name()
-                .and_then(|n| n.to_str())
-                .unwrap_or("vault")
-                .to_string()
-        });
+    let display = name.map(|s| s.to_string()).unwrap_or_else(|| {
+        path.file_name()
+            .and_then(|n| n.to_str())
+            .unwrap_or("vault")
+            .to_string()
+    });
     let taken: Vec<String> = reg.vaults.iter().map(|e| e.id.clone()).collect();
     let id = unique_id(&slug(&display), &taken);
     reg.vaults.push(VaultEntry {
@@ -211,7 +204,7 @@ pub fn unique_id(base: &str, taken: &[String]) -> String {
     }
     for n in 2.. {
         let cand = format!("{base}-{n}");
-        if !taken.iter().any(|t| *t == cand) {
+        if !taken.contains(&cand) {
             return cand;
         }
     }

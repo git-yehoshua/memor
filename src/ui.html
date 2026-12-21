@@ -1171,6 +1171,7 @@ function switchVault(id) {
   state.graphEls = null;
   state.selected = null;
   state.hits = [];
+  state.freshness = null;
   state.backlinks = [];
   state.audit = null;
   state.auditLoading = false;
@@ -3232,8 +3233,9 @@ function renderHealthView() {
     for (const [k, v] of Object.entries(s.skipped)) extra += `<tr><th>Skipped \u00b7 ${escapeHtml(k)}</th><td>${escapeHtml(v)}</td></tr>`;
   }
   const verdictTitle = incomplete ? "Needs intake" : "Index ready";
+  const blockers = (s.summary && Array.isArray(s.summary.blockers)) ? s.summary.blockers : [];
   const verdictDetail = incomplete
-    ? `${s.chunks_pending ?? 0} chunks pending embedding \u00b7 semantic ${s.semantic_stale ? "stale" : "current"} \u00b7 ${s.notes} notes`
+    ? (blockers.length ? blockers.join(" \u00b7 ") : `${s.chunks_pending ?? 0} chunks pending embedding \u00b7 semantic ${s.semantic_stale ? "stale" : "current"} \u00b7 ${s.notes} notes`)
     : `${s.notes} notes \u00b7 ${s.chunks} chunks \u00b7 ${s.orphan_total ?? 0} unlinked \u00b7 schema ${s.schema_version}`;
   stage.innerHTML =
     `<div class="stage-head"><h2>Health</h2><span class="sub">index status</span></div>` +
@@ -3291,7 +3293,11 @@ function renderDrawer() {
 function renderEvidence(body) {
   if (state.searchError) { body.innerHTML = `<div class="empty">Search failed: ${escapeHtml(state.searchError)}</div>`; return; }
   if (!state.hits.length) { body.innerHTML = `<div class="empty">Run a search to see ranked passages.</div>`; return; }
-  body.innerHTML = state.hits.map((h, i) =>
+  const f = state.freshness;
+  const warning = f && f.warning
+    ? `<div class="dd-meta" style="padding:8px 0;color:#b8860b">${escapeHtml(f.warning)}</div>`
+    : "";
+  body.innerHTML = warning + state.hits.map((h, i) =>
     `<div class="passage" data-i="${i}"><div class="p-title"><span class="t">${escapeHtml(h.title || h.path)}</span>${h.is_stale ? `<span class="badge stale">STALE</span>` : ""}<span class="badge method">${escapeHtml(h.method || "")}</span></div>` +
     `<div class="p-meta" title="${escapeHtml(h.path)}">${escapeHtml(h.path)}${(h.heading_path || []).length ? " \u00b7 " + escapeHtml(h.heading_path.join(" \u203a ")) : ""} \u00b7 lines ${h.start_line}-${h.end_line}</div>` +
     `<div class="p-snip">${snippetHtml(h.snippet || "")}</div></div>`).join("");
@@ -3673,8 +3679,9 @@ function onSearchInput() {
   const seq = ++searchSeq;
   searchTimer = setTimeout(async () => {
     try {
-      const hits = await api(`/api/search?q=${encodeURIComponent(q)}&mode=${state.mode}&limit=6`);
+      const resp = await api(`/api/search?q=${encodeURIComponent(q)}&mode=${state.mode}&limit=6`);
       if (seq !== searchSeq) return;
+      const hits = Array.isArray(resp) ? resp : (resp.hits || []);
       state.dd = { items: hits, active: -1 };
       renderDropdown();
     } catch (e) { hideDropdown(); }
@@ -3702,10 +3709,13 @@ async function runSearch() {
     $("stage").innerHTML = `<div class="stage-head"><h2>Evidence</h2><span class="sub">searching\u2026</span></div>`;
   }
   try {
-    state.hits = await api(`/api/search?q=${encodeURIComponent(q)}&mode=${state.mode}&limit=10`);
+    const resp = await api(`/api/search?q=${encodeURIComponent(q)}&mode=${state.mode}&limit=10`);
+    state.hits = Array.isArray(resp) ? resp : (resp.hits || []);
+    state.freshness = Array.isArray(resp) ? null : (resp.freshness || null);
     state.searchError = "";
   } catch (e) {
     state.hits = [];
+    state.freshness = null;
     state.searchError = e.message;
   }
   if (!state.hits.length) state.filters.conflict = false;

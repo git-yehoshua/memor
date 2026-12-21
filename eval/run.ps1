@@ -28,7 +28,8 @@ foreach ($q in $questions) {
             $results += [pscustomobject]@{ id = $q.id; category = $q.category; mode = $mode; error = $out; ms = $sw.ElapsedMilliseconds }
             continue
         }
-        $hits = $out | ConvertFrom-Json
+        $resp = $out | ConvertFrom-Json
+        $hits = if ($null -eq $resp) { @() } elseif ($resp -is [array]) { $resp } else { @($resp.hits) }
         if ($null -eq $hits) { $hits = @() }
         if ($hits -isnot [array]) { $hits = @($hits) }
         $topPaths = @($hits | Select-Object -First 5 -ExpandProperty path)

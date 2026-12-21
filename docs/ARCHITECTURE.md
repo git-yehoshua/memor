@@ -9,11 +9,15 @@
   by `doctor` (`symlink`); a replaced note is tombstoned, never followed.
 - `memor serve` + `memor watch` compose on one vault (WAL concurrency).
 - Read-only mode (`memor mcp --read-only`, `memor serve --read-only`):
-  enforced server-side in `MemorService` (`read_only` flag). The 5
-  mutators (`create/update/move/delete/restore_note`, see
-  `MUTATING_TOOLS` in `src/mcp.rs`) are removed from `tools/list`
-  (and `get_tool` returns `None`) and direct `tools/call` fails with a
-  structured `-32602` error. Both transports share the same `MemorService`
+  enforced server-side in `MemorService` (`read_only` flag). The 8
+  note-mutating tools (`create/update/move/delete/restore/supersede_note`,
+  `accept_link`, `reject_link`; see `MUTATING_TOOLS` in `src/mcp.rs`) are
+  removed from `tools/list` (and `get_tool` returns `None`) and direct
+  `tools/call` fails with a structured `-32602` error. Derived-index sync
+  (`scan_vault`, `intake_vault`) and `checkpoint` stay available;
+  `checkpoint` is the single sanctioned structured, CAS-guarded checkpoint
+  note write path (arbitrary create/update/delete tools stay hidden). Both
+  transports share the same `MemorService`
   (`stdio` via `serve()`, HTTP via `StreamableHttpService` template
   clone), so one flag covers both. OpenCode/harness `tools` maps remain
   useful as a second layer (defense in depth) but are not the enforcement

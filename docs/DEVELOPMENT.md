@@ -63,7 +63,8 @@ resolve the repo from their own location, pick `memor` vs `memor.exe` automatica
 and use ephemeral free ports unless `$env:MEMOR_SMOKE_PORT` sets a base port.
 
 - `eval/mcp-smoke.ps1` — real JSON-RPC client over stdio: initialize, `tools/list`,
-  `search` + `status` calls, then the same in `--read-only` (10 tools, mutators rejected).
+  `search` + `status` calls, then the same in `--read-only` (14 tools, 8
+  direct note-mutators hidden; `intake_vault`/`checkpoint` kept).
 - `eval/http-smoke.ps1` — `memor serve` over local HTTP: boot, initialize handshake,
   warm `search`, evil-Origin rejection, non-loopback bind refusal, read-only instance,
   token-auth instance.
@@ -124,7 +125,8 @@ memor supersede <old> --to <new> [--reason ...]   # janitor: file-canonical
 memor unsupersede <path> [--reason ...]
 memor duplicates [--limit 20]             # janitor: merge/dedupe candidates (read-only)
 memor embed [--limit 1000]             # embed build only
-memor watch [--embed]                 # auto-rescan on save (Ctrl-C to stop)
+memor checkpoint [--path <md>] [--commit H --branch B --verification V --follow-up F]  # scan + intake + verified status; optional checkpoint note
+memor watch                            # auto-rescan + auto-embed on save in embed builds (Ctrl-C to stop)
 memor serve [--port 8931]             # persistent localhost MCP service + read-only web UI at /
 memor serve --end                     # stop every running `memor serve` process (any port); no vault needed
 memor doctor                          # deep consistency check
@@ -194,21 +196,34 @@ truncates — `doctor` warns approaching (800+) and at/over the cap
 (`enumeration-capped`, warn-only). Recency (`--sort updated --limit 1`),
 timeline (`audit`), and search stay bounded by design.
 
-`memor serve` and `memor mcp` accept `--read-only`: the 8 mutating tools are hidden
-from `tools/list` and direct calls fail with a structured error.
+`memor serve` and `memor mcp` accept `--read-only`: the 8 direct note-mutating
+tools are hidden from `tools/list` and direct calls fail with a structured error.
+Derived-index sync (`scan_vault`, `intake_vault`) and `memor_checkpoint` stay
+available; `checkpoint` is the sanctioned structured, CAS-guarded checkpoint
+note path.
 
 ## MCP tools (stdio and HTTP)
 
 ```text
-initialize_vault, scan_vault, status, list_notes, audit_log, read_note, read_section,
-search, get_backlinks, create_note, update_note, move_note, delete_note,
-restore_note, supersede_note
+initialize_vault, scan_vault, intake_vault, checkpoint, status, list_notes,
+list_orphans, audit_log, get_context, read_note, read_section, search,
+get_backlinks, propose_link, create_note, update_note, move_note, delete_note,
+restore_note, supersede_note, accept_link, reject_link
 ```
+
+`checkpoint` runs scan + intake + status and fails if embeddings are pending or
+the semantic layer is stale; optionally pass `path`/`commit`/`branch`/
+`verification`/`follow_ups` to create or update the checkpoint note in one step
+(required CAS `expected` when updating; available in `--read-only` as the
+sanctioned structured note path).
+`search` returns `{freshness, hits}` (reliable_recall, pending count,
+semantic_stale, last_intake_at, warning/next_action); `get_context` carries the
+same freshness object; `status` leads with `summary` blockers + freshness.
 
 `audit_log` is the timeline companion to `list_notes sort=updated` (retro #1).
 `list_notes` accepts `sort=path|updated` + `fields=` projection for cheap recency.
 
-Results carry citations: note ID, relative path, title, heading path, line range,
+The search payload carries citations: note ID, relative path, title, heading path, line range,
 chunk ID, method, score, snippet, hash, revision. Shaping is post-processing
 only: candidates are over-fetched (limit x 5), then byte-identical chunks
 collapse into one hit (`also_in` lists the folded paths) and each note keeps

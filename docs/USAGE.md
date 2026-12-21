@@ -133,11 +133,18 @@ proven equal to a full rebuild by
   Edit them with anything — VS Code, Obsidian, Notepad.
 - **The index stays fresh** via one long-running process:
   ```powershell
-  memor --vault "C:\Users\Admin\Documents\Notes" watch --embed
+  memor --vault "C:\Users\Admin\Documents\Notes" watch
   ```
-  It re-scans on every save and incrementally embeds changes.
-  Leave it running; Ctrl-C stops it. (Set it to start at login —
+  It re-scans on every save and, in an embed build, embeds changes and
+  refreshes semantic edges/communities automatically (`--embed` is kept for
+  compatibility; non-embed builds stay lexical-only and report processing
+  incomplete). Leave it running; Ctrl-C stops it. (Set it to start at login —
   next section — and you never think about it again.)
+- **Checkpoint after a slice:** `memor checkpoint` runs scan + intake +
+  status and exits nonzero if embeddings are pending or semantic data is
+  stale. Pass `--path <note> --commit <hash> --branch <name> --verification
+  "<summary>" --follow-up "<item>"` to write the checkpoint note in one step
+  (updating an existing note requires `--expected`).
 - **Manual commands** (same `--vault` flag every time):
   ```powershell
   memor --vault "C:\Users\Admin\Documents\Notes" scan
@@ -171,8 +178,12 @@ proven equal to a full rebuild by
   save by design.
 - **Agents:** ask the **Notes agent** (subagent) to find, summarize,
   and curate — it gets the full `memor_*` tools. The **coding agent**
-  (build) only ever sees the read-only `memor-ro_*` tools and refuses
-  writes. You do not choose per question; you choose per agent, and
+  (build) uses the same `memor` server with the 8 note-mutators denied
+  individually in its agent frontmatter; `intake_vault`, `scan_vault`, and
+  `memor_checkpoint` (the sanctioned structured, CAS-guarded checkpoint note
+  path + sync/verify) stay usable. Project vaults such as Bandai PATS pin
+  `--read-only` on the project MCP entry, which enforces the same split
+  server-side. You do not choose per question; you choose per agent, and
   the wiring (below) enforces it.
  - **When to run `memor doctor`:** after a crash/power loss, if search
    results look stale despite `watch` running, or when `validate` fails
@@ -185,13 +196,14 @@ proven equal to a full rebuild by
   memor --vault "C:\Users\Admin\Documents\Notes" rebuild
   ```
 - **Wiring (already done on this PC):** `~/.config/opencode/opencode.jsonc`
-  holds two entries sharing one binary — `memor` (full) for the Notes
-  agent, `memor-ro` (`mcp --read-only`) for the coding agent —
-  both at `C:\Users\Admin\.cargo\bin\memor.exe`.
-  Both entries also set `FASTEMBED_CACHE_DIR=C:\Users\Admin\.cache\fastembed`
-  (kept as an explicit override; new setups don't need it — the cache
-  defaults to that per-user folder on its own).
-  Verify with `opencode mcp list` (both `connected`).
+  holds one `memor` entry (full, stdio) for the Notes agent and most
+  sessions; the build agent guardrail is its 8-mutator deny list, not a
+  second server. Project vaults can override the `memor` entry with
+  `--read-only` (Bandai PATS does). Both paths use
+  `C:\Users\Admin\.cargo\bin\memor.exe`. `FASTEMBED_CACHE_DIR` is kept as
+  an explicit override on entries that set it (new setups don't need it —
+  the cache defaults to `%USERPROFILE%\.cache\fastembed`).
+  Verify with `opencode mcp list`.
 
 ## Start `watch --embed` at login (pick one; task not created for you)
 

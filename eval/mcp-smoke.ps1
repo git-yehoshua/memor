@@ -52,17 +52,24 @@ Check "initialize serverInfo=memor" ($resp["1"].result.serverInfo.name -eq "memo
 $tools = @($resp["2"].result.tools | ForEach-Object { $_.name })
 # NOTE: if this count changes (new memor tool added), update the deny lists
 # in ~/.config/opencode/agents/build.md (mutators) and notes.md accordingly.
-Check "18 tools listed" ($tools.Count -eq 18)
-foreach ($t in @("search", "read_note", "status", "create_note", "delete_note", "restore_note", "get_backlinks", "propose_link", "accept_link", "reject_link")) {
+Check "22 tools listed" ($tools.Count -eq 22)
+foreach ($t in @("search", "read_note", "status", "checkpoint", "intake_vault", "create_note", "delete_note", "restore_note", "get_backlinks", "propose_link", "accept_link", "reject_link")) {
     Check "tool $t present" ($tools -contains $t)
 }
 $searchTool = @($resp["2"].result.tools | Where-Object { $_.name -eq "search" })[0]
 Check "tools/list search guides misses" ($searchTool.description -match "indexed docs" -and $null -ne $searchTool.inputSchema.properties.per_note)
 Check "tools/list search says not found" ($searchTool.description -match "not found")
+$cpTool = @($resp["2"].result.tools | Where-Object { $_.name -eq "checkpoint" })[0]
+$cpProps = @($cpTool.inputSchema.properties.PSObject.Properties.Name)
+$cpMissing = @(@("path", "commit", "branch", "summary", "verification", "follow_ups", "expected") | Where-Object { $cpProps -notcontains $_ })
+Check "checkpoint schema carries structured note fields" ($cpMissing.Count -eq 0)
 $searchText = ($resp["3"].result.content | ForEach-Object { $_.text }) -join "`n"
 Check "search returns garden.md" ($searchText -match "projects/garden\.md")
 $statusText = ($resp["4"].result.content | ForEach-Object { $_.text }) -join "`n"
 Check "status returns note counts" ($statusText -match '"notes"')
+Check "status leads with checkpoint summary" ($statusText -match '"summary"')
+Check "status surfaces freshness and last_intake_at" ($statusText -match '"freshness"' -and $statusText -match '"last_intake_at"')
+$searchTextRaw = $searchText
 
 # --- Read-only mode: mutators hidden + rejected, readers unaffected ---
 $inRo = Join-Path $tmp "in-ro.jsonl"
@@ -89,13 +96,16 @@ foreach ($l in $roLines) {
     try { $m = $l | ConvertFrom-Json } catch { continue }
     if ($null -ne $m.id) { $ro[$m.id.ToString()] = $m }
 }
+Check "search response carries freshness" ($searchTextRaw -match '"freshness"' -and $searchTextRaw -match '"hits"' -and $searchTextRaw -match '"last_intake_at"')
 $roTools = @($ro["2"].result.tools | ForEach-Object { $_.name })
-Check "read-only lists 10 tools" ($roTools.Count -eq 10)
+Check "read-only lists 14 tools" ($roTools.Count -eq 14)
 foreach ($t in @("create_note", "update_note", "move_note", "delete_note", "restore_note", "supersede_note", "accept_link", "reject_link")) {
     Check "read-only hides $t" (-not ($roTools -contains $t))
 }
 Check "read-only keeps search" ($roTools -contains "search")
 Check "read-only keeps propose_link" ($roTools -contains "propose_link")
+Check "read-only keeps intake_vault" ($roTools -contains "intake_vault")
+Check "read-only keeps checkpoint sync" ($roTools -contains "checkpoint")
 $roSearch = ($ro["3"].result.content | ForEach-Object { $_.text }) -join "`n"
 Check "read-only search still works" ($roSearch -match "projects/garden\.md")
 $roErr = $ro["4"].error

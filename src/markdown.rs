@@ -478,16 +478,15 @@ pub fn extract_decision_ids(text: &str) -> Vec<String> {
     let mut i = 0usize;
     while i + 3 < bytes.len() {
         let is_d = bytes[i] == b'D' || bytes[i] == b'd';
-        let prev_ok = i == 0
-            || (!bytes[i - 1].is_ascii_alphanumeric() && bytes[i - 1] != b'-');
+        let prev_ok = i == 0 || (!bytes[i - 1].is_ascii_alphanumeric() && bytes[i - 1] != b'-');
         if is_d && bytes[i + 1] == b'-' && prev_ok {
             let mut j = i + 2;
             while j < bytes.len() && bytes[j].is_ascii_digit() {
                 j += 1;
             }
             let digits = j - (i + 2);
-            let next_ok = j >= bytes.len()
-                || (!bytes[j].is_ascii_alphanumeric() && bytes[j] != b'-');
+            let next_ok =
+                j >= bytes.len() || (!bytes[j].is_ascii_alphanumeric() && bytes[j] != b'-');
             if (2..=4).contains(&digits) && next_ok {
                 let id = format!("D-{}", &text[i + 2..j]);
                 if !out.iter().any(|x| x == &id) {

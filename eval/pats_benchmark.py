@@ -77,9 +77,10 @@ def run_search(memor_bin, vault, question, k, mode):
     if proc.returncode != 0:
         raise RuntimeError((proc.stderr or proc.stdout or "search failed").strip())
     data = json.loads(proc.stdout or "[]")
+    hits = data.get("hits", []) if isinstance(data, dict) else data
     out = []
     seen = set()
-    for h in data:
+    for h in hits:
         p = h.get("path")
         if p and p not in seen:
             seen.add(p)

@@ -1195,16 +1195,12 @@ impl Store {
     }
 
     /// Active (non-rejected) edge counts grouped by layer.
-    pub fn active_edges_by_layer(
-        &self,
-    ) -> Result<std::collections::BTreeMap<String, usize>> {
+    pub fn active_edges_by_layer(&self) -> Result<std::collections::BTreeMap<String, usize>> {
         let mut out = std::collections::BTreeMap::new();
-        let mut stmt = self
-            .conn
-            .prepare("SELECT layer, COUNT(*) FROM edges WHERE status != 'rejected' GROUP BY layer")?;
-        let rows = stmt.query_map([], |r| {
-            Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?))
-        })?;
+        let mut stmt = self.conn.prepare(
+            "SELECT layer, COUNT(*) FROM edges WHERE status != 'rejected' GROUP BY layer",
+        )?;
+        let rows = stmt.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?)))?;
         for row in rows {
             let (layer, n) = row?;
             out.insert(layer, n.max(0) as usize);
@@ -1328,9 +1324,8 @@ impl Store {
             let mut stmt = self
                 .conn
                 .prepare("SELECT src_note, dst_note FROM edges WHERE status != 'rejected'")?;
-            let edges = stmt.query_map([], |r| {
-                Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))
-            })?;
+            let edges =
+                stmt.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))?;
             for row in edges {
                 let (src, dst) = row?;
                 *degree.entry(src).or_default() += 1;
@@ -1384,16 +1379,27 @@ impl Store {
                     format!(
                         "{} rejected link decision(s): {}",
                         reasons.len(),
-                        reasons.iter().take(2).cloned().collect::<Vec<_>>().join("; ")
+                        reasons
+                            .iter()
+                            .take(2)
+                            .cloned()
+                            .collect::<Vec<_>>()
+                            .join("; ")
                     ),
                 )
             } else if embedded < total || semantic_stale {
                 let mut parts: Vec<String> = Vec::new();
                 if embedded < total {
-                    parts.push(format!("{} of {} chunks await embedding", total - embedded, total));
+                    parts.push(format!(
+                        "{} of {} chunks await embedding",
+                        total - embedded,
+                        total
+                    ));
                 }
                 if semantic_stale {
-                    parts.push("semantic layer stale (not rebuilt after latest changes)".to_string());
+                    parts.push(
+                        "semantic layer stale (not rebuilt after latest changes)".to_string(),
+                    );
                 }
                 if parts.is_empty() {
                     parts.push("processing pending".to_string());
@@ -1437,6 +1443,21 @@ impl Store {
         })
     }
 
+    /// Lightweight reliability/freshness snapshot (no filesystem walk, no
+    /// orphan report). Used by search, context, status and checkpoints so a
+    /// search result can never look authoritative while processing is behind.
+    pub fn freshness(&self) -> Result<Freshness> {
+        let (embedded, total_live) = self.live_embedding_counts()?;
+        let semantic_stale = self.is_semantic_stale()?;
+        Ok(Freshness::from_parts(
+            embedded,
+            total_live,
+            semantic_stale,
+            self.get_meta("semantic_built_at")?,
+            self.get_meta("last_intake_at")?,
+        ))
+    }
+
     pub fn status(&self) -> Result<Status> {
         let notes: i64 =
             self.conn
@@ -1475,7 +1496,47 @@ impl Store {
         let semantic_stale = self.is_semantic_stale()?;
         let edges_by_layer = self.active_edges_by_layer()?;
         let orphan = self.orphan_report()?;
+        let semantic_built_at = self.get_meta("semantic_built_at")?;
+        let last_intake_at = orphan.last_intake_at.clone();
+        let freshness = Freshness::from_parts(
+            embedded,
+            total_live,
+            semantic_stale,
+            semantic_built_at.clone(),
+            last_intake_at.clone(),
+        );
+        let mut blockers = Vec::new();
+        if freshness.chunks_pending > 0 {
+            blockers.push(format!(
+                "{} of {} chunks pending embedding (semantic search cannot see them)",
+                freshness.chunks_pending, freshness.chunks_total
+            ));
+        }
+        if freshness.semantic_stale {
+            blockers.push(format!(
+                "semantic layer stale (last built: {})",
+                semantic_built_at.as_deref().unwrap_or("never")
+            ));
+        }
+        let pending_notes = orphan.states.get("pending").copied().unwrap_or(0);
+        if pending_notes > 0 {
+            blockers.push(format!("{pending_notes} unlinked notes await processing"));
+        }
+        let summary = StatusSummary {
+            reliable_recall: freshness.reliable_recall,
+            verdict: if freshness.reliable_recall {
+                "ready"
+            } else {
+                "needs_processing"
+            }
+            .to_string(),
+            blockers,
+            next_action: freshness.next_action.clone(),
+            last_intake_at: last_intake_at.clone(),
+        };
         Ok(Status {
+            summary,
+            freshness,
             notes: notes as usize,
             chunks: chunks as usize,
             revisions: revisions as usize,
@@ -1487,20 +1548,22 @@ impl Store {
             chunks_embedded: embedded,
             chunks_pending: total_live.saturating_sub(embedded),
             semantic_stale,
-            semantic_built_at: self.get_meta("semantic_built_at")?,
+            semantic_built_at,
             edges_by_layer,
             orphan_states: orphan.states,
             orphan_total: orphan.orphan_total,
-            last_intake_at: orphan.last_intake_at,
+            last_intake_at,
         })
     }
 
     /// Cheap counts for the vault switcher / boot: no filesystem walk, no
     /// orphan report, no semantic checks. Safe to call on every vault.
     pub fn quick_counts(&self) -> Result<(usize, usize)> {
-        let notes: i64 = self
-            .conn
-            .query_row("SELECT COUNT(*) FROM notes WHERE deleted = 0", [], |r| r.get(0))?;
+        let notes: i64 =
+            self.conn
+                .query_row("SELECT COUNT(*) FROM notes WHERE deleted = 0", [], |r| {
+                    r.get(0)
+                })?;
         let chunks: i64 = self
             .conn
             .query_row("SELECT COUNT(*) FROM chunks", [], |r| r.get(0))?;
@@ -2237,7 +2300,9 @@ impl Store {
         let mut by_first: HashMap<&str, Vec<usize>> = HashMap::new();
         let mut by_first_touched: HashMap<&str, Vec<usize>> = HashMap::new();
         for (ci, c) in cands.iter().enumerate() {
-            let Some(tok) = first_token(&c.needle) else { continue };
+            let Some(tok) = first_token(&c.needle) else {
+                continue;
+            };
             by_first.entry(tok).or_default().push(ci);
             if touched.is_some_and(|t| t.contains(&c.target_path)) {
                 by_first_touched.entry(tok).or_default().push(ci);
@@ -2248,7 +2313,7 @@ impl Store {
             // In a scoped rebuild only the touched notes contribute outgoing
             // lexical edges; every other note is checked solely against the
             // touched notes' titles (incoming edges).
-            let src_touched = touched.map_or(true, |t| t.contains(src_path.as_str()));
+            let src_touched = touched.is_none_or(|t| t.contains(src_path.as_str()));
             let index: &HashMap<&str, Vec<usize>> = if src_touched {
                 &by_first
             } else {
@@ -2401,15 +2466,19 @@ impl Store {
                 }
                 for line in text.lines() {
                     let t = line.trim();
-                    let Some(rest) = t.strip_prefix('|') else { continue };
+                    let Some(rest) = t.strip_prefix('|') else {
+                        continue;
+                    };
                     let first = rest.split('|').next().unwrap_or("").trim();
                     let ids = crate::markdown::extract_decision_ids(first);
                     if ids.len() == 1 {
-                        let cleaned = first.trim_matches(|c: char| {
-                            c == '`' || c == '*' || c.is_whitespace()
-                        });
+                        let cleaned =
+                            first.trim_matches(|c: char| c == '`' || c == '*' || c.is_whitespace());
                         if cleaned.eq_ignore_ascii_case(&ids[0]) {
-                            def_sites.entry(ids[0].clone()).or_default().insert(path.clone());
+                            def_sites
+                                .entry(ids[0].clone())
+                                .or_default()
+                                .insert(path.clone());
                         }
                     }
                 }
@@ -2451,7 +2520,9 @@ impl Store {
         let mut cit_by_first: HashMap<&str, Vec<usize>> = HashMap::new();
         let mut cit_by_first_touched: HashMap<&str, Vec<usize>> = HashMap::new();
         for (ci, c) in cit_cands.iter().enumerate() {
-            let Some(tok) = first_token(&c.needle) else { continue };
+            let Some(tok) = first_token(&c.needle) else {
+                continue;
+            };
             cit_by_first.entry(tok).or_default().push(ci);
             if touched.is_some_and(|t| t.contains(&c.target_path)) {
                 cit_by_first_touched.entry(tok).or_default().push(ci);
@@ -2459,7 +2530,7 @@ impl Store {
         }
         if !cit_cands.is_empty() {
             for (src_id, src_path, _, src_text) in &texts {
-                let src_touched = touched.map_or(true, |t| t.contains(src_path.as_str()));
+                let src_touched = touched.is_none_or(|t| t.contains(src_path.as_str()));
                 let index: &HashMap<&str, Vec<usize>> = if src_touched {
                     &cit_by_first
                 } else {
@@ -3690,6 +3761,59 @@ impl Store {
         Ok(done)
     }
 
+    /// Process pending embeddings, then refresh semantic edges + communities.
+    /// Does not scan or build status; callers do that around it. Sets
+    /// `last_intake_at` only when every live chunk is embedded.
+    #[cfg(feature = "embed")]
+    pub fn process_pending(
+        &mut self,
+        provider: &mut dyn crate::embed::EmbeddingProvider,
+        budget: Option<usize>,
+    ) -> Result<ProcessReport> {
+        let pending_before = self.vec_pending_count()?;
+        let mut embedded = 0usize;
+        loop {
+            let remaining = budget
+                .map(|b| b.saturating_sub(embedded))
+                .unwrap_or(usize::MAX);
+            if remaining == 0 {
+                break;
+            }
+            let n = self.embed_pending(provider, 1000.min(remaining))?;
+            if n == 0 {
+                break;
+            }
+            embedded += n;
+        }
+        let pending_after = self.vec_pending_count()?;
+        let semantic_edges = self.rebuild_semantic_edges()?;
+        let communities = self.build_communities()?;
+        self.bump_graph_version()?;
+        let completed = pending_after == 0;
+        let stop_reason = if completed {
+            None
+        } else if budget.is_some_and(|b| embedded >= b) {
+            Some(format!(
+                "embed budget exhausted with {pending_after} chunk(s) pending (of {pending_before})"
+            ))
+        } else {
+            Some(format!(
+                "embed stalled with {pending_after} chunk(s) pending (of {pending_before})"
+            ))
+        };
+        if completed {
+            self.set_meta("last_intake_at", &Utc::now().to_rfc3339())?;
+        }
+        Ok(ProcessReport {
+            completed,
+            stop_reason,
+            embedded_chunks: embedded,
+            pending_after,
+            semantic_edges,
+            communities,
+        })
+    }
+
     /// One-pass intake: scan -> embed all pending chunks -> rebuild semantic
     /// edges + communities -> report health. Idempotent; reports the stage it
     /// stopped at instead of claiming success with pending vectors.
@@ -3699,41 +3823,17 @@ impl Store {
         provider: &mut dyn crate::embed::EmbeddingProvider,
     ) -> Result<IntakeReport> {
         let scan = self.scan_with_excludes(&[], false)?;
-        let total_pending = self.vec_pending_count()?;
-        let mut embedded = 0usize;
-        loop {
-            let n = self.embed_pending(provider, 1000)?;
-            if n == 0 {
-                break;
-            }
-            embedded += n;
-        }
-        let pending_after = self.vec_pending_count()?;
-        let stalled = pending_after > 0;
-        let semantic_edges = self.rebuild_semantic_edges()?;
-        let communities = self.build_communities()?;
-        self.bump_graph_version()?;
-        let completed = !stalled;
-        let stop_reason = if stalled {
-            Some(format!(
-                "embed stalled with {pending_after} chunk(s) pending (of {total_pending})"
-            ))
-        } else {
-            None
-        };
-        if completed {
-            self.set_meta("last_intake_at", &Utc::now().to_rfc3339())?;
-        }
+        let processed = self.process_pending(provider, None)?;
         let status = self.status()?;
         let orphan_total = status.orphan_total;
         let orphan_states = status.orphan_states.clone();
         Ok(IntakeReport {
-            completed,
-            stop_reason,
+            completed: processed.completed,
+            stop_reason: processed.stop_reason,
             changed_notes: scan.changed,
-            embedded_chunks: embedded,
-            semantic_edges,
-            communities,
+            embedded_chunks: processed.embedded_chunks,
+            semantic_edges: processed.semantic_edges,
+            communities: processed.communities,
             notes: status.notes,
             chunks: status.chunks,
             orphan_total,
@@ -4388,8 +4488,135 @@ fn check_rel(rel: &str) -> Result<()> {
     Ok(())
 }
 
+/// Reliable-recall freshness shared by search, context, status and checkpoints.
+/// `reliable_recall` is true only when every live chunk has a vector and the
+/// semantic layer is current; raw counts stay available for diagnostics.
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct Freshness {
+    pub reliable_recall: bool,
+    /// "fresh" when reliable_recall is true, otherwise "incomplete".
+    pub status: String,
+    pub chunks_embedded: usize,
+    pub chunks_total: usize,
+    pub chunks_pending: usize,
+    pub semantic_stale: bool,
+    pub semantic_built_at: Option<String>,
+    pub last_intake_at: Option<String>,
+    /// Human-readable warning when processing is incomplete.
+    pub warning: Option<String>,
+    pub next_action: Option<String>,
+}
+
+impl Freshness {
+    pub fn from_parts(
+        chunks_embedded: usize,
+        chunks_total: usize,
+        semantic_stale: bool,
+        semantic_built_at: Option<String>,
+        last_intake_at: Option<String>,
+    ) -> Self {
+        let chunks_pending = chunks_total.saturating_sub(chunks_embedded);
+        let reliable_recall = chunks_pending == 0 && !semantic_stale;
+        let last = last_intake_at
+            .clone()
+            .unwrap_or_else(|| "never".to_string());
+        let warning = if reliable_recall {
+            None
+        } else {
+            let semantic = if semantic_stale { "stale" } else { "current" };
+            Some(format!(
+                "index processing incomplete: {} of {} chunks pending embedding; semantic layer {}; last intake {} \u{2014} results may miss changed or semantically related notes",
+                chunks_pending, chunks_total, semantic, last
+            ))
+        };
+        let next_action = if reliable_recall {
+            None
+        } else {
+            Some(
+                "Run memor_checkpoint (or intake_vault / CLI `memor checkpoint`) to finish processing"
+                    .to_string(),
+            )
+        };
+        Self {
+            reliable_recall,
+            status: if reliable_recall {
+                "fresh"
+            } else {
+                "incomplete"
+            }
+            .to_string(),
+            chunks_embedded,
+            chunks_total,
+            chunks_pending,
+            semantic_stale,
+            semantic_built_at,
+            last_intake_at,
+            warning,
+            next_action,
+        }
+    }
+}
+
+/// Render a structured checkpoint note (one step for commit, branch,
+/// verification summary and open follow-ups). Shared by CLI and MCP.
+pub fn render_checkpoint_note(
+    date: &str,
+    reason: Option<&str>,
+    commit: Option<&str>,
+    branch: Option<&str>,
+    summary: Option<&str>,
+    verification: Option<&str>,
+    follow_ups: &[String],
+) -> String {
+    let mut out = format!(
+        "# Checkpoint \u{2014} {date}\n\n- date: {date}\n- reason: {}\n",
+        reason
+            .map(str::trim)
+            .filter(|r| !r.is_empty())
+            .unwrap_or("checkpoint")
+    );
+    if let Some(c) = commit.map(str::trim).filter(|c| !c.is_empty()) {
+        out.push_str(&format!("- commit: {c}\n"));
+    }
+    if let Some(b) = branch.map(str::trim).filter(|b| !b.is_empty()) {
+        out.push_str(&format!("- branch: {b}\n"));
+    }
+    if let Some(s) = summary.map(str::trim).filter(|s| !s.is_empty()) {
+        out.push_str(&format!("\n## Summary\n\n{s}\n"));
+    }
+    if let Some(v) = verification.map(str::trim).filter(|v| !v.is_empty()) {
+        out.push_str(&format!("\n## Verification\n\n{v}\n"));
+    }
+    let follow: Vec<&str> = follow_ups
+        .iter()
+        .map(|f| f.trim())
+        .filter(|f| !f.is_empty())
+        .collect();
+    if !follow.is_empty() {
+        out.push_str("\n## Open follow-ups\n\n");
+        for item in follow {
+            out.push_str(&format!("- {item}\n"));
+        }
+    }
+    out
+}
+
+/// Compact checkpoint-oriented status summary: only what blocks reliable recall.
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct StatusSummary {
+    pub reliable_recall: bool,
+    /// "ready" or "needs_processing".
+    pub verdict: String,
+    pub blockers: Vec<String>,
+    pub next_action: Option<String>,
+    pub last_intake_at: Option<String>,
+}
+
 #[derive(Debug, Clone, serde::Serialize)]
 pub struct Status {
+    /// Checkpoint-oriented summary first so agents see blockers, not raw counts.
+    pub summary: StatusSummary,
+    pub freshness: Freshness,
     pub notes: usize,
     pub chunks: usize,
     pub revisions: usize,
@@ -4454,6 +4681,18 @@ pub struct OrphanReport {
     pub semantic_stale: bool,
     pub semantic_built_at: Option<String>,
     pub last_intake_at: Option<String>,
+}
+
+/// Result of processing pending vectors + semantic layer after a scan.
+#[cfg(feature = "embed")]
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct ProcessReport {
+    pub completed: bool,
+    pub stop_reason: Option<String>,
+    pub embedded_chunks: usize,
+    pub pending_after: usize,
+    pub semantic_edges: usize,
+    pub communities: usize,
 }
 
 /// Result of one `memor intake` pass: scan -> embed -> semantic -> communities.
@@ -6354,7 +6593,10 @@ mod tests {
             v.dedup();
             v
         };
-        assert_eq!(scoped, full, "scoped write-through diverged from full rebuild");
+        assert_eq!(
+            scoped, full,
+            "scoped write-through diverged from full rebuild"
+        );
 
         // Title change: inbound lexical edges follow the new title.
         let note = store
@@ -6373,7 +6615,9 @@ mod tests {
         store.rebuild_graph_edges().unwrap();
         let after = store.graph_edges().unwrap();
         assert!(
-            !after.iter().any(|e| e.dst_path == "notes/alpha.md" && e.layer == "lexical"),
+            !after
+                .iter()
+                .any(|e| e.dst_path == "notes/alpha.md" && e.layer == "lexical"),
             "stale lexical edge to the old title survived: {after:?}"
         );
     }
@@ -6395,7 +6639,10 @@ mod tests {
                 && e.dst_path == "notes/target.md"),
             "write-through must resolve the wikilink: {edges:?}"
         );
-        assert!(store.graph_version().unwrap() > v0, "version must bump on create");
+        assert!(
+            store.graph_version().unwrap() > v0,
+            "version must bump on create"
+        );
 
         store
             .create_note("notes/other.md", "# Other\n\nmore words here\n")
@@ -6425,16 +6672,26 @@ mod tests {
     #[test]
     fn explicit_reciprocal_links_keep_both_directions() {
         let (_tmp, mut store) = test_store("vault-graph-directed");
-        store.create_note("notes/a.md", "# A\n\n[[notes/b.md]]\n").unwrap();
-        store.create_note("notes/b.md", "# B\n\n[[notes/a.md]]\n").unwrap();
+        store
+            .create_note("notes/a.md", "# A\n\n[[notes/b.md]]\n")
+            .unwrap();
+        store
+            .create_note("notes/b.md", "# B\n\n[[notes/a.md]]\n")
+            .unwrap();
         store.rebuild_graph_edges().unwrap();
         let edges = store.graph_edges().unwrap();
-        let fwd = edges.iter().filter(|e| {
-            e.layer == "explicit" && e.src_path == "notes/a.md" && e.dst_path == "notes/b.md"
-        }).count();
-        let rev = edges.iter().filter(|e| {
-            e.layer == "explicit" && e.src_path == "notes/b.md" && e.dst_path == "notes/a.md"
-        }).count();
+        let fwd = edges
+            .iter()
+            .filter(|e| {
+                e.layer == "explicit" && e.src_path == "notes/a.md" && e.dst_path == "notes/b.md"
+            })
+            .count();
+        let rev = edges
+            .iter()
+            .filter(|e| {
+                e.layer == "explicit" && e.src_path == "notes/b.md" && e.dst_path == "notes/a.md"
+            })
+            .count();
         assert_eq!((fwd, rev), (1, 1), "reciprocal explicit links: {edges:?}");
     }
 
@@ -6653,9 +6910,7 @@ mod tests {
         let vault = Vault::open(&vault_path).expect("open vault");
         let mut store = Store::open(&vault).expect("open store");
         store.create_note("a.md", "# A\n\nalpha body\n").unwrap();
-        store
-            .create_note("b.md", "# B\n\nsee [[a.md]]\n")
-            .unwrap();
+        store.create_note("b.md", "# B\n\nsee [[a.md]]\n").unwrap();
         store.create_note("c.md", "# C\n\nlonely body\n").unwrap();
         store.create_note("d.md", "# D\n\nother lonely\n").unwrap();
 
@@ -6663,10 +6918,19 @@ mod tests {
         assert_eq!(report.total_notes, 4);
         assert_eq!(report.states.get("linked").copied(), Some(2));
         assert_eq!(report.states.get("pending").copied(), Some(2));
-        assert!(report.notes.iter().all(|n| n.path == "c.md" || n.path == "d.md"));
+        assert!(
+            report
+                .notes
+                .iter()
+                .all(|n| n.path == "c.md" || n.path == "d.md")
+        );
         let c = report.notes.iter().find(|n| n.path == "c.md").unwrap();
         assert_eq!(c.state, "pending");
-        assert!(c.why.contains("await embedding") || c.why.contains("semantic layer stale"), "{}", c.why);
+        assert!(
+            c.why.contains("await embedding") || c.why.contains("semantic layer stale"),
+            "{}",
+            c.why
+        );
 
         // Standalone decision persists and overrides pending.
         let d = store.mark_standalone("c.md", "one-off runbook").unwrap();
@@ -6696,9 +6960,7 @@ mod tests {
     fn status_and_scan_report_health_fields() {
         let (_tmp, mut store) = test_store("health-fields");
         store.create_note("a.md", "# A\n\nalpha body\n").unwrap();
-        store
-            .create_note("b.md", "# B\n\nsee [[a.md]]\n")
-            .unwrap();
+        store.create_note("b.md", "# B\n\nsee [[a.md]]\n").unwrap();
         let st = store.status().unwrap();
         assert_eq!(st.notes, 2);
         let (quick_notes, quick_chunks) = store.quick_counts().unwrap();
@@ -6707,7 +6969,38 @@ mod tests {
         assert_eq!(st.edges_by_layer.get("explicit").copied(), Some(1));
         assert!(st.chunks_pending >= 1);
         assert!(st.semantic_stale);
-        assert_eq!(st.orphan_total, st.orphan_states.values().sum::<usize>() - st.orphan_states.get("linked").copied().unwrap_or(0));
+        assert!(!st.freshness.reliable_recall);
+        assert_eq!(st.freshness.status, "incomplete");
+        assert_eq!(st.freshness.chunks_pending, st.chunks_pending);
+        assert!(
+            st.freshness
+                .warning
+                .as_deref()
+                .unwrap_or("")
+                .contains("pending embedding")
+        );
+        assert!(
+            st.summary
+                .blockers
+                .iter()
+                .any(|b| b.contains("pending embedding"))
+        );
+        assert!(
+            st.summary
+                .blockers
+                .iter()
+                .any(|b| b.contains("semantic layer stale"))
+        );
+        assert_eq!(st.summary.verdict, "needs_processing");
+        assert_eq!(st.summary.last_intake_at, None);
+        assert_eq!(
+            st.orphan_total,
+            st.orphan_states.values().sum::<usize>()
+                - st.orphan_states.get("linked").copied().unwrap_or(0)
+        );
+        let quick_fresh = store.freshness().unwrap();
+        assert!(!quick_fresh.reliable_recall);
+        assert_eq!(quick_fresh.chunks_pending, st.chunks_pending);
         let scan = store.scan_with_excludes(&[], false).unwrap();
         assert!(scan.semantic_stale);
         assert!(scan.chunks_pending >= 1);
@@ -6718,7 +7011,9 @@ mod tests {
     fn intake_embeds_reports_no_candidate_for_isolated_note() {
         use crate::embed::StubEmbedder;
         let (_tmp, mut store) = test_store("vault-intake");
-        store.create_note("a.md", "# A\n\nalpha body only\n").unwrap();
+        store
+            .create_note("a.md", "# A\n\nalpha body only\n")
+            .unwrap();
         let mut stub = StubEmbedder;
         let rep = store.intake(&mut stub).unwrap();
         assert!(rep.completed, "{rep:?}");
@@ -6726,12 +7021,35 @@ mod tests {
         assert!(!rep.status.semantic_stale);
         assert!(rep.status.semantic_built_at.is_some());
         assert!(rep.status.last_intake_at.is_some());
+        assert!(rep.status.freshness.reliable_recall);
+        assert_eq!(rep.status.freshness.status, "fresh");
+        assert!(rep.status.freshness.warning.is_none());
+        assert_eq!(rep.status.summary.verdict, "ready");
+        assert!(rep.status.summary.blockers.is_empty());
         assert_eq!(rep.orphan_states.get("no_candidate").copied(), Some(1));
         assert_eq!(rep.orphan_total, 1);
         let report = store.orphan_report().unwrap();
         let a = report.notes.iter().find(|n| n.path == "a.md").unwrap();
         assert_eq!(a.state, "no_candidate");
         assert!(a.why.contains("processed"), "{}", a.why);
+    }
+
+    #[test]
+    fn checkpoint_note_renders_structured_fields() {
+        let text = crate::store::render_checkpoint_note(
+            "2026-12-20",
+            Some("slice complete"),
+            Some("abc123"),
+            Some("main"),
+            Some("wire checkpoint"),
+            Some("cargo test green"),
+            &["follow one".to_string(), "follow two".to_string()],
+        );
+        assert!(text.contains("# Checkpoint \u{2014} 2026-12-20"));
+        assert!(text.contains("- commit: abc123"));
+        assert!(text.contains("- branch: main"));
+        assert!(text.contains("## Verification\n\ncargo test green"));
+        assert!(text.contains("- follow one\n- follow two"));
     }
 
     #[test]
@@ -6756,7 +7074,10 @@ mod tests {
             )
             .unwrap();
         store
-            .create_note("notes/other.md", "# Other\n\n## D-200 — Candidate B\n\ntext\n")
+            .create_note(
+                "notes/other.md",
+                "# Other\n\n## D-200 — Candidate B\n\ntext\n",
+            )
             .unwrap();
         store
             .create_note(
@@ -6787,7 +7108,8 @@ mod tests {
         );
         // Ambiguous D-200 (two definition sites, neither a decision path) creates no edge.
         assert!(
-            cit.iter().all(|e| !(e.src_path == "notes/source.md" && e.dst_path == "notes/other.md")),
+            cit.iter()
+                .all(|e| !(e.src_path == "notes/source.md" && e.dst_path == "notes/other.md")),
             "{cit:?}"
         );
         // Fenced code block mention is ignored.

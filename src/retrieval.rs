@@ -62,6 +62,14 @@ pub struct Hit {
     pub conflict_hint: Option<String>,
 }
 
+/// Search payload: freshness first so pending/stale warnings travel with
+/// every result set, then the bounded hits.
+#[derive(Debug, Clone, Serialize)]
+pub struct SearchResponse {
+    pub freshness: crate::store::Freshness,
+    pub hits: Vec<Hit>,
+}
+
 /// Candidate pool size for a requested `limit`: legs are over-fetched so
 /// that identical-chunk collapse + per-note cap + `take(limit)` still fill
 /// the top-k instead of shrinking it.
@@ -352,7 +360,6 @@ pub fn bound_snippet(s: &str, max_chars: usize) -> String {
     format!("{}…", &s[..end])
 }
 
-
 /// One note's text, bounded for inclusion in a context pack.
 #[derive(Debug, Clone, Serialize)]
 pub struct ContextText {
@@ -385,6 +392,9 @@ pub struct RecentNote {
 /// an agent can reason over interlinked memory without a manual fan-out.
 #[derive(Debug, Clone, Serialize)]
 pub struct ContextPack {
+    /// Pending/stale warning and last intake/semantic timestamps travel with
+    /// the assembled pack so a session cannot mistake stale memory for current.
+    pub freshness: crate::store::Freshness,
     pub standing_rules: Option<ContextText>,
     pub hits: Vec<Hit>,
     pub notes: Vec<AssembledNote>,
@@ -406,8 +416,7 @@ pub fn assemble_context(
     let standing_rules = {
         let all = store.list_notes_sorted(10_000, NotesSort::Path)?;
         let found = all.iter().find(|n| {
-            n.path.contains("standing-rules")
-                || n.title.to_lowercase().contains("standing rules")
+            n.path.contains("standing-rules") || n.title.to_lowercase().contains("standing rules")
         });
         match found {
             Some(n) => store
@@ -465,7 +474,9 @@ pub fn assemble_context(
         });
     }
 
+    let freshness = store.freshness()?;
     Ok(ContextPack {
+        freshness,
         standing_rules,
         hits,
         notes,
@@ -694,12 +705,20 @@ mod tests {
             )
             .unwrap();
         store
-            .create_note("notes/a.md", "# Alpha\n\ngraph layout words\n\n[[notes/b.md]]\n")
+            .create_note(
+                "notes/a.md",
+                "# Alpha\n\ngraph layout words\n\n[[notes/b.md]]\n",
+            )
             .unwrap();
         store
-            .create_note("notes/b.md", "# Beta\n\ngraph layout other words\n\n[[notes/a.md]]\n")
+            .create_note(
+                "notes/b.md",
+                "# Beta\n\ngraph layout other words\n\n[[notes/a.md]]\n",
+            )
             .unwrap();
-        store.create_note("notes/c.md", "# Latest\n\nunrelated\n").unwrap();
+        store
+            .create_note("notes/c.md", "# Latest\n\nunrelated\n")
+            .unwrap();
 
         let mut ha = hit("a");
         ha.path = "notes/a.md".into();
@@ -712,7 +731,11 @@ mod tests {
         let pack = assemble_context(&store, vec![ha, hb]).unwrap();
         let rules = pack.standing_rules.expect("standing rules pinned");
         assert_eq!(rules.path, "notes/standing-rules.md");
-        assert!(rules.text.contains("Always recommendations"), "{}", rules.text);
+        assert!(
+            rules.text.contains("Always recommendations"),
+            "{}",
+            rules.text
+        );
         let a = pack.notes.iter().find(|n| n.path == "notes/a.md").unwrap();
         assert!(
             a.backlinks.iter().any(|b| b.path == "notes/b.md"),

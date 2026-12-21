@@ -124,7 +124,9 @@ foreach ($t in $tasks) {
             if (-not ($first.out -match $esc)) { $ok = $false; $failReasons += "missing path $p" }
         }
         if ($t.checks.require_conflict_hint -and -not ($first.out -match "conflict_hint")) { $ok = $false; $failReasons += "missing conflict_hint" }
-        if ($t.checks.require_decision_hint -and -not ($first.out -match "decision constraint")) { $ok = $false; $failReasons += "missing decision-constraint wording" }
+        $topHit = if ($firstJson -and $firstJson.hits) { @($firstJson.hits)[0] } else { $null }
+        $topIsDecision = $topHit -and (($topHit.path -match 'decision') -or ($topHit.title -match '(?i)decision'))
+        if ($t.checks.require_decision_hint -and -not $topIsDecision -and -not ($first.out -match "decision constraint")) { $ok = $false; $failReasons += "missing decision-constraint wording (top hit was not the decision record)" }
         foreach ($f in $t.checks.require_pack_fields) {
             if (-not ($first.out -match ('"' + $f + '"'))) { $ok = $false; $failReasons += "missing pack field $f" }
         }

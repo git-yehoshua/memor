@@ -177,25 +177,47 @@ fn reconcile(
     // watch never loops to completion (see `embed` command for that).
     let report = store.scan_with_excludes(&cfg.exclude, false)?;
     #[cfg(feature = "embed")]
-    let embedded = match embedder {
-        Some(e) => store.embed_pending(e, cfg.embed_limit)?,
-        None => 0,
+    let processed = match embedder {
+        Some(e) => Some(store.process_pending(
+            e,
+            if cfg.embed_limit == 0 {
+                None
+            } else {
+                Some(cfg.embed_limit)
+            },
+        )?),
+        None => None,
     };
     #[cfg(not(feature = "embed"))]
-    let embedded = 0;
-    // Close the seam: a watch pass that embedded new chunks must also refresh
-    // semantic edges + communities, or vectors would be fresh and edges stale.
+    let processed: Option<()> = None;
     #[cfg(feature = "embed")]
-    if embedded > 0 {
-        store.rebuild_semantic_edges()?;
-        store.build_communities()?;
-        store.bump_graph_version()?;
+    {
+        let embedded = processed.as_ref().map(|p| p.embedded_chunks).unwrap_or(0);
+        println!(
+            "reconciled: {} changed, {} chunks, {} purged, {} embedded ({})",
+            report.changed,
+            report.total_chunks,
+            report.excluded_purged,
+            embedded,
+            match processed.as_ref() {
+                Some(p) if p.completed => "processing complete".to_string(),
+                Some(p) => format!(
+                    "processing incomplete: {} chunk(s) pending, {}",
+                    p.pending_after,
+                    p.stop_reason.as_deref().unwrap_or("unknown")
+                ),
+                None => "embedder unavailable; processing incomplete".to_string(),
+            }
+        );
     }
-    let _ = embedded;
-    println!(
-        "reconciled: {} changed, {} chunks, {} purged, {} embedded",
-        report.changed, report.total_chunks, report.excluded_purged, embedded
-    );
+    #[cfg(not(feature = "embed"))]
+    {
+        let _ = processed;
+        println!(
+            "reconciled: {} changed, {} chunks, {} purged, 0 embedded (embeddings disabled; non-embed build \u{2014} processing incomplete)",
+            report.changed, report.total_chunks, report.excluded_purged
+        );
+    }
     Ok(())
 }
 

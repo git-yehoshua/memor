@@ -13,9 +13,18 @@ substantive task, without being asked:
    subject. A recorded constraint wins over fresh analysis; if you disagree
    with it, say so explicitly and cite both notes.
 3. **During** — at every phase boundary, checkpoint a dated note
-   (`memor_create_note` / `memor_update_note`): date + reason header,
-   `[[wikilinks]]` to companions, Initial recommendations last.
-4. **End** — finalize the session note, verify with `memor_search` +
+   (`memor_checkpoint`, or `memor_create_note` / `memor_update_note`):
+   date + reason header, `[[wikilinks]]` to companions, Initial
+   recommendations last.
+4. **Checkpoint** — a checkpoint is **git commit + memor sync + verified
+   status**: run `memor_checkpoint` (CLI `memor checkpoint`), which runs
+   scan + intake + status and fails if embeddings are pending or semantic
+   data is stale. Do not claim a slice is done while that check fails. Pass
+   `path`/`commit`/`branch`/`verification`/`follow_ups` to write the
+   checkpoint note in the same step (`memor_checkpoint` stays available in
+   `--read-only` as the sanctioned structured checkpoint note path; direct
+   note mutators stay hidden).
+5. **End** — finalize the session note, verify with `memor_search` +
    `memor_get_backlinks`, and report the note path unprompted.
 
 Do not wait for the user to say "memorize". If a decision was made, it is

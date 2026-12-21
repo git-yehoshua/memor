@@ -20,7 +20,9 @@ pub struct ServeConfig {
     pub port: u16,
     pub token: Option<String>,
     pub allow_remote: bool,
-    /// When true, the 8 mutating MCP tools are hidden and rejected server-side.
+    /// When true, the 8 direct note-mutating MCP tools are hidden and
+    /// rejected server-side; memor_checkpoint (structured CAS note path +
+    /// sync/verify) and derived-index processing stay available.
     pub read_only: bool,
 }
 
@@ -332,14 +334,19 @@ async fn api_search(
     if p.q.trim().is_empty() {
         return Err((axum::http::StatusCode::BAD_REQUEST, "missing ?q=".into()));
     }
-        let (_vault_id, root) = resolve_vault(&state, p.vault.as_deref())?;
+    let (_vault_id, root) = resolve_vault(&state, p.vault.as_deref())?;
     tokio::task::spawn_blocking(move || {
         let v = crate::vault::Vault::open_existing(&root).map_err(ui_err)?;
         let s = crate::store::Store::open_existing(&v).map_err(ui_err)?;
+        let freshness = s.freshness().map_err(ui_err)?;
         let limit = p.limit.unwrap_or(10).min(50);
         let per_note = p.per_note.unwrap_or(crate::retrieval::MAX_HITS_PER_NOTE);
         let mode = p.mode.unwrap_or_else(|| "hybrid".into());
-        run_ui_search(&s, &p.q, limit, &mode, per_note).map_err(ui_err)
+        let hits = run_ui_search(&s, &p.q, limit, &mode, per_note).map_err(ui_err)?;
+        Ok::<serde_json::Value, (axum::http::StatusCode, String)>(
+            serde_json::to_value(crate::retrieval::SearchResponse { freshness, hits })
+                .unwrap_or(serde_json::Value::Null),
+        )
     })
     .await
     .map_err(ui_err)?
@@ -353,27 +360,34 @@ fn run_ui_search(
     limit: usize,
     mode: &str,
     per_note: usize,
-) -> anyhow::Result<serde_json::Value> {
+) -> anyhow::Result<Vec<crate::retrieval::Hit>> {
     use crate::embed::EmbeddingProvider;
-    let hits = if mode == "vector" {
+    if mode == "vector" {
         if s.vec_count().unwrap_or(0) == 0 {
             anyhow::bail!("no vectors indexed; run `memor embed` first");
         }
         let mut e = crate::embed::fastembed_provider::BgeSmallEmbedder::load()?;
         let qv = e.embed_query(query)?;
         let pool = crate::retrieval::candidate_pool(limit);
-        crate::retrieval::shape_results(s, s.vector_search_hits(&qv, pool)?, limit, per_note)
-    } else if mode == "fts" {
-        crate::retrieval::hybrid_search(s, query, None, limit, per_note)?
-    } else if s.vec_count().unwrap_or(0) > 0 {
+        return Ok(crate::retrieval::shape_results(
+            s,
+            s.vector_search_hits(&qv, pool)?,
+            limit,
+            per_note,
+        ));
+    }
+    if mode == "fts" {
+        return crate::retrieval::hybrid_search(s, query, None, limit, per_note);
+    }
+    if s.vec_count().unwrap_or(0) > 0 {
         match crate::embed::fastembed_provider::BgeSmallEmbedder::load() {
-            Ok(mut e) => crate::retrieval::hybrid_search(s, query, Some(&mut e), limit, per_note)?,
-            Err(_) => crate::retrieval::hybrid_search(s, query, None, limit, per_note)?,
+            Ok(mut e) => {
+                return crate::retrieval::hybrid_search(s, query, Some(&mut e), limit, per_note);
+            }
+            Err(_) => return crate::retrieval::hybrid_search(s, query, None, limit, per_note),
         }
-    } else {
-        crate::retrieval::hybrid_search(s, query, None, limit, per_note)?
-    };
-    Ok(serde_json::to_value(&hits)?)
+    }
+    crate::retrieval::hybrid_search(s, query, None, limit, per_note)
 }
 
 #[cfg(not(feature = "embed"))]
@@ -383,19 +397,18 @@ fn run_ui_search(
     limit: usize,
     mode: &str,
     per_note: usize,
-) -> anyhow::Result<serde_json::Value> {
+) -> anyhow::Result<Vec<crate::retrieval::Hit>> {
     if mode == "vector" {
         anyhow::bail!("vector mode needs --features embed; use fts or hybrid");
     }
-    let hits = crate::retrieval::hybrid_search(s, query, None, limit, per_note)?;
-    Ok(serde_json::to_value(&hits)?)
+    crate::retrieval::hybrid_search(s, query, None, limit, per_note)
 }
 
 async fn api_read(
     axum::extract::State(state): axum::extract::State<UiState>,
     axum::extract::Query(p): axum::extract::Query<ReadParams>,
 ) -> Result<axum::Json<serde_json::Value>, (axum::http::StatusCode, String)> {
-        let (_vault_id, root) = resolve_vault(&state, p.vault.as_deref())?;
+    let (_vault_id, root) = resolve_vault(&state, p.vault.as_deref())?;
     tokio::task::spawn_blocking(move || {
         let v = crate::vault::Vault::open_existing(&root).map_err(ui_err)?;
         v.resolve(&p.path)
@@ -418,7 +431,7 @@ async fn api_read_section(
     axum::extract::State(state): axum::extract::State<UiState>,
     axum::extract::Query(p): axum::extract::Query<ReadSectionParams>,
 ) -> Result<axum::Json<serde_json::Value>, (axum::http::StatusCode, String)> {
-        let (_vault_id, root) = resolve_vault(&state, p.vault.as_deref())?;
+    let (_vault_id, root) = resolve_vault(&state, p.vault.as_deref())?;
     tokio::task::spawn_blocking(move || {
         let v = crate::vault::Vault::open_existing(&root).map_err(ui_err)?;
         v.resolve(&p.path)
@@ -443,7 +456,7 @@ async fn api_list(
     axum::extract::State(state): axum::extract::State<UiState>,
     axum::extract::Query(p): axum::extract::Query<ListParams>,
 ) -> Result<axum::Json<serde_json::Value>, (axum::http::StatusCode, String)> {
-        let (_vault_id, root) = resolve_vault(&state, p.vault.as_deref())?;
+    let (_vault_id, root) = resolve_vault(&state, p.vault.as_deref())?;
     tokio::task::spawn_blocking(move || {
         let v = crate::vault::Vault::open_existing(&root).map_err(ui_err)?;
         let s = crate::store::Store::open_existing(&v).map_err(ui_err)?;
@@ -466,7 +479,7 @@ async fn api_backlinks(
     axum::extract::State(state): axum::extract::State<UiState>,
     axum::extract::Query(p): axum::extract::Query<BacklinksParams>,
 ) -> Result<axum::Json<serde_json::Value>, (axum::http::StatusCode, String)> {
-        let (_vault_id, root) = resolve_vault(&state, p.vault.as_deref())?;
+    let (_vault_id, root) = resolve_vault(&state, p.vault.as_deref())?;
     tokio::task::spawn_blocking(move || {
         let v = crate::vault::Vault::open_existing(&root).map_err(ui_err)?;
         let s = crate::store::Store::open_existing(&v).map_err(ui_err)?;
@@ -482,7 +495,7 @@ async fn api_audit(
     axum::extract::State(state): axum::extract::State<UiState>,
     axum::extract::Query(p): axum::extract::Query<AuditParams>,
 ) -> Result<axum::Json<serde_json::Value>, (axum::http::StatusCode, String)> {
-        let (_vault_id, root) = resolve_vault(&state, p.vault.as_deref())?;
+    let (_vault_id, root) = resolve_vault(&state, p.vault.as_deref())?;
     tokio::task::spawn_blocking(move || {
         let v = crate::vault::Vault::open_existing(&root).map_err(ui_err)?;
         let s = crate::store::Store::open_existing(&v).map_err(ui_err)?;
@@ -515,7 +528,10 @@ async fn api_graph(
             .and_then(|v| v.parse::<f64>().ok())
             .map_or(default, |v| v.clamp(lo, hi))
     };
-    let (graph_w, graph_h) = (dim("w", 1000.0, 600.0, 2000.0), dim("h", 700.0, 400.0, 1600.0));
+    let (graph_w, graph_h) = (
+        dim("w", 1000.0, 600.0, 2000.0),
+        dim("h", 700.0, 400.0, 1600.0),
+    );
     let query = {
         let layers = params.get("layers").map(|v| {
             v.split(',')
@@ -525,7 +541,10 @@ async fn api_graph(
         });
         let flag = |k: &str, default: bool| {
             params.get(k).map_or(default, |v| {
-                !matches!(v.to_ascii_lowercase().as_str(), "0" | "false" | "off" | "no")
+                !matches!(
+                    v.to_ascii_lowercase().as_str(),
+                    "0" | "false" | "off" | "no"
+                )
             })
         };
         let dir = match params.get("dir").map(|s| s.to_ascii_lowercase()).as_deref() {
@@ -731,7 +750,7 @@ async fn api_events(
     axum::extract::State(state): axum::extract::State<UiState>,
     axum::extract::Query(params): axum::extract::Query<std::collections::HashMap<String, String>>,
 ) -> Result<impl axum::response::IntoResponse, (axum::http::StatusCode, String)> {
-    use tokio_stream::{wrappers::ReceiverStream, StreamExt};
+    use tokio_stream::{StreamExt, wrappers::ReceiverStream};
     let vault_id = params.get("vault").cloned();
     let (_vid, root) = resolve_vault(&state, vault_id.as_deref())?;
     // Small channel: the loop only needs one pending event; a full channel
@@ -779,8 +798,7 @@ async fn api_events(
                 > + Send,
         >,
     > = Box::pin(stream);
-    Ok(axum::response::sse::Sse::new(boxed)
-        .keep_alive(axum::response::sse::KeepAlive::default()))
+    Ok(axum::response::sse::Sse::new(boxed).keep_alive(axum::response::sse::KeepAlive::default()))
 }
 
 /// True when a process command line runs the `serve` subcommand.
@@ -982,7 +1000,10 @@ pub async fn serve_http(
     let app = axum::Router::new()
         .route("/", axum::routing::get(ui_index))
         .route("/brand/memor-logo.svg", axum::routing::get(brand_logo))
-        .route("/brand/memor-brand-name.svg", axum::routing::get(brand_name))
+        .route(
+            "/brand/memor-brand-name.svg",
+            axum::routing::get(brand_name),
+        )
         .route("/api/status", axum::routing::get(api_status))
         .route("/api/orphans", axum::routing::get(api_orphans))
         .route("/api/search", axum::routing::get(api_search))

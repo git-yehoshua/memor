@@ -103,15 +103,50 @@ enum Cmd {
     },
     /// One-pass intake: scan -> embed pending -> rebuild semantic edges + communities -> health report.
     Intake,
+    /// Checkpoint: scan + intake + verify status; fails if embeddings are pending
+    /// or semantic data is stale. Optionally creates/updates a checkpoint note
+    /// recording commit, branch, verification summary and open follow-ups.
+    Checkpoint {
+        /// Vault-relative path for a checkpoint note. Omit for sync + verify only.
+        #[arg(long)]
+        path: Option<String>,
+        /// Full Markdown content for the checkpoint note (else generated;
+        /// pass `-` to read content from stdin).
+        #[arg(long, allow_hyphen_values = true)]
+        content: Option<String>,
+        /// Expected revision ID or SHA-256 when updating an existing note.
+        #[arg(long)]
+        expected: Option<String>,
+        /// Git commit hash recorded in the generated checkpoint note.
+        #[arg(long)]
+        commit: Option<String>,
+        /// Git branch recorded in the generated checkpoint note.
+        #[arg(long)]
+        branch: Option<String>,
+        /// Short summary recorded in the generated checkpoint note.
+        #[arg(long)]
+        summary: Option<String>,
+        /// Verification summary recorded in the generated checkpoint note.
+        #[arg(long)]
+        verification: Option<String>,
+        /// Open follow-up item (repeatable).
+        #[arg(long = "follow-up")]
+        follow_up: Vec<String>,
+        /// Reason recorded in the revision/audit log and generated note.
+        #[arg(long)]
+        reason: Option<String>,
+    },
     /// Watch the vault and auto-rescan on changes (Ctrl-C to stop).
     Watch {
         /// Debounce window for coalescing rapid saves.
         #[arg(long, default_value_t = 750)]
         debounce_ms: u64,
-        /// Keep a warm embedder and incrementally embed changes (embed build).
+        /// Embed changes incrementally. Embed builds already do this by
+        /// default (flag kept for compatibility; non-embed builds error).
         #[arg(long, default_value_t = false)]
         embed: bool,
-        #[arg(long, default_value_t = 1000)]
+        /// Max chunks to embed per reconcile pass (0 = all pending).
+        #[arg(long, default_value_t = 0)]
         embed_limit: usize,
         /// Extra exclude patterns (same semantics as .memorignore; in-memory only).
         #[arg(long)]
@@ -133,7 +168,9 @@ enum Cmd {
         /// Explicit opt-in to non-loopback binds (requires --token).
         #[arg(long, default_value_t = false)]
         allow_remote: bool,
-        /// Hide + reject the 8 mutating MCP tools server-side.
+        /// Hide + reject the 8 direct note-mutating MCP tools server-side;
+        /// memor_checkpoint (structured CAS note path + sync/verify) stays
+        /// available.
         #[arg(long, default_value_t = false)]
         read_only: bool,
         /// Stop every running `memor serve` process (any port/vault) and exit
@@ -248,7 +285,9 @@ enum Cmd {
     },
     /// Run the MCP server over stdio.
     Mcp {
-        /// Hide + reject the 8 mutating MCP tools server-side.
+        /// Hide + reject the 8 direct note-mutating MCP tools server-side;
+        /// memor_checkpoint (structured CAS note path + sync/verify) stays
+        /// available.
         #[arg(long, default_value_t = false)]
         read_only: bool,
     },
@@ -332,12 +371,35 @@ async fn main() -> Result<()> {
             let v = Vault::open(&root)?;
             let mut s = Store::open(&v)?;
             let report = s.scan_with_excludes(&exclude, verbose)?;
-            println!(
-                "vault ready at {} ({} notes, {} chunks)",
-                root.display(),
-                report.changed,
-                report.total_chunks
-            );
+            let fresh = s.freshness()?;
+            if fresh.reliable_recall {
+                println!(
+                    "vault ready at {} ({} notes, {} chunks; processing current, last_intake_at: {})",
+                    root.display(),
+                    report.changed,
+                    report.total_chunks,
+                    fresh.last_intake_at.as_deref().unwrap_or("never")
+                );
+            } else {
+                println!(
+                    "vault ready at {} ({} notes, {} chunks); index metadata updated; processing incomplete: {} of {} chunks pending embedding; semantic layer {}; last_intake_at: {}; next action: {}",
+                    root.display(),
+                    report.changed,
+                    report.total_chunks,
+                    fresh.chunks_pending,
+                    fresh.chunks_total,
+                    if fresh.semantic_stale {
+                        "stale"
+                    } else {
+                        "current"
+                    },
+                    fresh.last_intake_at.as_deref().unwrap_or("never"),
+                    fresh
+                        .next_action
+                        .as_deref()
+                        .unwrap_or("run `memor checkpoint` or `memor intake`")
+                );
+            }
             print_skipped(&report, verbose);
             print_git_hint(&root);
         }
@@ -345,15 +407,34 @@ async fn main() -> Result<()> {
             let v = Vault::open_existing(&root)?;
             let mut s = Store::open_existing(&v)?;
             let report = s.scan_with_excludes(&exclude, verbose)?;
-            println!(
-                "scan complete: {} changed notes, {} total chunks",
-                report.changed, report.total_chunks
-            );
-            if report.chunks_pending > 0 || report.semantic_stale {
+            let fresh = s.freshness()?;
+            let last = fresh.last_intake_at.as_deref().unwrap_or("never");
+            if fresh.reliable_recall {
                 println!(
-                    "health: {} chunks pending embedding, semantic layer {} \u{2014} run `memor intake`",
-                    report.chunks_pending,
-                    if report.semantic_stale { "stale" } else { "current" }
+                    "index updated; processing current: {} changed notes, {} total chunks; {} of {} chunks pending embedding; semantic layer current; last_intake_at: {}",
+                    report.changed,
+                    report.total_chunks,
+                    fresh.chunks_pending,
+                    fresh.chunks_total,
+                    last
+                );
+            } else {
+                println!(
+                    "index metadata updated; processing incomplete: {} changed notes, {} total chunks; {} of {} chunks pending embedding; semantic layer {}; last_intake_at: {}; next action: {}",
+                    report.changed,
+                    report.total_chunks,
+                    fresh.chunks_pending,
+                    fresh.chunks_total,
+                    if fresh.semantic_stale {
+                        "stale"
+                    } else {
+                        "current"
+                    },
+                    last,
+                    fresh
+                        .next_action
+                        .as_deref()
+                        .unwrap_or("run `memor checkpoint` or `memor intake`")
                 );
             }
             print_skipped(&report, verbose);
@@ -390,7 +471,11 @@ async fn main() -> Result<()> {
                         report.orphan_total,
                         report.embedded_chunks,
                         report.chunks,
-                        if report.semantic_stale { "stale" } else { "current" }
+                        if report.semantic_stale {
+                            "stale"
+                        } else {
+                            "current"
+                        }
                     );
                     for key in [
                         "pending",
@@ -399,10 +484,7 @@ async fn main() -> Result<()> {
                         "rejected",
                         "standalone",
                     ] {
-                        println!(
-                            "  {key}: {}",
-                            report.states.get(key).copied().unwrap_or(0)
-                        );
+                        println!("  {key}: {}", report.states.get(key).copied().unwrap_or(0));
                     }
                     for n in &report.notes {
                         println!("{}\t{}\t{}", n.state, n.path, n.why);
@@ -418,8 +500,10 @@ async fn main() -> Result<()> {
         } => {
             let v = Vault::open_existing(&root)?;
             let s = Store::open_existing(&v)?;
+            let freshness = s.freshness()?;
             let hits = run_search(&s, &query, limit.min(50), &mode, per_note)?;
-            println!("{}", serde_json::to_string_pretty(&hits)?);
+            let resp = memor::retrieval::SearchResponse { freshness, hits };
+            println!("{}", serde_json::to_string_pretty(&resp)?);
         }
         Cmd::Context { query, limit } => {
             let v = Vault::open_existing(&root)?;
@@ -517,6 +601,107 @@ async fn main() -> Result<()> {
                     "intake incomplete: {}",
                     report.stop_reason.as_deref().unwrap_or("unknown")
                 );
+            }
+        }
+        Cmd::Checkpoint {
+            path,
+            content,
+            expected,
+            commit,
+            branch,
+            summary,
+            verification,
+            follow_up,
+            reason,
+        } => {
+            let v = Vault::open_existing(&root)?;
+            let mut s = Store::open_existing(&v)?;
+            let has_note_payload = content.is_some()
+                || expected.is_some()
+                || commit.is_some()
+                || branch.is_some()
+                || summary.is_some()
+                || verification.is_some()
+                || follow_up.iter().any(|f| !f.trim().is_empty());
+            if path.is_none() && has_note_payload {
+                anyhow::bail!(
+                    "path is required when writing a checkpoint note (omit note fields for sync + verify only)"
+                );
+            }
+            let mut note_json = serde_json::Value::Null;
+            if let Some(path) = path.as_deref() {
+                v.resolve(path)
+                    .with_context(|| format!("invalid path {path}"))?;
+                let date = chrono::Utc::now().format("%Y-%m-%d").to_string();
+                let note_content = match content.as_deref() {
+                    Some("-") => read_stdin()?,
+                    Some(c) => c.to_string(),
+                    None => memor::store::render_checkpoint_note(
+                        &date,
+                        reason.as_deref(),
+                        commit.as_deref(),
+                        branch.as_deref(),
+                        summary.as_deref(),
+                        verification.as_deref(),
+                        &follow_up,
+                    ),
+                };
+                let existing = s.read_note_by_path(path)?;
+                let (action, note) = if existing.is_some() {
+                    let Some(expected) = expected.as_deref() else {
+                        anyhow::bail!(
+                            "note exists: {path} \u{2014} --expected revision/hash is required to update a checkpoint note"
+                        );
+                    };
+                    (
+                        "updated",
+                        s.update_note(path, &note_content, expected, reason.as_deref())?,
+                    )
+                } else {
+                    ("created", s.create_note(path, &note_content)?)
+                };
+                note_json = serde_json::json!({"action": action, "note": note});
+            }
+
+            #[cfg(feature = "embed")]
+            let report = {
+                let mut e = memor::embed::fastembed_provider::BgeSmallEmbedder::load()?;
+                s.intake(&mut e)?
+            };
+            #[cfg(not(feature = "embed"))]
+            let report = s.intake()?;
+
+            let ok = report.status.chunks_pending == 0 && !report.status.semantic_stale;
+            let freshness = report.status.freshness.clone();
+            let status_summary = report.status.summary.clone();
+            let payload = serde_json::json!({
+                "ok": ok,
+                "checked_at": chrono::Utc::now().to_rfc3339(),
+                "note": note_json,
+                "intake": {
+                    "completed": report.completed,
+                    "stop_reason": report.stop_reason,
+                    "changed_notes": report.changed_notes,
+                    "embedded_chunks": report.embedded_chunks,
+                    "semantic_edges": report.semantic_edges,
+                    "communities": report.communities,
+                },
+                "freshness": freshness,
+                "summary": status_summary,
+                "status": report.status,
+            });
+            println!("{}", serde_json::to_string_pretty(&payload)?);
+            if !ok {
+                let blockers = payload["summary"]["blockers"]
+                    .as_array()
+                    .map(|b| {
+                        b.iter()
+                            .filter_map(|x| x.as_str())
+                            .collect::<Vec<_>>()
+                            .join("; ")
+                    })
+                    .unwrap_or_default();
+                anyhow::bail!("checkpoint incomplete: {blockers}");
             }
         }
         Cmd::Read { path } => {
@@ -802,6 +987,11 @@ async fn main() -> Result<()> {
             if embed {
                 anyhow::bail!("--embed needs the embed build; rebuild with --features embed");
             }
+            #[cfg(feature = "embed")]
+            let embed = {
+                let _ = embed;
+                true
+            };
             memor::watch::watch_loop(
                 root,
                 memor::watch::WatchConfig {
