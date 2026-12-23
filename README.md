@@ -68,7 +68,7 @@ env var remains as an explicit override (existing MCP entries keep it).
 - Read notes and sections, list notes, and follow links between notes.
 - Write through guarded tools: creates refuse overwrites, edits need the current version.
 - Give an agent the same tools, or read-only tools that cannot change note content.
-- Checkpoint with `memor checkpoint`: scan + intake + verified status, failing while embeddings are pending or semantic data is stale; optionally writes a checkpoint note with commit, branch, verification, and follow-ups.
+- Checkpoint with `memor checkpoint`: scan + intake + verified status, failing while embeddings are pending or semantic data is stale; MCP intake is bounded and single-flight so agent calls stay responsive on large backlogs; optionally writes a checkpoint note with commit, branch, verification, and follow-ups.
 - Check health with `status` (summary first: reliable recall, blockers, last intake), `doctor`, and `validate`; review every change with `audit`.
 
 ## How it fits together

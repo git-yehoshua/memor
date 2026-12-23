@@ -61,8 +61,12 @@ Check "tools/list search guides misses" ($searchTool.description -match "indexed
 Check "tools/list search says not found" ($searchTool.description -match "not found")
 $cpTool = @($resp["2"].result.tools | Where-Object { $_.name -eq "checkpoint" })[0]
 $cpProps = @($cpTool.inputSchema.properties.PSObject.Properties.Name)
-$cpMissing = @(@("path", "commit", "branch", "summary", "verification", "follow_ups", "expected") | Where-Object { $cpProps -notcontains $_ })
-Check "checkpoint schema carries structured note fields" ($cpMissing.Count -eq 0)
+$cpMissing = @(@("path", "commit", "branch", "summary", "verification", "follow_ups", "expected", "max_chunks", "time_budget_ms") | Where-Object { $cpProps -notcontains $_ })
+Check "checkpoint schema carries structured note + bound fields" ($cpMissing.Count -eq 0)
+$inTool = @($resp["2"].result.tools | Where-Object { $_.name -eq "intake_vault" })[0]
+$inProps = @($inTool.inputSchema.properties.PSObject.Properties.Name)
+$inMissing = @(@("max_chunks", "time_budget_ms") | Where-Object { $inProps -notcontains $_ })
+Check "intake schema is bounded (max_chunks/time_budget_ms)" ($inMissing.Count -eq 0)
 $searchText = ($resp["3"].result.content | ForEach-Object { $_.text }) -join "`n"
 Check "search returns garden.md" ($searchText -match "projects/garden\.md")
 $statusText = ($resp["4"].result.content | ForEach-Object { $_.text }) -join "`n"

@@ -178,14 +178,35 @@ fn reconcile(
     let report = store.scan_with_excludes(&cfg.exclude, false)?;
     #[cfg(feature = "embed")]
     let processed = match embedder {
-        Some(e) => Some(store.process_pending(
-            e,
-            if cfg.embed_limit == 0 {
-                None
+        Some(e) => {
+            let owner = crate::store::intake_owner("watch");
+            if store.try_acquire_intake_lease(&owner, crate::store::INTAKE_LEASE_TTL_MS)? {
+                let result = store.process_pending(
+                    e,
+                    if cfg.embed_limit == 0 {
+                        None
+                    } else {
+                        Some(cfg.embed_limit)
+                    },
+                    None,
+                    Some(&owner),
+                );
+                let released = store.release_intake_lease(&owner);
+                let processed = result?;
+                released?;
+                Some(processed)
             } else {
-                Some(cfg.embed_limit)
-            },
-        )?),
+                Some(crate::store::ProcessReport {
+                    completed: false,
+                    stop_reason: Some("another intake worker is running; skipped".to_string()),
+                    embedded_chunks: 0,
+                    pending_before: store.vec_pending_count()?,
+                    pending_after: store.vec_pending_count()?,
+                    semantic_edges: 0,
+                    communities: store.community_count()?,
+                })
+            }
+        }
         None => None,
     };
     #[cfg(not(feature = "embed"))]

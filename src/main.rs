@@ -573,30 +573,15 @@ async fn main() -> Result<()> {
             }
         }
         Cmd::Intake => {
-            {
-                let gv = Vault::open_existing(&root)?;
-                Store::open_existing(&gv)?;
-            }
-            #[cfg(feature = "embed")]
-            {
-                let v = Vault::open_existing(&root)?;
-                let mut s = Store::open_existing(&v)?;
-                let mut e = memor::embed::fastembed_provider::BgeSmallEmbedder::load()?;
-                let report = s.intake(&mut e)?;
-                println!("{}", serde_json::to_string_pretty(&report)?);
-                if !report.completed {
-                    anyhow::bail!(
-                        "intake incomplete: {}",
-                        report.stop_reason.as_deref().unwrap_or("unknown")
-                    );
-                }
-            }
-            #[cfg(not(feature = "embed"))]
-            {
-                let v = Vault::open_existing(&root)?;
-                let mut s = Store::open_existing(&v)?;
-                let report = s.intake()?;
-                println!("{}", serde_json::to_string_pretty(&report)?);
+            let v = Vault::open_existing(&root)?;
+            let mut s = Store::open_existing(&v)?;
+            let owner = acquire_cli_intake_lease(&mut s, "cli-intake")?;
+            let result = run_intake_unbounded(&mut s, Some(&owner));
+            let released = s.release_intake_lease(&owner);
+            let report = result?;
+            released?;
+            println!("{}", serde_json::to_string_pretty(&report)?);
+            if !report.completed {
                 anyhow::bail!(
                     "intake incomplete: {}",
                     report.stop_reason.as_deref().unwrap_or("unknown")
@@ -628,68 +613,79 @@ async fn main() -> Result<()> {
                     "path is required when writing a checkpoint note (omit note fields for sync + verify only)"
                 );
             }
-            let mut note_json = serde_json::Value::Null;
             if let Some(path) = path.as_deref() {
                 v.resolve(path)
                     .with_context(|| format!("invalid path {path}"))?;
-                let date = chrono::Utc::now().format("%Y-%m-%d").to_string();
-                let note_content = match content.as_deref() {
-                    Some("-") => read_stdin()?,
-                    Some(c) => c.to_string(),
-                    None => memor::store::render_checkpoint_note(
-                        &date,
-                        reason.as_deref(),
-                        commit.as_deref(),
-                        branch.as_deref(),
-                        summary.as_deref(),
-                        verification.as_deref(),
-                        &follow_up,
-                    ),
-                };
                 let existing = s.read_note_by_path(path)?;
-                let (action, note) = if existing.is_some() {
-                    let Some(expected) = expected.as_deref() else {
-                        anyhow::bail!(
-                            "note exists: {path} \u{2014} --expected revision/hash is required to update a checkpoint note"
-                        );
-                    };
-                    (
-                        "updated",
-                        s.update_note(path, &note_content, expected, reason.as_deref())?,
-                    )
-                } else {
-                    ("created", s.create_note(path, &note_content)?)
-                };
-                note_json = serde_json::json!({"action": action, "note": note});
+                if existing.is_some() && expected.is_none() {
+                    anyhow::bail!(
+                        "note exists: {path} \u{2014} --expected revision/hash is required to update a checkpoint note"
+                    );
+                }
             }
+            let owner = acquire_cli_intake_lease(&mut s, "cli-checkpoint")?;
+            let inner = (|| -> Result<(bool, serde_json::Value)> {
+                let mut note_json = serde_json::Value::Null;
+                if let Some(path) = path.as_deref() {
+                    let date = chrono::Utc::now().format("%Y-%m-%d").to_string();
+                    let note_content = match content.as_deref() {
+                        Some("-") => read_stdin()?,
+                        Some(c) => c.to_string(),
+                        None => memor::store::render_checkpoint_note(
+                            &date,
+                            reason.as_deref(),
+                            commit.as_deref(),
+                            branch.as_deref(),
+                            summary.as_deref(),
+                            verification.as_deref(),
+                            &follow_up,
+                        ),
+                    };
+                    let existing = s.read_note_by_path(path)?;
+                    let (action, note) = if existing.is_some() {
+                        let Some(expected) = expected.as_deref() else {
+                            anyhow::bail!(
+                                "note exists: {path} \u{2014} --expected revision/hash is required to update a checkpoint note"
+                            );
+                        };
+                        (
+                            "updated",
+                            s.update_note(path, &note_content, expected, reason.as_deref())?,
+                        )
+                    } else {
+                        ("created", s.create_note(path, &note_content)?)
+                    };
+                    note_json = serde_json::json!({"action": action, "note": note});
+                }
 
-            #[cfg(feature = "embed")]
-            let report = {
-                let mut e = memor::embed::fastembed_provider::BgeSmallEmbedder::load()?;
-                s.intake(&mut e)?
-            };
-            #[cfg(not(feature = "embed"))]
-            let report = s.intake()?;
-
-            let ok = report.status.chunks_pending == 0 && !report.status.semantic_stale;
-            let freshness = report.status.freshness.clone();
-            let status_summary = report.status.summary.clone();
-            let payload = serde_json::json!({
-                "ok": ok,
-                "checked_at": chrono::Utc::now().to_rfc3339(),
-                "note": note_json,
-                "intake": {
-                    "completed": report.completed,
-                    "stop_reason": report.stop_reason,
-                    "changed_notes": report.changed_notes,
-                    "embedded_chunks": report.embedded_chunks,
-                    "semantic_edges": report.semantic_edges,
-                    "communities": report.communities,
-                },
-                "freshness": freshness,
-                "summary": status_summary,
-                "status": report.status,
-            });
+                let report = run_intake_unbounded(&mut s, Some(&owner))?;
+                let ok = report.status.chunks_pending == 0 && !report.status.semantic_stale;
+                let freshness = report.status.freshness.clone();
+                let status_summary = report.status.summary.clone();
+                let payload = serde_json::json!({
+                    "ok": ok,
+                    "checked_at": chrono::Utc::now().to_rfc3339(),
+                    "note": note_json,
+                    "intake": {
+                        "completed": report.completed,
+                        "stop_reason": report.stop_reason,
+                        "changed_notes": report.changed_notes,
+                        "embedded_chunks": report.embedded_chunks,
+                        "pending_before": report.pending_before,
+                        "pending_after": report.pending_after,
+                        "next_action": report.next_action,
+                        "semantic_edges": report.semantic_edges,
+                        "communities": report.communities,
+                    },
+                    "freshness": freshness,
+                    "summary": status_summary,
+                    "status": report.status,
+                });
+                Ok((ok, payload))
+            })();
+            let released = s.release_intake_lease(&owner);
+            let (ok, payload) = inner?;
+            released?;
             println!("{}", serde_json::to_string_pretty(&payload)?);
             if !ok {
                 let blockers = payload["summary"]["blockers"]
@@ -1102,6 +1098,38 @@ async fn main() -> Result<()> {
         }
     }
     Ok(())
+}
+
+fn acquire_cli_intake_lease(s: &mut Store, scope: &str) -> Result<String> {
+    let owner = memor::store::intake_owner(scope);
+    if !s.try_acquire_intake_lease(&owner, memor::store::INTAKE_LEASE_TTL_MS)? {
+        let fresh = s.freshness()?;
+        let lease = s.intake_lease_info(memor::store::INTAKE_LEASE_TTL_MS)?;
+        anyhow::bail!(
+            "another intake worker is already processing this vault (pending chunks: {}, owner: {}); wait for it or check status instead of starting another",
+            fresh.chunks_pending,
+            lease
+                .map(|l| l.owner)
+                .unwrap_or_else(|| "unknown".to_string())
+        );
+    }
+    Ok(owner)
+}
+
+fn run_intake_unbounded(
+    s: &mut Store,
+    lease_owner: Option<&str>,
+) -> Result<memor::store::IntakeReport> {
+    #[cfg(feature = "embed")]
+    {
+        let mut e = memor::embed::fastembed_provider::BgeSmallEmbedder::load()?;
+        s.intake_bounded(&mut e, None, None, lease_owner)
+    }
+    #[cfg(not(feature = "embed"))]
+    {
+        let _ = lease_owner;
+        s.intake()
+    }
 }
 
 fn read_stdin() -> Result<String> {

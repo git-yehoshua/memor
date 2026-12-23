@@ -60,6 +60,10 @@ background (auto re-index + incremental embed on every save).
   strings, and config keys.
 - `memor serve` runs a persistent local HTTP service so repeat searches
   take ~90 ms instead of ~350 ms (model stays loaded).
+- MCP `intake_vault`/`checkpoint` are bounded (default 128 chunks / 10 s),
+  single-flight via a vault lease, and `serve` reuses one warm model for
+  searches and intake — partial progress is resumable and `already_running:true`
+  prevents duplicate heavy workers (stdio stays cold between calls).
 
 ### 4. Read and navigate
 

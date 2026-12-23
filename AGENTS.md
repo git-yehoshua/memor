@@ -23,7 +23,10 @@ substantive task, without being asked:
    `path`/`commit`/`branch`/`verification`/`follow_ups` to write the
    checkpoint note in the same step (`memor_checkpoint` stays available in
    `--read-only` as the sanctioned structured checkpoint note path; direct
-   note mutators stay hidden).
+   note mutators stay hidden). Intake is bounded and single-flight: if
+   `memor_intake_vault`/`memor_checkpoint` returns `completed:false`, call
+   it again until true; if it returns `already_running:true`, wait and check
+   `memor_status` instead of retrying concurrently.
 5. **End** — finalize the session note, verify with `memor_search` +
    `memor_get_backlinks`, and report the note path unprompted.
 

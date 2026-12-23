@@ -171,6 +171,11 @@ proven equal to a full rebuild by
   counts, and `doctor` honors the same rules. UTF-8 BOM files are fine
   (titles and sections parse normally); `create`/`update` store bytes
   verbatim and never add or strip a BOM.
+- **Agents and large backlogs:** MCP `intake_vault` is bounded (default 128
+  chunks / 10 s per call) and single-flight across processes, so agent tool
+  calls stay under client timeouts and cannot pile up duplicate workers. Call
+  it again until `completed:true`; if `already_running:true`, wait and check
+  status. Semantic edges/communities rebuild only when all chunks are embedded.
 - **Embedding the whole vault:** one `memor embed` now loops in batches
   until nothing is pending (progress on stderr, JSON summary on stdout), so
   after `init` + `embed`, `doctor` is clean with no repeat runs. `--limit N`

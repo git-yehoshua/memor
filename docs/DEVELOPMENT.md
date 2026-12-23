@@ -211,11 +211,19 @@ get_backlinks, propose_link, create_note, update_note, move_note, delete_note,
 restore_note, supersede_note, accept_link, reject_link
 ```
 
-`checkpoint` runs scan + intake + status and fails if embeddings are pending or
-the semantic layer is stale; optionally pass `path`/`commit`/`branch`/
+`checkpoint` runs scan + bounded intake + status and fails if embeddings are
+pending or the semantic layer is stale; optionally pass `path`/`commit`/`branch`/
 `verification`/`follow_ups` to create or update the checkpoint note in one step
 (required CAS `expected` when updating; available in `--read-only` as the
-sanctioned structured note path).
+sanctioned structured note path). MCP `intake_vault` and `checkpoint` are
+bounded (default 128 chunks / 10 s per call; `max_chunks` / `time_budget_ms`,
+0 = unlimited) and single-flight across processes via a vault lease: partial
+progress is saved, semantic edges/communities rebuild only when all chunks are
+embedded, and `already_running:true` tells agents to wait/check status instead
+of spawning duplicate workers. HTTP `serve` keeps one warm model shared by
+searches and intake; stdio stays cold between calls so idle sessions do not hold
+a model copy (bounded calls keep each call's load/latency predictable). CLI
+`memor intake` and `memor checkpoint` remain unbounded but respect the same lease.
 `search` returns `{freshness, hits}` (reliable_recall, pending count,
 semantic_stale, last_intake_at, warning/next_action); `get_context` carries the
 same freshness object; `status` leads with `summary` blockers + freshness.

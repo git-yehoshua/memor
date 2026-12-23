@@ -11,7 +11,7 @@ use crate::model::{Chunk, Note, RevisionOrigin, Tombstone, sha256_hex};
 use crate::vault::Vault;
 use anyhow::{Context, Result, anyhow, bail};
 use chrono::Utc;
-use rusqlite::{Connection, params};
+use rusqlite::{Connection, OptionalExtension, params};
 use std::collections::{HashMap, HashSet};
 use std::fmt;
 use std::path::Path;
@@ -1449,13 +1449,136 @@ impl Store {
     pub fn freshness(&self) -> Result<Freshness> {
         let (embedded, total_live) = self.live_embedding_counts()?;
         let semantic_stale = self.is_semantic_stale()?;
+        let lease_active = self.intake_lease_info(INTAKE_LEASE_TTL_MS)?.is_some();
         Ok(Freshness::from_parts(
             embedded,
             total_live,
             semantic_stale,
             self.get_meta("semantic_built_at")?,
             self.get_meta("last_intake_at")?,
+            lease_active,
         ))
+    }
+
+    /// Try to become the single intake worker for this vault. Returns false
+    /// when another non-stale owner holds the lease; stale leases are taken
+    /// over. Cooperative across MCP sessions, CLI, watch and serve.
+    pub fn try_acquire_intake_lease(&mut self, owner: &str, ttl_ms: i64) -> Result<bool> {
+        let now = Utc::now().timestamp_millis();
+        let tx = self.write_tx()?;
+        let get = |tx: &rusqlite::Transaction<'_>, key: &str| -> Result<Option<String>> {
+            Ok(tx
+                .query_row("SELECT value FROM meta WHERE key = ?1", params![key], |r| {
+                    r.get(0)
+                })
+                .optional()?)
+        };
+        let existing_owner = get(&tx, "intake_lease_owner")?;
+        let heartbeat = get(&tx, "intake_lease_heartbeat")?
+            .and_then(|v| v.parse::<i64>().ok())
+            .unwrap_or(0);
+        if let Some(ref o) = existing_owner {
+            if o != owner && now.saturating_sub(heartbeat) < ttl_ms {
+                return Ok(false);
+            }
+        }
+        let started_at = if existing_owner.as_deref() == Some(owner) {
+            get(&tx, "intake_lease_started")?.unwrap_or_else(|| Utc::now().to_rfc3339())
+        } else {
+            Utc::now().to_rfc3339()
+        };
+        for (key, value) in [
+            ("intake_lease_owner", owner.to_string()),
+            ("intake_lease_heartbeat", now.to_string()),
+            ("intake_lease_started", started_at),
+        ] {
+            tx.execute(
+                "INSERT INTO meta(key, value) VALUES (?1, ?2) \
+                 ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+                params![key, value],
+            )?;
+        }
+        tx.commit()?;
+        Ok(true)
+    }
+
+    /// Refresh the lease heartbeat; false if the lease was lost/taken over.
+    pub fn refresh_intake_lease(&mut self, owner: &str) -> Result<bool> {
+        let now = Utc::now().timestamp_millis();
+        let tx = self.write_tx()?;
+        let existing_owner: Option<String> = tx
+            .query_row(
+                "SELECT value FROM meta WHERE key = 'intake_lease_owner'",
+                [],
+                |r| r.get(0),
+            )
+            .optional()?;
+        if existing_owner.as_deref() != Some(owner) {
+            return Ok(false);
+        }
+        tx.execute(
+            "INSERT INTO meta(key, value) VALUES ('intake_lease_heartbeat', ?1) \
+             ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+            params![now.to_string()],
+        )?;
+        tx.commit()?;
+        Ok(true)
+    }
+
+    /// Release the lease if this owner still holds it (no-op otherwise).
+    pub fn release_intake_lease(&mut self, owner: &str) -> Result<()> {
+        let tx = self.write_tx()?;
+        let existing_owner: Option<String> = tx
+            .query_row(
+                "SELECT value FROM meta WHERE key = 'intake_lease_owner'",
+                [],
+                |r| r.get(0),
+            )
+            .optional()?;
+        if existing_owner.as_deref() == Some(owner) {
+            tx.execute(
+                "DELETE FROM meta WHERE key IN \
+                 ('intake_lease_owner','intake_lease_heartbeat','intake_lease_started')",
+                [],
+            )?;
+        }
+        tx.commit()?;
+        Ok(())
+    }
+
+    /// Current non-stale lease info, if any.
+    pub fn intake_lease_info(&self, ttl_ms: i64) -> Result<Option<IntakeLeaseInfo>> {
+        let get = |key: &str| -> Result<Option<String>> {
+            Ok(self
+                .conn
+                .query_row("SELECT value FROM meta WHERE key = ?1", params![key], |r| {
+                    r.get(0)
+                })
+                .optional()?)
+        };
+        let Some(owner) = get("intake_lease_owner")? else {
+            return Ok(None);
+        };
+        let heartbeat = get("intake_lease_heartbeat")?
+            .and_then(|v| v.parse::<i64>().ok())
+            .unwrap_or(0);
+        let now = Utc::now().timestamp_millis();
+        let age_ms = now.saturating_sub(heartbeat).max(0);
+        if age_ms >= ttl_ms {
+            return Ok(None);
+        }
+        let (embedded, total) = self.live_embedding_counts()?;
+        Ok(Some(IntakeLeaseInfo {
+            owner,
+            started_at: get("intake_lease_started")?.unwrap_or_default(),
+            heartbeat_at: chrono::DateTime::from_timestamp_millis(heartbeat)
+                .map(|t| t.to_rfc3339())
+                .unwrap_or_default(),
+            age_ms,
+            ttl_ms,
+            stale: false,
+            pending_chunks: total.saturating_sub(embedded),
+        }))
     }
 
     pub fn status(&self) -> Result<Status> {
@@ -1504,6 +1627,7 @@ impl Store {
             semantic_stale,
             semantic_built_at.clone(),
             last_intake_at.clone(),
+            self.intake_lease_info(INTAKE_LEASE_TTL_MS)?.is_some(),
         );
         let mut blockers = Vec::new();
         if freshness.chunks_pending > 0 {
@@ -3769,48 +3893,129 @@ impl Store {
         &mut self,
         provider: &mut dyn crate::embed::EmbeddingProvider,
         budget: Option<usize>,
+        time_budget: Option<std::time::Duration>,
+        lease_owner: Option<&str>,
     ) -> Result<ProcessReport> {
+        let started = std::time::Instant::now();
         let pending_before = self.vec_pending_count()?;
         let mut embedded = 0usize;
+        let mut lease_lost = false;
         loop {
+            if let Some(owner) = lease_owner {
+                if !self.refresh_intake_lease(owner)? {
+                    lease_lost = true;
+                    break;
+                }
+            }
+            if budget.is_some_and(|b| embedded >= b) {
+                break;
+            }
+            if time_budget.is_some_and(|t| started.elapsed() >= t) {
+                break;
+            }
             let remaining = budget
                 .map(|b| b.saturating_sub(embedded))
                 .unwrap_or(usize::MAX);
-            if remaining == 0 {
-                break;
-            }
-            let n = self.embed_pending(provider, 1000.min(remaining))?;
+            // Small outer batch keeps time-budget checks and lease heartbeats
+            // frequent so other sessions see progress and interrupts stay cheap.
+            let n = self.embed_pending(provider, 32.min(remaining))?;
             if n == 0 {
                 break;
             }
             embedded += n;
         }
         let pending_after = self.vec_pending_count()?;
-        let semantic_edges = self.rebuild_semantic_edges()?;
-        let communities = self.build_communities()?;
-        self.bump_graph_version()?;
-        let completed = pending_after == 0;
+        let completed = pending_after == 0 && !lease_lost;
+        let mut semantic_edges = 0usize;
+        let mut communities = self.community_count()?;
+        if completed {
+            semantic_edges = self.rebuild_semantic_edges()?;
+            communities = self.build_communities()?;
+            self.bump_graph_version()?;
+            self.set_meta("last_intake_at", &Utc::now().to_rfc3339())?;
+        }
+        let time_limited = time_budget.is_some_and(|t| started.elapsed() >= t);
         let stop_reason = if completed {
             None
+        } else if lease_lost {
+            Some(format!(
+                "intake lease lost to another worker with {pending_after} chunk(s) pending (of {pending_before})"
+            ))
+        } else if time_limited {
+            Some(format!(
+                "time budget reached with {pending_after} chunk(s) pending (of {pending_before})"
+            ))
         } else if budget.is_some_and(|b| embedded >= b) {
             Some(format!(
-                "embed budget exhausted with {pending_after} chunk(s) pending (of {pending_before})"
+                "chunk budget reached with {pending_after} chunk(s) pending (of {pending_before})"
             ))
         } else {
             Some(format!(
                 "embed stalled with {pending_after} chunk(s) pending (of {pending_before})"
             ))
         };
-        if completed {
-            self.set_meta("last_intake_at", &Utc::now().to_rfc3339())?;
-        }
         Ok(ProcessReport {
             completed,
             stop_reason,
             embedded_chunks: embedded,
+            pending_before,
             pending_after,
             semantic_edges,
             communities,
+        })
+    }
+
+    /// Bounded intake: scan -> embed within limits -> finalize semantic layer
+    /// only when every pending chunk is embedded. Safe to call again to resume.
+    #[cfg(feature = "embed")]
+    pub fn intake_bounded(
+        &mut self,
+        provider: &mut dyn crate::embed::EmbeddingProvider,
+        max_chunks: Option<usize>,
+        time_budget: Option<std::time::Duration>,
+        lease_owner: Option<&str>,
+    ) -> Result<IntakeReport> {
+        let scan = self.scan_with_excludes(&[], false)?;
+        let processed = self.process_pending(provider, max_chunks, time_budget, lease_owner)?;
+        let mut status = self.status()?;
+        // This caller owns the lease while running; report itself as not
+        // "another worker in progress" so the returned freshness is actionable.
+        if lease_owner.is_some() && status.freshness.intake_in_progress {
+            status.freshness = Freshness::from_parts(
+                status.chunks_embedded,
+                status.freshness.chunks_total,
+                status.semantic_stale,
+                status.semantic_built_at.clone(),
+                status.last_intake_at.clone(),
+                false,
+            );
+            status.summary.next_action = status.freshness.next_action.clone();
+        }
+        let orphan_total = status.orphan_total;
+        let orphan_states = status.orphan_states.clone();
+        let next_action = if processed.completed {
+            None
+        } else {
+            Some(
+                "Call memor_intake_vault again to continue from the saved progress; do not run concurrent intakes"
+                    .to_string(),
+            )
+        };
+        Ok(IntakeReport {
+            completed: processed.completed,
+            stop_reason: processed.stop_reason,
+            changed_notes: scan.changed,
+            embedded_chunks: processed.embedded_chunks,
+            pending_before: processed.pending_before,
+            pending_after: processed.pending_after,
+            next_action,
+            semantic_edges: processed.semantic_edges,
+            communities: processed.communities,
+            notes: status.notes,
+            chunks: status.chunks,
+            orphan_total,
+            orphan_states,
+            status,
         })
     }
 
@@ -3822,24 +4027,7 @@ impl Store {
         &mut self,
         provider: &mut dyn crate::embed::EmbeddingProvider,
     ) -> Result<IntakeReport> {
-        let scan = self.scan_with_excludes(&[], false)?;
-        let processed = self.process_pending(provider, None)?;
-        let status = self.status()?;
-        let orphan_total = status.orphan_total;
-        let orphan_states = status.orphan_states.clone();
-        Ok(IntakeReport {
-            completed: processed.completed,
-            stop_reason: processed.stop_reason,
-            changed_notes: scan.changed,
-            embedded_chunks: processed.embedded_chunks,
-            semantic_edges: processed.semantic_edges,
-            communities: processed.communities,
-            notes: status.notes,
-            chunks: status.chunks,
-            orphan_total,
-            orphan_states,
-            status,
-        })
+        self.intake_bounded(provider, None, None, None)
     }
 
     /// Scan-only fallback for builds without the `embed` feature. Always
@@ -3858,6 +4046,12 @@ impl Store {
             ),
             changed_notes: scan.changed,
             embedded_chunks: 0,
+            pending_before: status.chunks_pending,
+            pending_after: status.chunks_pending,
+            next_action: Some(
+                "Rebuild with --features embed and run memor_intake_vault / `memor intake`"
+                    .to_string(),
+            ),
             semantic_edges: 0,
             communities,
             notes: status.notes,
@@ -4502,6 +4696,8 @@ pub struct Freshness {
     pub semantic_stale: bool,
     pub semantic_built_at: Option<String>,
     pub last_intake_at: Option<String>,
+    /// True while another bounded intake worker holds the vault lease.
+    pub intake_in_progress: bool,
     /// Human-readable warning when processing is incomplete.
     pub warning: Option<String>,
     pub next_action: Option<String>,
@@ -4514,6 +4710,7 @@ impl Freshness {
         semantic_stale: bool,
         semantic_built_at: Option<String>,
         last_intake_at: Option<String>,
+        intake_in_progress: bool,
     ) -> Self {
         let chunks_pending = chunks_total.saturating_sub(chunks_embedded);
         let reliable_recall = chunks_pending == 0 && !semantic_stale;
@@ -4524,16 +4721,26 @@ impl Freshness {
             None
         } else {
             let semantic = if semantic_stale { "stale" } else { "current" };
+            let active = if intake_in_progress {
+                "; an intake worker is running \u{2014} wait and check status instead of starting another"
+            } else {
+                ""
+            };
             Some(format!(
-                "index processing incomplete: {} of {} chunks pending embedding; semantic layer {}; last intake {} \u{2014} results may miss changed or semantically related notes",
-                chunks_pending, chunks_total, semantic, last
+                "index processing incomplete: {} of {} chunks pending embedding; semantic layer {}; last intake {}{}",
+                chunks_pending, chunks_total, semantic, last, active
             ))
         };
         let next_action = if reliable_recall {
             None
+        } else if intake_in_progress {
+            Some(
+                "An intake is already running for this vault: wait and call status/checkpoint again; do not start concurrent intake"
+                    .to_string(),
+            )
         } else {
             Some(
-                "Run memor_checkpoint (or intake_vault / CLI `memor checkpoint`) to finish processing"
+                "Run memor_intake_vault (bounded; call again until completed) or memor_checkpoint; CLI: `memor intake`"
                     .to_string(),
             )
         };
@@ -4551,10 +4758,31 @@ impl Freshness {
             semantic_stale,
             semantic_built_at,
             last_intake_at,
+            intake_in_progress,
             warning,
             next_action,
         }
     }
+}
+
+/// Cooperative single-flight intake lease shared across processes via vault meta.
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct IntakeLeaseInfo {
+    pub owner: String,
+    pub started_at: String,
+    pub heartbeat_at: String,
+    pub age_ms: i64,
+    pub ttl_ms: i64,
+    pub stale: bool,
+    pub pending_chunks: usize,
+}
+
+/// Intake lease TTL; workers refresh it after every embedded batch.
+pub const INTAKE_LEASE_TTL_MS: i64 = 60_000;
+
+/// Build a unique lease owner id scoped to a surface/process.
+pub fn intake_owner(scope: &str) -> String {
+    format!("{scope}:pid={}:{}", std::process::id(), Uuid::new_v4())
 }
 
 /// Render a structured checkpoint note (one step for commit, branch,
@@ -4690,6 +4918,7 @@ pub struct ProcessReport {
     pub completed: bool,
     pub stop_reason: Option<String>,
     pub embedded_chunks: usize,
+    pub pending_before: usize,
     pub pending_after: usize,
     pub semantic_edges: usize,
     pub communities: usize,
@@ -4702,6 +4931,9 @@ pub struct IntakeReport {
     pub stop_reason: Option<String>,
     pub changed_notes: usize,
     pub embedded_chunks: usize,
+    pub pending_before: usize,
+    pub pending_after: usize,
+    pub next_action: Option<String>,
     pub semantic_edges: usize,
     pub communities: usize,
     pub notes: usize,
@@ -7004,6 +7236,58 @@ mod tests {
         let scan = store.scan_with_excludes(&[], false).unwrap();
         assert!(scan.semantic_stale);
         assert!(scan.chunks_pending >= 1);
+    }
+
+    #[test]
+    fn intake_lease_is_single_flight_and_releasable() {
+        let (_tmp, mut store) = test_store("intake-lease");
+        assert!(store.try_acquire_intake_lease("owner-a", 60_000).unwrap());
+        assert!(!store.try_acquire_intake_lease("owner-b", 60_000).unwrap());
+        let info = store.intake_lease_info(60_000).unwrap().unwrap();
+        assert_eq!(info.owner, "owner-a");
+        assert!(store.freshness().unwrap().intake_in_progress);
+        assert!(store.refresh_intake_lease("owner-a").unwrap());
+        assert!(!store.refresh_intake_lease("owner-b").unwrap());
+        store.release_intake_lease("owner-a").unwrap();
+        assert!(store.intake_lease_info(60_000).unwrap().is_none());
+        assert!(!store.freshness().unwrap().intake_in_progress);
+        assert!(store.try_acquire_intake_lease("owner-b", 60_000).unwrap());
+        // Zero TTL makes the existing lease immediately stale and take-over-able.
+        assert!(store.try_acquire_intake_lease("owner-c", 0).unwrap());
+        let info = store.intake_lease_info(60_000).unwrap().unwrap();
+        assert_eq!(info.owner, "owner-c");
+        store.release_intake_lease("owner-c").unwrap();
+    }
+
+    #[cfg(feature = "embed")]
+    #[test]
+    fn bounded_intake_resumes_and_defers_semantic_rebuild_until_complete() {
+        use crate::embed::StubEmbedder;
+        let (_tmp, mut store) = test_store("bounded-intake");
+        let body = (0..10)
+            .map(|i| format!("## Section {i}\n\nparagraph {i} unique words token{i}.\n"))
+            .collect::<Vec<_>>()
+            .join("\n");
+        store
+            .create_note("a.md", &format!("# A\n\n{body}\n"))
+            .unwrap();
+        let mut stub = StubEmbedder;
+        let first = store
+            .intake_bounded(&mut stub, Some(2), None, None)
+            .unwrap();
+        assert!(!first.completed, "{first:?}");
+        assert_eq!(first.embedded_chunks, 2);
+        assert!(first.pending_after > 0);
+        assert!(first.pending_before > first.pending_after);
+        assert_eq!(first.semantic_edges, 0);
+        assert!(first.status.last_intake_at.is_none());
+        assert!(first.next_action.is_some());
+        let second = store.intake_bounded(&mut stub, None, None, None).unwrap();
+        assert!(second.completed, "{second:?}");
+        assert_eq!(second.pending_after, 0);
+        assert!(second.status.freshness.reliable_recall);
+        assert!(second.status.last_intake_at.is_some());
+        assert!(second.status.summary.blockers.is_empty());
     }
 
     #[cfg(feature = "embed")]
