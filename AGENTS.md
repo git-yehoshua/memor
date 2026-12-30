@@ -47,4 +47,5 @@ Standing rules of record: `notes/2026-12-03-memor-standing-rules.md`
   compact; pass `provenance=true` only for writes/audit; prefer `read_section`
   over full `read_note`; `list_notes`/`audit_log` default limit 20;
   `get_context` expands only stale notes (multi-note matches are not
-  conflicts).
+  conflicts) and pins standing rules only with `include_rules=true` (once per
+  session).

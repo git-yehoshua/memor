@@ -239,11 +239,14 @@ stale flags, backlink_count, more_in_note, also_in, conflict_hint when present);
 `provenance=true` adds note ID, chunk ID, content hash, revision ID, method,
 score, sources. Full `Hit` records remain the CLI shape. MCP JSON responses are
 compact (no pretty indent). `get_context` expands only stale/superseded notes to
-a 600-char head and keeps 3 audit entries; multi-note matches are normal
-retrieval, not conflicts. `conflict_hint` is set only for stale hits (naming the
-supersede target) or a decision record ranked below a non-decision top hit
-(top hit only). `read_note` defaults to 8000 chars (max 100000); prefer
-`read_section`. Shaping is post-processing only: candidates are over-fetched
+a 600-char head; multi-note matches are normal retrieval, not conflicts.
+`standing_rules` text is opt-in (`include_rules=true`, ~700 tokens; default
+false), and `include_recent=false`/`include_audit=false` lean out repeat calls
+(3 recent notes + 3 audit entries by default). `conflict_hint` is set only for
+stale hits (naming the supersede target) or a decision record ranked below a
+non-decision top hit (top hit only). `read_note` defaults to 8000 chars (max
+100000); prefer `read_section`. `tools/list` advertises a 5-minute cache TTL
+for cache-capable MCP clients. Shaping is post-processing only: candidates are over-fetched
 (limit x 5), then byte-identical chunks collapse into one hit (`also_in` lists
 the folded paths) and each note keeps at most `--per-note` hits (default 2,
 0 = unlimited; surplus counted in `more_in_note`, a lower bound from the

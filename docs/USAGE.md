@@ -184,7 +184,11 @@ proven equal to a full rebuild by
   notes; multiple notes matching is normal retrieval, not a conflict.
   `list_notes` defaults to 20 compact rows (`fields="*"` for full Note
   objects); `audit_log` defaults to 20 entries; `read_note` defaults to 8000
-  chars (prefer `read_section`); MCP JSON is compact.
+  chars (prefer `read_section`); MCP JSON is compact. `get_context` keeps the
+  standing-rules text off by default — pass `include_rules=true` once per
+  session to pin it (~700 tokens), and `include_recent=false` /
+  `include_audit=false` for lean repeat calls. `tools/list` carries a
+  5-minute cache TTL for cache-capable clients.
 - **Embedding the whole vault:** one `memor embed` now loops in batches
   until nothing is pending (progress on stderr, JSON summary on stdout), so
   after `init` + `embed`, `doctor` is clean with no repeat runs. `--limit N`

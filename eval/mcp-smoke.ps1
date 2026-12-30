@@ -66,6 +66,7 @@ Check "tools/list search says not found" ($searchTool.description -match "not fo
 Check "search schema exposes provenance" ($null -ne $searchTool.inputSchema.properties.provenance)
 $ctxTool = @($resp["2"].result.tools | Where-Object { $_.name -eq "get_context" })[0]
 Check "get_context schema exposes provenance" ($null -ne $ctxTool.inputSchema.properties.provenance)
+Check "get_context schema exposes section toggles" ($null -ne $ctxTool.inputSchema.properties.include_rules -and $null -ne $ctxTool.inputSchema.properties.include_recent -and $null -ne $ctxTool.inputSchema.properties.include_audit)
 $cpTool = @($resp["2"].result.tools | Where-Object { $_.name -eq "checkpoint" })[0]
 $cpProps = @($cpTool.inputSchema.properties.PSObject.Properties.Name)
 $cpMissing = @(@("path", "commit", "branch", "summary", "verification", "follow_ups", "expected", "max_chunks", "time_budget_ms") | Where-Object { $cpProps -notcontains $_ })
@@ -90,6 +91,7 @@ Check "search provenance=true returns audit fields" ($provText -match '"content_
 Check "search payload is compact JSON (no pretty indent)" ($searchText -notmatch "`n  ")
 Check "get_context returns pack fields" ($ctxText -match '"freshness"' -and $ctxText -match '"standing_rules"' -and $ctxText -match '"hits"' -and $ctxText -match '"audit_tail"')
 Check "get_context hits compact by default" ($ctxText -notmatch '"content_hash"')
+Check "get_context rules are opt-in (default null)" ($ctxText -match '"standing_rules":null')
 $listParsed = $listText | ConvertFrom-Json
 $listCount = if ($listParsed -is [array]) { $listParsed.Count } else { 1 }
 Check "list_notes default limit 20 + compact rows" ($listCount -eq 20 -and $listText -notmatch '"content_hash"' -and $listText -match '"updated_at"')

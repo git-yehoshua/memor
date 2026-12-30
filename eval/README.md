@@ -108,3 +108,17 @@ Token audit 2026-12-30: conflict-01 is a multi-note retrieval check only
 (no `conflict_hint` required; multi-note matches are normal retrieval);
 dilemma-decision-01 and prior-decision-01 check the decision-rank hint on
 the top hit and that the top hit's `conflict_hint` is non-null.
+
+## Token-budget smoke
+
+`eval/token-smoke.ps1` sends one MCP stdio session with default arguments
+(`search`, `get_context`, `list_notes`, `audit_log`) and enforces the
+token-lean payload ceilings (search <= 9500 chars, get_context <= 8000,
+list_notes <= 5000, audit_log <= 5000), compact hit projection, and
+`standing_rules` opt-in default. Run on the live vault for the real check:
+
+```
+powershell -File eval/token-smoke.ps1 -Vault "C:\Users\Admin\Documents\Notes" -Query "current direction status residual tasks"
+```
+
+Default (`eval/vault`, fixture query) is the CI-friendly run.
