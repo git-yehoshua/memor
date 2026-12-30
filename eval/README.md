@@ -104,3 +104,7 @@ the Step 4 gate passes. Labels remain proposed and owner-confirmable.
 Current baseline (`eval/vault`, 29 notes): recency-01 1 call ~33 toks
 (vs 52k-token dump in retro #1), timeline/backlinks/dilemma 1 call each,
 enumeration 2 calls. Correct = checks pass AND within max_tool_calls.
+Token audit 2026-12-30: conflict-01 is a multi-note retrieval check only
+(no `conflict_hint` required; multi-note matches are normal retrieval);
+dilemma-decision-01 and prior-decision-01 check the decision-rank hint on
+the top hit and that the top hit's `conflict_hint` is non-null.

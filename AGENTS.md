@@ -43,3 +43,8 @@ Standing rules of record: `notes/2026-12-03-memor-standing-rules.md`
   hard-refresh first.
 - `cargo test` and `eval/ui-browser-smoke.ps1` must be green before claiming a
   UI change is done.
+- Token-lean MCP defaults (2026-12-30 audit): search/get_context hits are
+  compact; pass `provenance=true` only for writes/audit; prefer `read_section`
+  over full `read_note`; `list_notes`/`audit_log` default limit 20;
+  `get_context` expands only stale notes (multi-note matches are not
+  conflicts).

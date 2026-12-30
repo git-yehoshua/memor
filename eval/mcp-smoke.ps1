@@ -27,6 +27,10 @@ Remove-Item $outFile -ErrorAction SilentlyContinue
     '{"jsonrpc":"2.0","id":2,"method":"tools/list","params":{}}'
     '{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"search","arguments":{"query":"roses pruning","limit":3}}}'
     '{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"status","arguments":{}}}'
+    '{"jsonrpc":"2.0","id":5,"method":"tools/call","params":{"name":"search","arguments":{"query":"roses pruning","limit":3,"provenance":true}}}'
+    '{"jsonrpc":"2.0","id":6,"method":"tools/call","params":{"name":"get_context","arguments":{"query":"roses pruning","limit":2}}}'
+    '{"jsonrpc":"2.0","id":7,"method":"tools/call","params":{"name":"list_notes","arguments":{}}}'
+    '{"jsonrpc":"2.0","id":8,"method":"tools/call","params":{"name":"list_notes","arguments":{"fields":"*","limit":1}}}'
 ) | Set-Content $inFile
 
 $p = Start-Process -FilePath $MemorBin `
@@ -59,6 +63,9 @@ foreach ($t in @("search", "read_note", "status", "checkpoint", "intake_vault", 
 $searchTool = @($resp["2"].result.tools | Where-Object { $_.name -eq "search" })[0]
 Check "tools/list search guides misses" ($searchTool.description -match "indexed docs" -and $null -ne $searchTool.inputSchema.properties.per_note)
 Check "tools/list search says not found" ($searchTool.description -match "not found")
+Check "search schema exposes provenance" ($null -ne $searchTool.inputSchema.properties.provenance)
+$ctxTool = @($resp["2"].result.tools | Where-Object { $_.name -eq "get_context" })[0]
+Check "get_context schema exposes provenance" ($null -ne $ctxTool.inputSchema.properties.provenance)
 $cpTool = @($resp["2"].result.tools | Where-Object { $_.name -eq "checkpoint" })[0]
 $cpProps = @($cpTool.inputSchema.properties.PSObject.Properties.Name)
 $cpMissing = @(@("path", "commit", "branch", "summary", "verification", "follow_ups", "expected", "max_chunks", "time_budget_ms") | Where-Object { $cpProps -notcontains $_ })
@@ -73,6 +80,20 @@ $statusText = ($resp["4"].result.content | ForEach-Object { $_.text }) -join "`n
 Check "status returns note counts" ($statusText -match '"notes"')
 Check "status leads with checkpoint summary" ($statusText -match '"summary"')
 Check "status surfaces freshness and last_intake_at" ($statusText -match '"freshness"' -and $statusText -match '"last_intake_at"')
+# Token audit 2026-12-30: MCP read payloads are compact by default.
+$provText = ($resp["5"].result.content | ForEach-Object { $_.text }) -join "`n"
+$ctxText = ($resp["6"].result.content | ForEach-Object { $_.text }) -join "`n"
+$listText = ($resp["7"].result.content | ForEach-Object { $_.text }) -join "`n"
+$listFullText = ($resp["8"].result.content | ForEach-Object { $_.text }) -join "`n"
+Check "search default is compact (no ids/hashes)" ($searchText -notmatch '"content_hash"' -and $searchText -notmatch '"note_id"')
+Check "search provenance=true returns audit fields" ($provText -match '"content_hash"' -and $provText -match '"revision_id"' -and $provText -match '"chunk_id"')
+Check "search payload is compact JSON (no pretty indent)" ($searchText -notmatch "`n  ")
+Check "get_context returns pack fields" ($ctxText -match '"freshness"' -and $ctxText -match '"standing_rules"' -and $ctxText -match '"hits"' -and $ctxText -match '"audit_tail"')
+Check "get_context hits compact by default" ($ctxText -notmatch '"content_hash"')
+$listParsed = $listText | ConvertFrom-Json
+$listCount = if ($listParsed -is [array]) { $listParsed.Count } else { 1 }
+Check "list_notes default limit 20 + compact rows" ($listCount -eq 20 -and $listText -notmatch '"content_hash"' -and $listText -match '"updated_at"')
+Check "list_notes fields=* returns full Note" ($listFullText -match '"content_hash"' -and $listFullText -match '"revision_id"')
 $searchTextRaw = $searchText
 
 # --- Read-only mode: mutators hidden + rejected, readers unaffected ---

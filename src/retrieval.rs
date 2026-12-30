@@ -56,10 +56,73 @@ pub struct Hit {
     /// Computed stale flag (janitor): `superseded_by.is_some()`.
     #[serde(default)]
     pub is_stale: bool,
-    /// Conflict hint for assembly (retro #2): set when top-k spans multiple
-    /// notes — fan out via backlinks/read, report both, never pick winner silently.
+    /// Assembly hint: set only for real signals — a stale/superseded hit
+    /// (prefer the supersede target) or a decision record ranked below a
+    /// non-decision top hit (state the decision constraint). Multi-note
+    /// matches are normal retrieval, not conflicts (2026-12-30 token audit).
     #[serde(default)]
     pub conflict_hint: Option<String>,
+}
+
+/// Token-tight hit projection for agent-facing read tools.
+///
+/// The full [`Hit`] carries audit-grade provenance (note/chunk/revision IDs,
+/// content hash, method, score, sources) that the model needs for writes and
+/// audits, not for answering. Returning it on every hit was measured at ~70%
+/// of the search payload; this view keeps citation fields (path, title,
+/// heading path, line range, snippet) plus assembly signals (recency, stale,
+/// backlinks, duplicates, hint). Use `provenance=true` on the MCP tool for
+/// the full record.
+#[derive(Debug, Clone, Serialize)]
+pub struct HitView {
+    pub path: String,
+    pub title: String,
+    pub heading_path: Vec<String>,
+    pub start_line: u32,
+    pub end_line: u32,
+    pub snippet: String,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub updated_at: String,
+    #[serde(skip_serializing_if = "is_zero")]
+    pub backlink_count: usize,
+    #[serde(skip_serializing_if = "is_false")]
+    pub is_stale: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub superseded_by: Option<String>,
+    #[serde(skip_serializing_if = "is_zero")]
+    pub more_in_note: usize,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub also_in: Vec<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub conflict_hint: Option<String>,
+}
+
+fn is_zero(n: &usize) -> bool {
+    *n == 0
+}
+
+fn is_false(b: &bool) -> bool {
+    !*b
+}
+
+impl From<&Hit> for HitView {
+    fn from(h: &Hit) -> Self {
+        Self {
+            path: h.path.clone(),
+            title: h.title.clone(),
+            heading_path: h.heading_path.clone(),
+            start_line: h.start_line,
+            end_line: h.end_line,
+            snippet: h.snippet.clone(),
+            updated_at: h.updated_at.clone(),
+            backlink_count: h.backlink_count,
+            is_stale: h.is_stale,
+            superseded_by: h.superseded_by.clone(),
+            more_in_note: h.more_in_note,
+            also_in: h.also_in.clone(),
+            conflict_hint: h.conflict_hint.clone(),
+        }
+    }
 }
 
 /// Search payload: freshness first so pending/stale warnings travel with
@@ -155,7 +218,7 @@ pub fn hybrid_search(
 
 /// Shape a rank-ordered candidate pool into the returned top-k:
 /// identical-chunk collapse, then per-note cap, then `take(limit)`,
-/// then assembly hints (conflict hint when multiple notes match).
+/// then assembly hints (stale/superseded or decision-rank only).
 /// Pure post-processing: no schema change, no judgment about twins.
 pub fn shape_results(
     store: &crate::store::Store,
@@ -170,36 +233,39 @@ pub fn shape_results(
     out
 }
 
-/// Assembly aid (retro #2c + janitor): when top-k spans multiple notes,
-/// hint fan-out. Stale hits are flagged — prefer the superseded_by target.
-/// Decision records ranked below plans are flagged — state the decision
-/// constraint, not plan language (dogfood 12-01 spike, no rank change).
-/// No verdict about which is current — just force the agent to check all.
+/// Assembly aid (retro #2c + janitor): only real signals get a hint.
+///
+/// - A stale hit (front-matter `superseded_by`) is flagged with its target;
+///   prefer the target, never pick the stale note silently.
+/// - A decision record ranked below a non-decision top hit is flagged on the
+///   top hit — state the decision constraint, not plan language (dogfood
+///   12-01 spike, no rank change).
+///
+/// Multi-note matches are normal retrieval, not conflicts: flagging them
+/// forced backlink/read fan-out and dominated the get_context payload
+/// (2026-12-30 token audit), so they are no longer flagged.
 pub fn add_conflict_hints(hits: &mut [Hit]) {
-    use std::collections::HashSet;
-    let notes: HashSet<&str> = hits.iter().map(|h| h.note_id.as_str()).collect();
-    let stale_present = hits.iter().any(|h| h.is_stale);
-    if notes.len() >= 2 || stale_present {
-        let mut msg = if notes.len() >= 2 {
-            format!(
-                "{} notes match — fan out: backlinks + read each, report both paths, never pick winner silently",
-                notes.len()
-            )
-        } else {
-            "stale note in results — fan out via superseded_by".to_string()
-        };
-        if stale_present {
-            msg.push_str("; stale present — prefer superseded_by target");
-        }
-        if let Some(decision) = decision_below_top(hits) {
-            msg.push_str(&format!(
-                "; decision record {} ranked #{} — state the decision constraint, not plan language",
-                decision.0, decision.1
+    if let Some((path, rank)) = decision_below_top(hits) {
+        if let Some(top) = hits.first_mut() {
+            top.conflict_hint = Some(format!(
+                "decision record {path} ranked #{rank} — state the decision constraint, not plan language"
             ));
         }
-        for h in hits.iter_mut() {
-            h.conflict_hint = Some(msg.clone());
+    }
+    for h in hits.iter_mut() {
+        if !h.is_stale {
+            continue;
         }
+        let stale = match h.superseded_by.as_deref() {
+            Some(target) if !target.is_empty() => {
+                format!("stale: superseded by {target}; prefer the target")
+            }
+            _ => "stale note in results — prefer superseded_by target".to_string(),
+        };
+        h.conflict_hint = Some(match h.conflict_hint.take() {
+            Some(existing) => format!("{existing}; {stale}"),
+            None => stale,
+        });
     }
 }
 
@@ -369,7 +435,7 @@ pub struct ContextText {
 }
 
 /// One distinct note among the hits, with its outgoing fan-out resolved:
-/// who links to it, and whether retrieval flagged a conflict on it.
+/// who links to it, and any assembly hint attached to its hits.
 #[derive(Debug, Clone, Serialize)]
 pub struct AssembledNote {
     pub path: String,
@@ -387,9 +453,10 @@ pub struct RecentNote {
 }
 
 /// Assembled session context (retro #2/#4): standing rules pinned, search
-/// hits with per-note backlinks resolved, conflict-flagged notes expanded
-/// to their heads, plus recency and audit tail — in one bounded payload so
-/// an agent can reason over interlinked memory without a manual fan-out.
+/// hits with per-note backlinks resolved, stale (superseded) notes expanded
+/// to a bounded head, plus recency and audit tail — in one payload so an
+/// agent can reason over interlinked memory without a manual fan-out.
+/// Multi-note matches are not expanded (token audit 2026-12-30).
 #[derive(Debug, Clone, Serialize)]
 pub struct ContextPack {
     /// Pending/stale warning and last intake/semantic timestamps travel with
@@ -405,7 +472,7 @@ pub struct ContextPack {
 
 /// Assemble a [`ContextPack`] around already-computed search `hits`.
 /// The caller owns search (FTS/hybrid/embedder wiring differs per surface);
-/// everything else — standing rules, backlinks, conflict heads, recency,
+/// everything else — standing rules, backlinks, stale heads, recency,
 /// audit tail — is resolved here from the store.
 pub fn assemble_context(
     store: &crate::store::Store,
@@ -440,7 +507,7 @@ pub fn assemble_context(
         })
         .collect();
 
-    let audit_tail = store.audit_log(5, None)?;
+    let audit_tail = store.audit_log(3, None)?;
 
     let mut seen_paths: Vec<&str> = Vec::new();
     for h in &hits {
@@ -456,13 +523,14 @@ pub fn assemble_context(
             .iter()
             .filter(|h| &h.path == path)
             .find_map(|h| h.conflict_hint.clone());
+        let stale = hits.iter().any(|h| &h.path == path && h.is_stale);
         let backlinks = store.backlinks(path).unwrap_or_default();
-        if conflict_hint.is_some() {
+        if stale {
             if let Some((note, text)) = store.read_note_by_path(path)? {
                 conflicts.push(ContextText {
                     path: note.path.clone(),
                     title: note.title.clone(),
-                    text: bound_snippet(&text, 1200),
+                    text: bound_snippet(&text, 600),
                 });
             }
         }
@@ -547,15 +615,60 @@ mod tests {
     }
 
     #[test]
-    fn conflict_hint_set_when_multiple_notes_match() {
+    fn multi_note_match_is_not_a_conflict_hint() {
         let mut single = vec![hit("a")];
         add_conflict_hints(&mut single);
         assert!(single[0].conflict_hint.is_none(), "{single:?}");
         let mut multi = vec![hit("a"), hit("b")];
-        // Distinct chunk_id but same note_id would not hint; force distinct notes.
         multi[1].note_id = "b".to_string();
         add_conflict_hints(&mut multi);
-        assert!(multi[0].conflict_hint.is_some() && multi[1].conflict_hint.is_some());
+        assert!(
+            multi.iter().all(|h| h.conflict_hint.is_none()),
+            "multi-note matches are normal retrieval, not conflicts: {multi:?}"
+        );
+    }
+
+    #[test]
+    fn stale_hit_gets_supersede_hint() {
+        let mut hits = vec![hit("old"), hit("new")];
+        hits[1].note_id = "new".to_string();
+        hits[0].path = "notes/old.md".into();
+        hits[0].is_stale = true;
+        hits[0].superseded_by = Some("notes/new.md".into());
+        add_conflict_hints(&mut hits);
+        let msg = hits[0]
+            .conflict_hint
+            .clone()
+            .expect("stale hit must be hinted");
+        assert!(
+            msg.contains("stale") && msg.contains("notes/new.md"),
+            "{msg:?}"
+        );
+        assert!(
+            hits[1].conflict_hint.is_none(),
+            "current target must not be flagged: {:?}",
+            hits[1]
+        );
+    }
+
+    #[test]
+    fn hit_view_drops_provenance_and_keeps_citations() {
+        let mut h = hit("a");
+        h.path = "notes/a.md".into();
+        h.title = "A".into();
+        h.snippet = "the evidence".into();
+        h.content_hash = "deadbeef".into();
+        h.revision_id = "rev-secret".into();
+        h.backlink_count = 2;
+        h.updated_at = "2026-12-30T00:00:00Z".into();
+        let s = serde_json::to_string(&HitView::from(&h)).unwrap();
+        assert!(s.contains("notes/a.md") && s.contains("the evidence"));
+        assert!(s.contains("\"backlink_count\":2"));
+        assert!(!s.contains("deadbeef") && !s.contains("rev-secret"));
+        assert!(
+            !s.contains("content_hash") && !s.contains("note_id") && !s.contains("chunk_id"),
+            "compact view must drop provenance: {s}"
+        );
     }
 
     #[test]
@@ -576,22 +689,20 @@ mod tests {
             "{msg:?}"
         );
         assert!(msg.contains("decision constraint"), "{msg:?}");
-        // Decision already top → no decision suffix.
+        assert!(
+            hits[1].conflict_hint.is_none(),
+            "hint rides on the top hit only: {:?}",
+            hits[1]
+        );
+        // Decision already top → no hint at all (multi-note is not a conflict).
         let mut top = vec![decision.clone(), plan.clone()];
         add_conflict_hints(&mut top);
-        let msg2 = top[0].conflict_hint.clone().unwrap();
-        assert!(!msg2.contains("decision record"), "{msg2:?}");
-        // No decision notes at all → unchanged base hint.
+        assert!(top[0].conflict_hint.is_none(), "{:?}", top[0]);
+        // No decision notes at all → no hint.
         let mut plain = vec![hit("a"), hit("b")];
         plain[1].note_id = "b".to_string();
         add_conflict_hints(&mut plain);
-        assert!(
-            !plain[0]
-                .conflict_hint
-                .clone()
-                .unwrap()
-                .contains("decision record")
-        );
+        assert!(plain.iter().all(|h| h.conflict_hint.is_none()), "{plain:?}");
     }
 
     #[test]
@@ -616,9 +727,9 @@ mod tests {
         // b links to a, so a has 1 backlink; b has 0.
         let a = shaped.iter().find(|h| h.path == "a.md").unwrap();
         assert_eq!(a.backlink_count, 1, "{shaped:?}");
-        // Multiple notes → conflict hint forces fan-out.
+        // Multiple notes are normal retrieval — no conflict hint anymore.
         assert!(
-            shaped.iter().all(|h| h.conflict_hint.is_some()),
+            shaped.iter().all(|h| h.conflict_hint.is_none()),
             "{shaped:?}"
         );
     }
@@ -723,10 +834,16 @@ mod tests {
         let mut ha = hit("a");
         ha.path = "notes/a.md".into();
         ha.title = "Alpha".into();
-        ha.conflict_hint = Some("2 notes match".into());
+        ha.is_stale = true;
+        ha.superseded_by = Some("notes/b.md".into());
+        ha.conflict_hint = Some("stale: superseded by notes/b.md; prefer the target".into());
         let mut hb = hit("b");
         hb.path = "notes/b.md".into();
         hb.title = "Beta".into();
+        // A decision-rank hint must not expand a head into `conflicts`.
+        hb.conflict_hint = Some(
+            "decision record notes/decisions.md ranked #2 — state the decision constraint".into(),
+        );
 
         let pack = assemble_context(&store, vec![ha, hb]).unwrap();
         let rules = pack.standing_rules.expect("standing rules pinned");

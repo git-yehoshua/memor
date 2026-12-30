@@ -176,6 +176,15 @@ proven equal to a full rebuild by
   calls stay under client timeouts and cannot pile up duplicate workers. Call
   it again until `completed:true`; if `already_running:true`, wait and check
   status. Semantic edges/communities rebuild only when all chunks are embedded.
+- **Token-lean MCP reads (2026-12-30 audit):** MCP `search`/`get_context` hits
+  are compact by default (path, title, heading, line range, snippet, recency,
+  stale flags, backlink count, conflict hint when present); pass
+  `provenance=true` only for writes/audit (note/chunk/revision IDs, content
+  hash, method, score, sources). `get_context` expands only stale/superseded
+  notes; multiple notes matching is normal retrieval, not a conflict.
+  `list_notes` defaults to 20 compact rows (`fields="*"` for full Note
+  objects); `audit_log` defaults to 20 entries; `read_note` defaults to 8000
+  chars (prefer `read_section`); MCP JSON is compact.
 - **Embedding the whole vault:** one `memor embed` now loops in batches
   until nothing is pending (progress on stderr, JSON summary on stdout), so
   after `init` + `embed`, `doctor` is clean with no repeat runs. `--limit N`

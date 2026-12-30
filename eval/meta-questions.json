@@ -105,11 +105,10 @@
         "notes/travel/japan.md",
         "notes/travel/trains.md"
       ],
-      "require_conflict_hint": true,
       "require_updated_at": true,
       "require_backlink_count": true
     },
-    "ideal": "1 call search, then fan out: backlinks + read each conflicting note, report both — never pick winner silently"
+    "ideal": "1 call search; multi-note result is normal retrieval, not a conflict — cite both paths, no fan-out required unless conflict_hint says stale/decision"
   },
   {
     "id": "dilemma-decision-01",

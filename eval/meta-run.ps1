@@ -105,17 +105,17 @@ foreach ($t in $tasks) {
         if ($t.checks.require_conflict_hint -and -not ($first.out -match "conflict_hint")) { $ok = $false; $failReasons += "missing conflict_hint" }
         if ($t.checks.require_updated_at -and -not ($first.out -match "updated_at")) { $ok = $false; $failReasons += "missing updated_at" }
         if ($t.checks.require_backlink_count -and -not ($first.out -match "backlink_count")) { $ok = $false; $failReasons += "missing backlink_count" }
-        if ($first.out -match '"conflict_hint":\s*null') { $ok = $false; $failReasons += "conflict_hint is null" }
+        if ($t.checks.require_conflict_hint -and ($first.out -match '"conflict_hint":\s*null')) { $ok = $false; $failReasons += "conflict_hint is null" }
     }
     if ($t.id -eq "dilemma-decision-01") {
         foreach ($p in $t.checks.must_contain_paths) {
             $esc = [regex]::Escape($p)
             if (-not ($first.out -match $esc)) { $ok = $false; $failReasons += "missing path $p" }
         }
-        if ($t.checks.require_conflict_hint -and -not ($first.out -match "conflict_hint")) { $ok = $false; $failReasons += "missing conflict_hint" }
+        $topHit = if ($firstJson -and $firstJson.hits) { @($firstJson.hits)[0] } else { $null }
+        if ($t.checks.require_conflict_hint -and ($null -eq $topHit -or $null -eq $topHit.conflict_hint)) { $ok = $false; $failReasons += "conflict_hint is null on top hit" }
         if ($t.checks.require_decision_hint -and -not ($first.out -match "decision record")) { $ok = $false; $failReasons += "missing decision hint" }
         if ($t.checks.require_decision_hint -and -not ($first.out -match "decision constraint")) { $ok = $false; $failReasons += "missing decision-constraint wording" }
-        if ($first.out -match '"conflict_hint":\s*null') { $ok = $false; $failReasons += "conflict_hint is null" }
     }
 
     if ($t.id -eq "prior-decision-01") {
@@ -123,8 +123,8 @@ foreach ($t in $tasks) {
             $esc = [regex]::Escape($p)
             if (-not ($first.out -match $esc)) { $ok = $false; $failReasons += "missing path $p" }
         }
-        if ($t.checks.require_conflict_hint -and -not ($first.out -match "conflict_hint")) { $ok = $false; $failReasons += "missing conflict_hint" }
         $topHit = if ($firstJson -and $firstJson.hits) { @($firstJson.hits)[0] } else { $null }
+        if ($t.checks.require_conflict_hint -and ($null -eq $topHit -or $null -eq $topHit.conflict_hint)) { $ok = $false; $failReasons += "conflict_hint is null on top hit" }
         $topIsDecision = $topHit -and (($topHit.path -match 'decision') -or ($topHit.title -match '(?i)decision'))
         if ($t.checks.require_decision_hint -and -not $topIsDecision -and -not ($first.out -match "decision constraint")) { $ok = $false; $failReasons += "missing decision-constraint wording (top hit was not the decision record)" }
         foreach ($f in $t.checks.require_pack_fields) {
