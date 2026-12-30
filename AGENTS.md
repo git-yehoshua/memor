@@ -48,4 +48,5 @@ Standing rules of record: `notes/2026-12-03-memor-standing-rules.md`
   over full `read_note`; `list_notes`/`audit_log` default limit 20;
   `get_context` expands only stale notes (multi-note matches are not
   conflicts) and pins standing rules only with `include_rules=true` (once per
-  session).
+  session). For deltas use `since`/`after_id` on `audit_log`/`list_notes`; save
+  the newest audit id in the session note as the next cursor.

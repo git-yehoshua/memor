@@ -188,7 +188,11 @@ proven equal to a full rebuild by
   standing-rules text off by default — pass `include_rules=true` once per
   session to pin it (~700 tokens), and `include_recent=false` /
   `include_audit=false` for lean repeat calls. `tools/list` carries a
-  5-minute cache TTL for cache-capable clients.
+  5-minute cache TTL for cache-capable clients. For cross-session deltas,
+  `audit_log`/`list_notes` accept `since` (RFC3339 or YYYY-MM-DD) and
+  `audit_log` accepts `after_id` (exact audit id); save the newest id in the
+  checkpoint note as the next cursor (CLI: `memor audit --since/--after-id`,
+  `memor list --since`).
 - **Embedding the whole vault:** one `memor embed` now loops in batches
   until nothing is pending (progress on stderr, JSON summary on stdout), so
   after `init` + `embed`, `doctor` is clean with no repeat runs. `--limit N`

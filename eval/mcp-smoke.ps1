@@ -31,6 +31,10 @@ Remove-Item $outFile -ErrorAction SilentlyContinue
     '{"jsonrpc":"2.0","id":6,"method":"tools/call","params":{"name":"get_context","arguments":{"query":"roses pruning","limit":2}}}'
     '{"jsonrpc":"2.0","id":7,"method":"tools/call","params":{"name":"list_notes","arguments":{}}}'
     '{"jsonrpc":"2.0","id":8,"method":"tools/call","params":{"name":"list_notes","arguments":{"fields":"*","limit":1}}}'
+    '{"jsonrpc":"2.0","id":9,"method":"tools/call","params":{"name":"audit_log","arguments":{"after_id":0,"limit":3}}}'
+    '{"jsonrpc":"2.0","id":10,"method":"tools/call","params":{"name":"list_notes","arguments":{"since":"2999-01-01"}}}'
+    '{"jsonrpc":"2.0","id":11,"method":"tools/call","params":{"name":"audit_log","arguments":{"since":"2999-01-01T00:00:00Z"}}}'
+    '{"jsonrpc":"2.0","id":12,"method":"tools/call","params":{"name":"audit_log","arguments":{"since":"not-a-date"}}}'
 ) | Set-Content $inFile
 
 $p = Start-Process -FilePath $MemorBin `
@@ -67,6 +71,10 @@ Check "search schema exposes provenance" ($null -ne $searchTool.inputSchema.prop
 $ctxTool = @($resp["2"].result.tools | Where-Object { $_.name -eq "get_context" })[0]
 Check "get_context schema exposes provenance" ($null -ne $ctxTool.inputSchema.properties.provenance)
 Check "get_context schema exposes section toggles" ($null -ne $ctxTool.inputSchema.properties.include_rules -and $null -ne $ctxTool.inputSchema.properties.include_recent -and $null -ne $ctxTool.inputSchema.properties.include_audit)
+$auditTool = @($resp["2"].result.tools | Where-Object { $_.name -eq "audit_log" })[0]
+Check "audit_log schema exposes delta cursors" ($null -ne $auditTool.inputSchema.properties.since -and $null -ne $auditTool.inputSchema.properties.after_id)
+$listTool = @($resp["2"].result.tools | Where-Object { $_.name -eq "list_notes" })[0]
+Check "list_notes schema exposes since" ($null -ne $listTool.inputSchema.properties.since)
 $cpTool = @($resp["2"].result.tools | Where-Object { $_.name -eq "checkpoint" })[0]
 $cpProps = @($cpTool.inputSchema.properties.PSObject.Properties.Name)
 $cpMissing = @(@("path", "commit", "branch", "summary", "verification", "follow_ups", "expected", "max_chunks", "time_budget_ms") | Where-Object { $cpProps -notcontains $_ })
@@ -96,6 +104,14 @@ $listParsed = $listText | ConvertFrom-Json
 $listCount = if ($listParsed -is [array]) { $listParsed.Count } else { 1 }
 Check "list_notes default limit 20 + compact rows" ($listCount -eq 20 -and $listText -notmatch '"content_hash"' -and $listText -match '"updated_at"')
 Check "list_notes fields=* returns full Note" ($listFullText -match '"content_hash"' -and $listFullText -match '"revision_id"')
+# Delta cursors (D1-A): after_id returns entries; future since returns none; invalid since errors.
+$auditDeltaText = ($resp["9"].result.content | ForEach-Object { $_.text }) -join "`n"
+$auditDelta = $auditDeltaText | ConvertFrom-Json
+$auditDeltaCount = if ($auditDelta -is [array]) { $auditDelta.Count } else { 1 }
+Check "audit_log after_id returns delta entries" ($auditDeltaCount -eq 3 -and $auditDeltaText -match '"id"')
+Check "list_notes since future is empty" ((($resp["10"].result.content | ForEach-Object { $_.text }) -join "`n").Trim() -eq "[]")
+Check "audit_log since future is empty" ((($resp["11"].result.content | ForEach-Object { $_.text }) -join "`n").Trim() -eq "[]")
+Check "audit_log invalid since is rejected" ($null -ne $resp["12"].error -and $resp["12"].error.message -match "invalid since")
 $searchTextRaw = $searchText
 
 # --- Read-only mode: mutators hidden + rejected, readers unaffected ---

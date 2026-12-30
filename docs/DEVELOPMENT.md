@@ -231,7 +231,12 @@ same freshness object; `status` leads with `summary` blockers + freshness.
 `audit_log` is the timeline companion to `list_notes sort=updated` (retro #1);
 default limit 20. `list_notes` default limit 20 with compact rows
 (path,title,updated_at,is_stale) unless `fields=` is given; `fields="*"` returns
-full Note objects; `sort=path|updated`.
+full Note objects; `sort=path|updated`. Delta cursors (token decision D1-A):
+both accept `since` (RFC3339 or YYYY-MM-DD, UTC; strictly after) and
+`audit_log` also accepts `after_id` (exact monotonic audit id); filters combine
+with `op`. Save the newest `id`/timestamp in the session/checkpoint note as the
+next cursor (`memor audit --since/--after-id`, `memor list --since` mirror the
+MCP params).
 
 Token-lean MCP reads (2026-12-30 audit): MCP `search`/`get_context` hits are
 compact by default (path, title, heading path, line range, snippet, updated_at,

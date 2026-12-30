@@ -196,6 +196,9 @@ enum Cmd {
         /// Optional comma-separated field projection (e.g. "path,title,updated_at").
         #[arg(long)]
         fields: Option<String>,
+        /// Delta cursor: only notes updated after this time (RFC3339 or YYYY-MM-DD, UTC).
+        #[arg(long)]
+        since: Option<String>,
     },
     /// List notes linking to a path.
     Backlinks { path: String },
@@ -206,6 +209,12 @@ enum Cmd {
         /// Filter by op (create, update, move, delete, restore, conflict, ...).
         #[arg(long)]
         op: Option<String>,
+        /// Delta cursor: only entries created after this time (RFC3339 or YYYY-MM-DD, UTC).
+        #[arg(long)]
+        since: Option<String>,
+        /// Delta cursor: only entries with id greater than this audit id (exact).
+        #[arg(long)]
+        after_id: Option<i64>,
     },
     /// Drop and rebuild all derived indexes from Markdown files.
     /// Preserves note IDs, revisions, tombstones, audit history, and trash;
@@ -355,8 +364,27 @@ enum VaultsCmd {
     Remove { id: String },
 }
 
-#[tokio::main]
-async fn main() -> Result<()> {
+fn main() -> Result<()> {
+    // The debug-build async future is large (more so with `--features embed`)
+    // and can exceed the default Windows main-thread stack before clap even
+    // parses `--version`/`--help`. Run the runtime on a thread with a fixed
+    // generous stack so startup never depends on future size.
+    let worker = std::thread::Builder::new()
+        .name("memor-main".into())
+        .stack_size(16 * 1024 * 1024)
+        .spawn(|| -> Result<()> {
+            let rt = tokio::runtime::Builder::new_multi_thread()
+                .enable_all()
+                .build()?;
+            rt.block_on(async_main())
+        })?;
+    match worker.join() {
+        Ok(result) => result,
+        Err(_) => anyhow::bail!("main thread panicked"),
+    }
+}
+
+async fn async_main() -> Result<()> {
     tracing_subscriber::fmt()
         .with_env_filter(tracing_subscriber::EnvFilter::from_default_env())
         .with_writer(std::io::stderr)
@@ -729,10 +757,20 @@ async fn main() -> Result<()> {
             let bl = s.backlinks(&path)?;
             println!("{}", serde_json::to_string_pretty(&bl)?);
         }
-        Cmd::Audit { limit, op } => {
+        Cmd::Audit {
+            limit,
+            op,
+            since,
+            after_id,
+        } => {
             let v = Vault::open_existing(&root)?;
             let s = Store::open_existing(&v)?;
-            let entries = s.audit_log(limit.min(1000), op.as_deref())?;
+            let since = match since.as_deref() {
+                Some(raw) => Some(memor::store::normalize_since(raw)?),
+                None => None,
+            };
+            let entries =
+                s.audit_log_filtered(limit.min(1000), op.as_deref(), since.as_deref(), after_id)?;
             println!("{}", serde_json::to_string_pretty(&entries)?);
         }
         Cmd::List {
@@ -740,15 +778,23 @@ async fn main() -> Result<()> {
             deleted,
             sort,
             fields,
+            since,
         } => {
             let v = Vault::open_existing(&root)?;
             let s = Store::open_existing(&v)?;
             if deleted {
+                if since.is_some() {
+                    anyhow::bail!("--since is only supported for live notes (not --deleted)");
+                }
                 let notes = s.list_deleted(limit.min(1000))?;
                 println!("{}", serde_json::to_string_pretty(&notes)?);
             } else {
                 let sort = NotesSort::parse(sort.as_deref())?;
-                let notes = s.list_notes_sorted(limit.min(1000), sort)?;
+                let since = match since.as_deref() {
+                    Some(raw) => Some(memor::store::normalize_since(raw)?),
+                    None => None,
+                };
+                let notes = s.list_notes_sorted_since(limit.min(1000), sort, since.as_deref())?;
                 if let Some(fields) = fields.as_deref() {
                     let wanted: Vec<String> = fields
                         .split(',')

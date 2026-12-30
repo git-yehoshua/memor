@@ -65,6 +65,27 @@ impl NotesSort {
     }
 }
 
+/// Normalize a `since` cursor to UTC RFC3339 for comparison against stored
+/// `to_rfc3339()` timestamps. Accepts RFC3339 or `YYYY-MM-DD` (midnight UTC).
+/// Delta cursor helper (token audit 2026-12-30): see `audit_log_filtered` and
+/// `list_notes_sorted_since`.
+pub fn normalize_since(raw: &str) -> Result<String> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        bail!("since must not be empty");
+    }
+    if let Ok(dt) = chrono::DateTime::parse_from_rfc3339(trimmed) {
+        return Ok(dt.with_timezone(&chrono::Utc).to_rfc3339());
+    }
+    if let Ok(date) = chrono::NaiveDate::parse_from_str(trimmed, "%Y-%m-%d") {
+        if let Some(naive) = date.and_hms_opt(0, 0, 0) {
+            let dt = chrono::DateTime::<chrono::Utc>::from_naive_utc_and_offset(naive, chrono::Utc);
+            return Ok(dt.to_rfc3339());
+        }
+    }
+    bail!("invalid since '{raw}': use RFC3339 (e.g. 2026-12-30T15:00:00Z) or YYYY-MM-DD")
+}
+
 /// `meta` key holding [`CHUNKER_VERSION`] for the chunks in this DB.
 pub const CHUNKER_VERSION_KEY: &str = "chunker_version";
 
@@ -967,23 +988,40 @@ impl Store {
     }
 
     pub fn list_notes_sorted(&self, limit: usize, sort: NotesSort) -> Result<Vec<Note>> {
-        let sql = match sort {
-            NotesSort::Path => {
-                "SELECT id, path, title, content_hash, revision_id, updated_at, deleted, superseded_by,
+        self.list_notes_sorted_since(limit, sort, None)
+    }
+
+    /// Like [`Self::list_notes_sorted`], optionally only notes whose
+    /// `updated_at` is strictly after `since` (normalized UTC RFC3339 via
+    /// [`normalize_since`]). Delta cursor helper (token audit 2026-12-30).
+    pub fn list_notes_sorted_since(
+        &self,
+        limit: usize,
+        sort: NotesSort,
+        since: Option<&str>,
+    ) -> Result<Vec<Note>> {
+        const SELECT: &str =
+            "SELECT id, path, title, content_hash, revision_id, updated_at, deleted, superseded_by,
                     (SELECT GROUP_CONCAT(tag, char(9)) FROM tags t WHERE t.note_id = notes.id),
                     (SELECT GROUP_CONCAT(alias, char(9)) FROM aliases a WHERE a.note_id = notes.id)
-             FROM notes WHERE deleted = 0 ORDER BY path LIMIT ?1"
+             FROM notes WHERE deleted = 0";
+        let sql = match (sort, since.is_some()) {
+            (NotesSort::Path, false) => format!("{SELECT} ORDER BY path LIMIT ?1"),
+            (NotesSort::Path, true) => {
+                format!("{SELECT} AND updated_at > ?2 ORDER BY path LIMIT ?1")
             }
             // Tiebreak by rowid so identical timestamps are deterministic.
-            NotesSort::Updated => {
-                "SELECT id, path, title, content_hash, revision_id, updated_at, deleted, superseded_by,
-                    (SELECT GROUP_CONCAT(tag, char(9)) FROM tags t WHERE t.note_id = notes.id),
-                    (SELECT GROUP_CONCAT(alias, char(9)) FROM aliases a WHERE a.note_id = notes.id)
-             FROM notes WHERE deleted = 0 ORDER BY updated_at DESC, rowid DESC LIMIT ?1"
+            (NotesSort::Updated, false) => {
+                format!("{SELECT} ORDER BY updated_at DESC, rowid DESC LIMIT ?1")
+            }
+            (NotesSort::Updated, true) => {
+                format!(
+                    "{SELECT} AND updated_at > ?2 ORDER BY updated_at DESC, rowid DESC LIMIT ?1"
+                )
             }
         };
-        let mut stmt = self.conn.prepare(sql)?;
-        let rows = stmt.query_map(params![limit as i64], |r| {
+        let mut stmt = self.conn.prepare(&sql)?;
+        let map = |r: &rusqlite::Row| -> rusqlite::Result<Note> {
             let id: String = r.get(0)?;
             let rev: String = r.get(4)?;
             let superseded: Option<String> = r.get(7)?;
@@ -1003,9 +1041,18 @@ impl Store {
                 is_stale: superseded.is_some(),
                 superseded_by: superseded,
             })
-        })?;
-        rows.collect::<std::result::Result<Vec<_>, _>>()
-            .context("list notes")
+        };
+        let rows = match since {
+            Some(s) => {
+                let rows = stmt.query_map(params![limit as i64, s], map)?;
+                rows.collect::<std::result::Result<Vec<_>, _>>()?
+            }
+            None => {
+                let rows = stmt.query_map(params![limit as i64], map)?;
+                rows.collect::<std::result::Result<Vec<_>, _>>()?
+            }
+        };
+        Ok(rows)
     }
 
     pub fn read_note_by_path(&self, rel: &str) -> Result<Option<(Note, String)>> {
@@ -3722,7 +3769,25 @@ impl Store {
     /// Operation history (newest first), optionally filtered by op name.
     /// This is the read surface for the audit records required by §10.
     pub fn audit_log(&self, limit: usize, op: Option<&str>) -> Result<Vec<AuditEntry>> {
-        let row = |r: &rusqlite::Row| {
+        self.audit_log_filtered(limit, op, None, None)
+    }
+
+    /// Audit entries newest first with optional delta cursors.
+    ///
+    /// `since` is a normalized UTC RFC3339 cursor (see [`normalize_since`]);
+    /// entries are matched when `created_at > since`. `after_id` is the exact
+    /// monotonic cursor (`id > after_id`). Both filters combine with AND, as
+    /// does `op`. Save the newest `id` (or timestamp) in a checkpoint note to
+    /// resume with only the changes since the last session (token audit
+    /// 2026-12-30).
+    pub fn audit_log_filtered(
+        &self,
+        limit: usize,
+        op: Option<&str>,
+        since: Option<&str>,
+        after_id: Option<i64>,
+    ) -> Result<Vec<AuditEntry>> {
+        let row = |r: &rusqlite::Row| -> rusqlite::Result<AuditEntry> {
             Ok(AuditEntry {
                 id: r.get(0)?,
                 created_at: r.get(1)?,
@@ -3731,21 +3796,31 @@ impl Store {
                 detail: r.get(4)?,
             })
         };
+        let mut clauses: Vec<&str> = Vec::new();
+        let mut args: Vec<rusqlite::types::Value> = Vec::new();
         if let Some(op) = op {
-            let mut stmt = self.conn.prepare(
-                "SELECT id, created_at, op, note_id, detail FROM audit WHERE op = ?1 ORDER BY id DESC LIMIT ?2",
-            )?;
-            let rows = stmt.query_map(params![op, limit as i64], row)?;
-            rows.collect::<std::result::Result<Vec<_>, _>>()
-                .context("audit log")
-        } else {
-            let mut stmt = self.conn.prepare(
-                "SELECT id, created_at, op, note_id, detail FROM audit ORDER BY id DESC LIMIT ?1",
-            )?;
-            let rows = stmt.query_map(params![limit as i64], row)?;
-            rows.collect::<std::result::Result<Vec<_>, _>>()
-                .context("audit log")
+            clauses.push("op = ?");
+            args.push(rusqlite::types::Value::Text(op.to_string()));
         }
+        if let Some(since) = since {
+            clauses.push("created_at > ?");
+            args.push(rusqlite::types::Value::Text(since.to_string()));
+        }
+        if let Some(after_id) = after_id {
+            clauses.push("id > ?");
+            args.push(rusqlite::types::Value::Integer(after_id));
+        }
+        let mut sql = String::from("SELECT id, created_at, op, note_id, detail FROM audit");
+        if !clauses.is_empty() {
+            sql.push_str(" WHERE ");
+            sql.push_str(&clauses.join(" AND "));
+        }
+        sql.push_str(" ORDER BY id DESC LIMIT ?");
+        args.push(rusqlite::types::Value::Integer(limit as i64));
+        let mut stmt = self.conn.prepare(&sql)?;
+        let rows = stmt.query_map(rusqlite::params_from_iter(args.iter()), row)?;
+        rows.collect::<std::result::Result<Vec<_>, _>>()
+            .context("audit log")
     }
 
     /// Deleted notes with tombstones (newest first) so restores are
@@ -6357,6 +6432,102 @@ mod tests {
         for op in ["create", "delete", "restore"] {
             assert!(log.iter().any(|e| e.op == op), "missing {op}");
         }
+    }
+
+    #[test]
+    fn audit_and_list_delta_cursors_filter_changes() {
+        let (_tmp, mut store) = test_store("vault-delta");
+        let a = store.create_note("a.md", "# A\n\nfirst\n").unwrap();
+        let log0 = store.audit_log(10, None).unwrap();
+        let first_id = log0[0].id;
+        let first_at = log0[0].created_at.clone();
+        let a_updated = store.list_notes_sorted(10, NotesSort::Updated).unwrap()[0]
+            .updated_at
+            .to_rfc3339();
+        std::thread::sleep(std::time::Duration::from_millis(10));
+        store.create_note("b.md", "# B\n\nsecond\n").unwrap();
+        let b = store.read_note_by_path("b.md").unwrap().unwrap().0;
+        std::thread::sleep(std::time::Duration::from_millis(10));
+        store
+            .update_note(
+                "a.md",
+                "# A\n\nfirst edited\n",
+                &a.revision_id.to_string(),
+                None,
+            )
+            .unwrap();
+
+        // after_id is the exact cursor: only entries newer than the first create.
+        let newer = store
+            .audit_log_filtered(100, None, None, Some(first_id))
+            .unwrap();
+        assert_eq!(newer.len(), 2, "{newer:?}");
+        assert!(newer.iter().all(|e| e.id > first_id));
+        assert!(
+            newer
+                .iter()
+                .any(|e| e.op == "create" && e.note_id == b.id.to_string())
+        );
+        assert!(
+            newer
+                .iter()
+                .any(|e| e.op == "update" && e.note_id == a.id.to_string())
+        );
+
+        // Timestamp cursor is strictly after the first create timestamp.
+        let since_newer = store
+            .audit_log_filtered(100, None, Some(&first_at), None)
+            .unwrap();
+        assert_eq!(since_newer.len(), 2, "{since_newer:?}");
+        // Filters combine (op + after_id).
+        let updates = store
+            .audit_log_filtered(100, Some("update"), None, Some(first_id))
+            .unwrap();
+        assert_eq!(updates.len(), 1, "{updates:?}");
+        // Date-only cursor normalizes to midnight UTC; future cursor is empty.
+        let epoch = normalize_since("2000-01-01").unwrap();
+        assert!(
+            !store
+                .audit_log_filtered(100, None, Some(&epoch), None)
+                .unwrap()
+                .is_empty()
+        );
+        let future = normalize_since("2999-01-01").unwrap();
+        assert!(
+            store
+                .audit_log_filtered(100, None, Some(&future), None)
+                .unwrap()
+                .is_empty()
+        );
+        assert!(normalize_since("not-a-date").is_err());
+        assert_eq!(
+            normalize_since("2026-12-30").unwrap(),
+            "2026-12-30T00:00:00+00:00"
+        );
+
+        // list_notes since: only notes updated after the first snapshot.
+        let changed = store
+            .list_notes_sorted_since(
+                10,
+                NotesSort::Updated,
+                Some(&normalize_since(&a_updated).unwrap()),
+            )
+            .unwrap();
+        let paths: Vec<&str> = changed.iter().map(|n| n.path.as_str()).collect();
+        assert_eq!(paths, vec!["a.md", "b.md"], "{paths:?}");
+        assert_eq!(
+            store
+                .list_notes_sorted_since(10, NotesSort::Path, Some(&epoch))
+                .unwrap()
+                .len(),
+            2
+        );
+        assert!(
+            store
+                .list_notes_sorted_since(10, NotesSort::Path, Some(&future))
+                .unwrap()
+                .is_empty()
+        );
     }
 
     #[test]
